@@ -1,6 +1,6 @@
 # AI search visibility — measurement methodology
 
-**What we measure.** For each prompt in a project we call each configured AI provider's public API *N* times
+**What we measure.** For each prompt in a brand we call each configured AI provider's public API *N* times
 (`samples_per_run`, default 3) and store every answer as a separate observation with: provider, model requested, model version
 returned by the API, language/country instruction, temperature and tools, whether the provider used search grounding,
 citations returned by the API, latency, token usage and the raw payload.

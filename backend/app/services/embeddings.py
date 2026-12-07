@@ -45,12 +45,12 @@ def _api_key(db: Session, provider: str) -> tuple[str | None, str]:
     s = get_settings()
     if provider == "gemini":
         return (s.gemini_api_key or None), "https://generativelanguage.googleapis.com/v1beta"
-    # openai: server env first, then a provider connection (global before project-scoped)
+    # openai: server env first, then a provider connection (global before brand-scoped)
     if s.openai_api_key:
         return s.openai_api_key, "https://api.openai.com/v1"
     conns = list(db.scalars(select(ProviderConnection).where(
         ProviderConnection.provider_key == "openai", ProviderConnection.is_enabled.is_(True))).all())
-    conns.sort(key=lambda c: c.project_id is not None)
+    conns.sort(key=lambda c: c.brand_id is not None)
     for c in conns:
         creds = decrypt_credentials(c.credentials_encrypted) or {}
         if creds.get("api_key"):

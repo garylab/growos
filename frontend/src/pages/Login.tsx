@@ -34,7 +34,7 @@ export function Login({ googleError }: { googleError?: string | null } = {}) {
     setBusy(true);
     try {
       if (tokenMode) {
-        const res = await fetch("/api/projects", { headers: { "X-Auth-Token": form.token } });
+        const res = await fetch("/api/brands", { headers: { "X-Auth-Token": form.token } });
         if (!res.ok) throw new Error("That access token was not accepted");
         setToken(form.token);
       } else {

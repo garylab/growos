@@ -49,8 +49,11 @@ def load_all() -> None:
     import app.tasks.backlinks  # noqa: F401
     import app.tasks.bing  # noqa: F401
     import app.tasks.search_data  # noqa: F401
+    import app.tasks.keyword_suggest  # noqa: F401
+    import app.tasks.prompt_suggest  # noqa: F401
     import app.tasks.brand  # noqa: F401
     import app.tasks.competitor  # noqa: F401
+    import app.tasks.competitor_suggest  # noqa: F401
     import app.tasks.crawl  # noqa: F401
     import app.tasks.geo  # noqa: F401
     import app.tasks.gsc  # noqa: F401

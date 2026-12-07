@@ -1,4 +1,4 @@
-"""Re-measure outcomes for a project's active actions against the latest first-party data.
+"""Re-measure outcomes for a brand's active actions against the latest first-party data.
 
 Outcome measurement was previously only ever triggered on demand (the action page's "Measure" button), so the
 results never refreshed when the daily Search Console / analytics syncs brought in new data. This task re-runs the
@@ -19,7 +19,7 @@ from app.tasks.registry import task
 @task("measure_outcomes", "Re-measure outcomes for active actions against the latest data")
 def measure_outcomes(ctx: TaskContext) -> dict[str, Any]:
     actions = ctx.db.scalars(select(ActionRecord).where(
-        ActionRecord.project_id == ctx.project_id,
+        ActionRecord.brand_id == ctx.brand_id,
         ActionRecord.status.in_(("in_progress", "done")))).all()
     measured = 0
     for a in actions:

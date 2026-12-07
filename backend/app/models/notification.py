@@ -18,10 +18,10 @@ class Notification(UUIDPrimaryKeyMixin, Base):
     """An event worth a human's attention. Shown in-app and, for user-addressed ones, emailed when SMTP is set."""
     __tablename__ = "notifications"
     __table_args__ = (Index("ix_notifications_user_unread", "user_id", "read_at"),
-                      Index("ix_notifications_project", "project_id", "created_at"))
+                      Index("ix_notifications_brand", "brand_id", "created_at"))
 
     user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     severity: Mapped[str] = mapped_column(String(10), default="info", nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)

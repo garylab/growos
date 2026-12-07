@@ -40,7 +40,7 @@ def test_main_wrapped_content_is_not_doubled():
     html = """<html><head><title>Pricing</title></head><body>
     <main><h1>Pricing</h1>
     <p>Our plans are simple and transparent, with no hidden fees anywhere in the whole product.</p>
-    <p>Every plan includes unlimited projects, email support and a fourteen day free trial.</p></main></body></html>"""
+    <p>Every plan includes unlimited brands, email support and a fourteen day free trial.</p></main></body></html>"""
     text = main_text(html, "https://example.com/pricing").text
     assert text.count("no hidden fees") == 1
     assert text.count("fourteen day free trial") == 1

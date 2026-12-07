@@ -6,8 +6,9 @@ import { api } from "@/lib/api";
 import { useAppStore } from "@/store/app";
 import { cn } from "@/lib/utils";
 import { TimeAgo } from "@/components/ui/time";
+import { brandPath, useBrands } from "@/hooks/useBrand";
 
-interface Notif { id: string; kind: string; severity: string; title: string; body: string | null; link: string | null; created_at: string; read_at: string | null }
+interface Notif { id: string; brand_id: string | null; kind: string; severity: string; title: string; body: string | null; link: string | null; created_at: string; read_at: string | null }
 interface Feed { unread: number; items: Notif[] }
 
 const SEV: Record<string, string> = {
@@ -21,10 +22,11 @@ const SEV: Record<string, string> = {
  */
 export function NotificationBell({ placement = "down", align = "left" }: { placement?: "up" | "down"; align?: "left" | "right" } = {}) {
   const user = useAppStore((s) => s.user);
+  const { data: brands } = useBrands();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const { data } = useQuery({ queryKey: ["notifications"], queryFn: () => api.get<Feed>("/notifications?limit=30"), enabled: !!user, refetchInterval: 60000 });
+  const { data } = useQuery({ queryKey: ["notifications", user?.id], queryFn: () => api.get<Feed>("/notifications?limit=30"), enabled: !!user, refetchInterval: 60000 });
   const readAll = useMutation({ mutationFn: () => api.post("/notifications/read-all"), onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }) });
   const readOne = useMutation({ mutationFn: (id: string) => api.post(`/notifications/${id}/read`), onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }) });
   useEffect(() => {
@@ -73,8 +75,11 @@ export function NotificationBell({ placement = "down", align = "left" }: { place
                   <div className="mt-1 text-[10px] text-muted-foreground"><TimeAgo value={n.created_at} /></div>
                 </div>
               );
-              return n.link
-                ? <Link key={n.id} to={n.link} onClick={() => { setOpen(false); if (!n.read_at) readOne.mutate(n.id); }}>{inner}</Link>
+              const brand = brands?.find((p) => p.id === n.brand_id);
+              const link = brand && n.link && /^\/(?:$|overview|plan|seo|geo|brand|competitors|results|actions|jobs|integrations|settings)(?:[/?#]|$)/.test(n.link)
+                ? brandPath(brand.slug, n.link) : n.brand_id && !brand ? "/" : n.link;
+              return link
+                ? <Link key={n.id} to={link} onClick={() => { setOpen(false); if (!n.read_at) readOne.mutate(n.id); }}>{inner}</Link>
                 : <div key={n.id}>{inner}</div>;
             })}
           </div>

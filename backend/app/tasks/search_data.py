@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.adapters.base import ProviderError
 from app.adapters.registry import provider_features, providers_with_feature
 from app.adapters.search_data.common import clean_keyword
-from app.models import (Competitor, Domain, Keyword, KeywordMetric, Project, ProviderConnection, RankedKeyword,
+from app.models import (Competitor, Domain, Keyword, KeywordMetric, Brand, ProviderConnection, RankedKeyword,
                         RankObservation)
 from app.services.providers import connection_features, get_adapter, record_usage
 from app.tasks.context import TaskContext
@@ -30,26 +30,26 @@ FEATURE_LABELS = {
 }
 
 
-def search_data_connections(db, project_id: uuid.UUID | None) -> list[ProviderConnection]:
-    """Enabled search-data connections visible to this project, project-scoped first, then oldest."""
+def search_data_connections(db, brand_id: uuid.UUID | None) -> list[ProviderConnection]:
+    """Enabled search-data connections visible to this brand, brand-scoped first, then oldest."""
     conns = [c for c in db.scalars(select(ProviderConnection).where(ProviderConnection.category == "search_data")).all()
-             if c.project_id in (None, project_id) and c.is_enabled]
-    conns.sort(key=lambda c: (c.project_id is None, c.created_at))
+             if c.brand_id in (None, brand_id) and c.is_enabled]
+    conns.sort(key=lambda c: (c.brand_id is None, c.created_at))
     return conns
 
 
-def connected_provider(db, project_id: uuid.UUID, feature: str | None = None) -> str | None:
-    """The search-data provider for this project, or the first one that can do `feature`."""
-    for c in search_data_connections(db, project_id):
+def connected_provider(db, brand_id: uuid.UUID, feature: str | None = None) -> str | None:
+    """The search-data provider for this brand, or the first one that can do `feature`."""
+    for c in search_data_connections(db, brand_id):
         if feature is None or feature in connection_features(c):
             return c.provider_key
     return None
 
 
-def _no_provider(ctx: TaskContext, project_id: uuid.UUID, feature: str) -> None:
+def _no_provider(ctx: TaskContext, brand_id: uuid.UUID, feature: str) -> None:
     """Raise the most useful error available when nothing connected can do `feature`."""
     label = FEATURE_LABELS.get(feature, feature)
-    connected = [c.provider_key for c in search_data_connections(ctx.db, project_id)]
+    connected = [c.provider_key for c in search_data_connections(ctx.db, brand_id)]
     if connected:
         able = providers_with_feature(feature, category="search_data")
         raise ValueError(f"None of the connected keyword providers ({', '.join(connected)}) can {label}. "
@@ -57,18 +57,18 @@ def _no_provider(ctx: TaskContext, project_id: uuid.UUID, feature: str) -> None:
     raise ValueError("No keyword provider is connected — add one under Integrations → Keyword & SERP data")
 
 
-def _provider(ctx: TaskContext, project_id: uuid.UUID, feature: str):
+def _provider(ctx: TaskContext, brand_id: uuid.UUID, feature: str):
     """The single provider for jobs that only make sense once — pricing a keyword list, charting a trend."""
     label = FEATURE_LABELS.get(feature, feature)
-    provider = ctx.params.get("provider_key") or connected_provider(ctx.db, project_id, feature)
+    provider = ctx.params.get("provider_key") or connected_provider(ctx.db, brand_id, feature)
     if not provider:
-        _no_provider(ctx, project_id, feature)
+        _no_provider(ctx, brand_id, feature)
     if feature not in provider_features(provider):
         raise ValueError(f"{provider} cannot {label}")
-    return provider, *get_adapter(ctx.db, project_id, provider)
+    return provider, *get_adapter(ctx.db, brand_id, provider)
 
 
-def _providers(ctx: TaskContext, project_id: uuid.UUID, feature: str) -> list[tuple[str, Any, Any]]:
+def _providers(ctx: TaskContext, brand_id: uuid.UUID, feature: str) -> list[tuple[str, Any, Any]]:
     """Every connected provider that can do `feature`.
 
     Rank tracking is why this exists alongside `_provider`: a position on Google and a position on Bing are two
@@ -77,23 +77,23 @@ def _providers(ctx: TaskContext, project_id: uuid.UUID, feature: str) -> list[tu
     that job still takes one provider. `provider_key` or `provider_keys` in the job params narrows the set.
     """
     wanted = {k for k in [ctx.params.get("provider_key"), *(ctx.params.get("provider_keys") or [])] if k}
-    keys = list(dict.fromkeys(c.provider_key for c in search_data_connections(ctx.db, project_id)
+    keys = list(dict.fromkeys(c.provider_key for c in search_data_connections(ctx.db, brand_id)
                               if feature in connection_features(c)))
     if wanted:
         keys = [k for k in keys if k in wanted]
     if not keys:
-        _no_provider(ctx, project_id, feature)
-    return [(k, *get_adapter(ctx.db, project_id, k)) for k in keys]
+        _no_provider(ctx, brand_id, feature)
+    return [(k, *get_adapter(ctx.db, brand_id, k)) for k in keys]
 
 
-def _collect_fallback(ctx: TaskContext, project_id: uuid.UUID, feature: str, call):
+def _collect_fallback(ctx: TaskContext, brand_id: uuid.UUID, feature: str, call):
     """Run `call(adapter)` against each connected provider that can do `feature`, in order, until one succeeds.
 
     A single-provider job (pricing keywords, charting a trend) no longer dies when its preferred provider is out of
     credits or quota — e.g. a DataForSEO 402 falls through to Semrush. Returns (provider, adapter, conn, result);
     raises the last ProviderError if every capable provider failed.
     """
-    providers = _providers(ctx, project_id, feature)   # ordered, capable; raises if none connected
+    providers = _providers(ctx, brand_id, feature)   # ordered, capable; raises if none connected
     last_exc: ProviderError | None = None
     for i, (provider, adapter, conn) in enumerate(providers):
         try:
@@ -113,8 +113,8 @@ def _host(value: str) -> str:
 
 @task("sync_keyword_metrics", "Fetch search volume, difficulty and CPC for the brand’s target keywords")
 def sync_keyword_metrics(ctx: TaskContext) -> dict[str, Any]:
-    project_id = ctx.project_id
-    keywords = ctx.db.scalars(select(Keyword).where(Keyword.project_id == project_id,
+    brand_id = ctx.brand_id
+    keywords = ctx.db.scalars(select(Keyword).where(Keyword.brand_id == brand_id,
                                                     Keyword.is_target.is_(True))).all()
     if not keywords:
         return {"priced": 0, "note": "No target keywords yet — add some under Settings"}
@@ -122,12 +122,12 @@ def sync_keyword_metrics(ctx: TaskContext) -> dict[str, Any]:
     ctx.progress(20, f"Pricing {len(by_text)} keyword(s)")
     # Falls back across connected providers (e.g. Semrush) when the first is out of credits/quota.
     provider, adapter, conn, result = _collect_fallback(
-        ctx, project_id, "keyword_metrics", lambda a: a.collect_keyword_metrics({"keywords": list(by_text)}))
+        ctx, brand_id, "keyword_metrics", lambda a: a.collect_keyword_metrics({"keywords": list(by_text)}))
     ctx.save_artifact(provider, "keyword_metrics", result.raw, meta=result.meta)
     rows = adapter.normalize_keyword_metrics(result)
 
     today: date = datetime.now(UTC).date()
-    values = [{"project_id": project_id, "keyword_id": by_text[r["keyword"]].id, "provider_key": provider,
+    values = [{"brand_id": brand_id, "keyword_id": by_text[r["keyword"]].id, "provider_key": provider,
                "observed_on": today, **{k: v for k, v in r.items() if k != "keyword"}}
               for r in rows if r["keyword"] in by_text]
     for i in range(0, len(values), 500):
@@ -137,7 +137,7 @@ def sync_keyword_metrics(ctx: TaskContext) -> dict[str, Any]:
             "cpc": stmt.excluded.cpc, "competition": stmt.excluded.competition,
             "intent": stmt.excluded.intent, "collected_at": stmt.excluded.collected_at})
         ctx.db.execute(stmt)
-    record_usage(ctx.db, project_id=project_id, provider_key=provider, operation="keyword_metrics",
+    record_usage(ctx.db, brand_id=brand_id, provider_key=provider, operation="keyword_metrics",
                  job_id=ctx.job.id, connection_id=conn.id if conn else None, units=1)
     ctx.db.commit()
     unmatched = [r["keyword"] for r in rows if r["keyword"] not in by_text][:10]
@@ -147,12 +147,12 @@ def sync_keyword_metrics(ctx: TaskContext) -> dict[str, Any]:
 
 @task("sync_ranked_keywords", "Fetch what your site and your competitors rank for, for the keyword gap")
 def sync_ranked_keywords(ctx: TaskContext) -> dict[str, Any]:
-    project_id = ctx.project_id
-    provider, adapter, conn = _provider(ctx, project_id, "ranked_keywords")
-    own = [d for d in ctx.db.scalars(select(Domain).where(Domain.project_id == project_id,
+    brand_id = ctx.brand_id
+    provider, adapter, conn = _provider(ctx, brand_id, "ranked_keywords")
+    own = [d for d in ctx.db.scalars(select(Domain).where(Domain.brand_id == brand_id,
                                                           Domain.role == "primary")).all()]
     comp_hosts = [_host(d.hostname) for d in ctx.db.scalars(
-        select(Domain).where(Domain.project_id == project_id, Domain.role == "competitor")).all()]
+        select(Domain).where(Domain.brand_id == brand_id, Domain.role == "competitor")).all()]
     targets = [(_host(d.hostname), True) for d in own] + [(h, False) for h in comp_hosts if h]
     # `hosts` re-syncs just a few sites — each host is a separate billed request, so this is the cheap path.
     if wanted := {_host(h) for h in (ctx.params.get("hosts") or []) if h}:
@@ -172,7 +172,7 @@ def sync_ranked_keywords(ctx: TaskContext) -> dict[str, Any]:
             failures[host] = str(exc)[:200]
             ctx.log(f"Ranked keywords failed for {host}: {exc}", level="warning")
             continue
-        values = [{"project_id": project_id, "provider_key": provider, "host": host, "is_own": is_own,
+        values = [{"brand_id": brand_id, "provider_key": provider, "host": host, "is_own": is_own,
                    "observed_on": today, **r} for r in rows]
         for i in range(0, len(values), 500):
             stmt = insert(RankedKeyword).values(values[i:i + 500])
@@ -183,7 +183,7 @@ def sync_ranked_keywords(ctx: TaskContext) -> dict[str, Any]:
                 "collected_at": stmt.excluded.collected_at})
             ctx.db.execute(stmt)
         stored += len(values)
-        record_usage(ctx.db, project_id=project_id, provider_key=provider, operation="ranked_keywords",
+        record_usage(ctx.db, brand_id=brand_id, provider_key=provider, operation="ranked_keywords",
                      job_id=ctx.job.id, connection_id=conn.id if conn else None, units=1)
     ctx.db.commit()
     return {"provider": provider, "hosts": len(targets), "keywords_stored": stored,
@@ -198,12 +198,12 @@ def sync_rankings(ctx: TaskContext) -> dict[str, Any]:
     engine's rows are keyed by its own `provider_key` so the two are never averaged together. That does mean two
     connections cost twice as many searches as one — `provider_keys` in the job params restricts a run to a subset.
     """
-    project_id = ctx.project_id
-    providers = _providers(ctx, project_id, "rank_tracking")
-    domain = ctx.db.scalar(select(Domain).where(Domain.project_id == project_id, Domain.role == "primary"))
+    brand_id = ctx.brand_id
+    providers = _providers(ctx, brand_id, "rank_tracking")
+    domain = ctx.db.scalar(select(Domain).where(Domain.brand_id == brand_id, Domain.role == "primary"))
     if domain is None:
         raise ValueError("Add your website under Settings first")
-    keywords = ctx.db.scalars(select(Keyword).where(Keyword.project_id == project_id,
+    keywords = ctx.db.scalars(select(Keyword).where(Keyword.brand_id == brand_id,
                                                     Keyword.is_target.is_(True))
                               .order_by(Keyword.importance.desc())).all()
     cap = int(ctx.params.get("limit") or 50)          # one request per keyword; never run away with the bill
@@ -237,7 +237,7 @@ def sync_rankings(ctx: TaskContext) -> dict[str, Any]:
             if row is None:
                 continue
             stmt = insert(RankObservation).values([{
-                "project_id": project_id, "keyword_id": kw.id, "domain_id": domain.id, "provider_key": provider,
+                "brand_id": brand_id, "keyword_id": kw.id, "domain_id": domain.id, "provider_key": provider,
                 "observed_on": today, "position": row["position"], "url": row["url"],
                 "serp_features": row["serp_features"]}])
             stmt = stmt.on_conflict_do_update(constraint="uq_rank_observation_day", set_={
@@ -246,7 +246,7 @@ def sync_rankings(ctx: TaskContext) -> dict[str, Any]:
             ctx.db.execute(stmt)
             checked += 1
             found += 1 if row["position"] else 0
-        record_usage(ctx.db, project_id=project_id, provider_key=provider, operation="serp",
+        record_usage(ctx.db, brand_id=brand_id, provider_key=provider, operation="serp",
                      job_id=ctx.job.id, connection_id=conn.id if conn else None, units=max(1, spent or checked))
         ctx.db.commit()
         by_provider[provider] = {"checked": checked, "ranking": found, "absent": checked - found,
@@ -265,16 +265,16 @@ def discover_keywords(ctx: TaskContext) -> dict[str, Any]:
     cheap search per angle, whereas a keyword database charges to price every term you hand it, so the expensive
     provider should only ever see candidates that survived a human glance.
     """
-    project_id = ctx.project_id
-    provider, adapter, conn = _provider(ctx, project_id, "keyword_discovery")
-    project = ctx.db.get(Project, project_id)
-    if project is None:
+    brand_id = ctx.brand_id
+    provider, adapter, conn = _provider(ctx, brand_id, "keyword_discovery")
+    brand = ctx.db.get(Brand, brand_id)
+    if brand is None:
         raise ValueError("Brand not found")
 
     seeds = [clean_keyword(s) for s in (ctx.params.get("seeds") or [])]
     if not any(seeds):
         seeds = [clean_keyword(k.text) for k in ctx.db.scalars(
-            select(Keyword).where(Keyword.project_id == project_id, Keyword.is_target.is_(True))
+            select(Keyword).where(Keyword.brand_id == brand_id, Keyword.is_target.is_(True))
             .order_by(Keyword.importance.desc())).all()]
     seeds = [s for s in dict.fromkeys(seeds) if s][:int(ctx.params.get("max_seeds") or 10)]
     if not seeds:
@@ -287,7 +287,7 @@ def discover_keywords(ctx: TaskContext) -> dict[str, Any]:
     if adapter.config.get("discovery_trends"):
         angles.append(("trends", adapter.collect_trend_queries))
 
-    known = {clean_keyword(t) for t in ctx.db.scalars(select(Keyword.text).where(Keyword.project_id == project_id)).all()}
+    known = {clean_keyword(t) for t in ctx.db.scalars(select(Keyword.text).where(Keyword.brand_id == brand_id)).all()}
     ideas: dict[str, dict[str, Any]] = {}
     spent, failures = 0, {}
     for n, seed in enumerate(seeds, start=1):
@@ -320,14 +320,15 @@ def discover_keywords(ctx: TaskContext) -> dict[str, Any]:
                       meta={"seeds": seeds, "searches": spent, "angles": [a for a, _f in angles]})
     stored = 0
     if ranked:
-        values = [{"project_id": project_id, "text": r["keyword"][:300], "language": project.default_language,
-                   "country": project.default_country, "is_target": False, "importance": 2,
+        values = [{"brand_id": brand_id, "text": r["keyword"][:300], "language": brand.default_language,
+                   "country": brand.default_country, "is_target": False, "importance": 2,
                    "source": f"serpapi:{'+'.join(r['sources'])}"[:50],
                    "tags": [f"seed:{r['seed']}"[:60]]} for r in ranked]
         for i in range(0, len(values), 500):
-            stmt = insert(Keyword).values(values[i:i + 500]).on_conflict_do_nothing(constraint="uq_keyword")
-            stored += ctx.db.execute(stmt).rowcount or 0
-    record_usage(ctx.db, project_id=project_id, provider_key=provider, operation="keyword_discovery",
+            # RETURNING, not rowcount: the latter is -1 for a multi-row ON CONFLICT DO NOTHING.
+            stmt = insert(Keyword).values(values[i:i + 500]).on_conflict_do_nothing(constraint="uq_keyword").returning(Keyword.id)
+            stored += len(ctx.db.execute(stmt).all())
+    record_usage(ctx.db, brand_id=brand_id, provider_key=provider, operation="keyword_discovery",
                  job_id=ctx.job.id, connection_id=conn.id if conn else None, units=max(1, spent))
     ctx.db.commit()
     return {"provider": provider, "seeds": seeds, "searches_used": spent, "candidates": len(ranked),
@@ -344,12 +345,12 @@ def sync_keyword_seasonality(ctx: TaskContext) -> dict[str, Any]:
     artifact with a direction summary in the job result rather than being written into `keyword_metrics`, where it
     would sit next to real volumes and invite the two being read as the same kind of number.
     """
-    project_id = ctx.project_id
-    provider, adapter, conn = _provider(ctx, project_id, "keyword_trends")
+    brand_id = ctx.brand_id
+    provider, adapter, conn = _provider(ctx, brand_id, "keyword_trends")
     wanted = [clean_keyword(k) for k in (ctx.params.get("keywords") or [])]
     if not any(wanted):
         wanted = [clean_keyword(k.text) for k in ctx.db.scalars(
-            select(Keyword).where(Keyword.project_id == project_id, Keyword.is_target.is_(True))
+            select(Keyword).where(Keyword.brand_id == brand_id, Keyword.is_target.is_(True))
             .order_by(Keyword.importance.desc())).all()]
     wanted = [w for w in dict.fromkeys(wanted) if w][:5]
     if not wanted:
@@ -358,7 +359,7 @@ def sync_keyword_seasonality(ctx: TaskContext) -> dict[str, Any]:
     result = adapter.collect_interest_over_time({"keywords": wanted, "date": ctx.params.get("date")})
     ctx.save_artifact(provider, "keyword_trends", result.raw, meta=result.meta)
     rows = adapter.normalize_interest_over_time(result)
-    record_usage(ctx.db, project_id=project_id, provider_key=provider, operation="keyword_trends",
+    record_usage(ctx.db, brand_id=brand_id, provider_key=provider, operation="keyword_trends",
                  job_id=ctx.job.id, connection_id=conn.id if conn else None,
                  units=int(result.meta.get("searches") or 1))
     ctx.db.commit()

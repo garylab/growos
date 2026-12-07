@@ -23,8 +23,8 @@ class TaskContext:
     job: CollectionJob
 
     @property
-    def project_id(self) -> uuid.UUID | None:
-        return self.job.project_id
+    def brand_id(self) -> uuid.UUID | None:
+        return self.job.brand_id
 
     @property
     def params(self) -> dict[str, Any]:
@@ -41,12 +41,12 @@ class TaskContext:
 
     def save_artifact(self, provider_key: str, kind: str, payload: Any, *, content_type: str = "application/json",
                       meta: dict[str, Any] | None = None, ext: str | None = None) -> RawArtifact:
-        pid = self.project_id or "global"
+        pid = self.brand_id or "global"
         if isinstance(payload, bytes):
             path, sha, size = store_bytes(pid, kind, payload, ext or "bin")
         else:
             path, sha, size = store_json(pid, kind, payload)
-        art = RawArtifact(project_id=self.project_id, job_id=self.job.id, provider_key=provider_key, kind=kind,
+        art = RawArtifact(brand_id=self.brand_id, job_id=self.job.id, provider_key=provider_key, kind=kind,
                           storage_path=path, content_type=content_type, sha256=sha, size_bytes=size, meta=meta or {})
         self.db.add(art)
         self.db.flush()

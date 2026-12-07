@@ -1,10 +1,12 @@
+import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { BrandLink as Link } from "@/components/BrandLink";
 import { Plus } from "lucide-react";
 import { api, type Competitor, type Prompt } from "@/lib/api";
-import { useCompetitors, useProject, useProjectId } from "@/hooks/useProject";
+import { useCompetitors, useBrand, useBrandId } from "@/hooks/useBrand";
 import { useActiveTab } from "@/hooks/useTabRoute";
+import { useBrandAccess } from "@/hooks/useBrandAccess";
 import { GEO_TABS } from "@/lib/nav";
 import { EmptyState, ErrorBox, InfoHint, Loading, Metric, PageHeader } from "@/components/ui/misc";
 import { Pagination, usePaged } from "@/components/ui/pagination";
@@ -91,10 +93,11 @@ const GEO_TAB_META: Record<string, { title: string; info: string }> = {
 };
 
 export function AIVisibilityPage() {
-  const pid = useProjectId();
-  const { data: prompts, isLoading } = useQuery({ queryKey: ["prompts", pid], queryFn: () => api.get<Prompt[]>(`/projects/${pid}/geo/prompts`) });
+  const pid = useBrandId();
+  const { data: prompts, isLoading } = useQuery({ queryKey: ["prompts", pid], queryFn: () => api.get<Prompt[]>(`/brands/${pid}/geo/prompts`) });
   const [adding, setAdding] = useState(false);
   const [trafficDays, setTrafficDays] = useState(90);
+  const { canEdit } = useBrandAccess();
   const tab = useActiveTab(GEO_TABS, "visibility");
   if (isLoading) return <Loading />;
   return (
@@ -104,7 +107,7 @@ export function AIVisibilityPage() {
         info={GEO_TAB_META[tab]?.info ?? "How often AI assistants mention your brand and competitors for the prompts your customers ask."}
         actions={<>
           {tab === "ai-traffic" && <Select className="w-36" value={trafficDays} onChange={(e) => setTrafficDays(Number(e.target.value))}>{[28, 90, 180, 365].map((n) => <option key={n} value={n}>Last {n} days</option>)}</Select>}
-          {tab === "prompts" && <Button variant="outline" onClick={() => setAdding(true)}>Add prompts</Button>}
+          {canEdit && tab === "prompts" && <Button variant="outline" onClick={() => setAdding(true)}>Add prompts</Button>}
         </>}
       />
       {tab === "visibility" && <VisibilityTab pid={pid} />}
@@ -120,9 +123,9 @@ export function AIVisibilityPage() {
 
 function VisibilityTab({ pid }: { pid: string }) {
   const [filter, setFilter] = useState("");
-  const { data: project } = useProject();
-  const { data, isLoading } = useQuery({ queryKey: ["visibility", pid], queryFn: () => api.get<Visibility>(`/projects/${pid}/geo/visibility`), refetchInterval: 15000 });
-  const { data: runs } = useQuery({ queryKey: ["geo-runs", pid], queryFn: () => api.get<Summary[]>(`/projects/${pid}/geo/runs`), refetchInterval: 15000 });
+  const { data: brand } = useBrand();
+  const { data, isLoading } = useQuery({ queryKey: ["visibility", pid], queryFn: () => api.get<Visibility>(`/brands/${pid}/geo/visibility`), refetchInterval: 15000 });
+  const { data: runs } = useQuery({ queryKey: ["geo-runs", pid], queryFn: () => api.get<Summary[]>(`/brands/${pid}/geo/runs`), refetchInterval: 15000 });
   // Every hook runs before the early returns below, or the hook count changes once data arrives.
   const promptRows = useMemo(() => (data?.by_prompt ?? []).filter((row) => !filter || `${row.prompt} ${row.provider} ${row.intent ?? ""} ${row.topic ?? ""}`.toLowerCase().includes(filter.toLowerCase())), [data?.by_prompt, filter]);
   const pagedPrompts = usePaged(promptRows);
@@ -131,7 +134,7 @@ function VisibilityTab({ pid }: { pid: string }) {
   const s = data.summary, p = data.previous;
   const comps = Object.entries(s.competitors);
   const competitorSeries = [
-    { key: "brand", label: project?.brand_name ?? "Your brand", color: "#7c3aed", width: 3 },
+    { key: "brand", label: brand?.brand_name ?? "Your brand", color: "#7c3aed", width: 3 },
     ...comps.map(([name], index) => ({
       key: `competitor_${index}`,
       label: name,
@@ -166,14 +169,14 @@ function VisibilityTab({ pid }: { pid: string }) {
       )}
       <section className="w-full min-w-0">
         <CardHeader><CardTitle info="Rates are the share of repeated samples. “Pos.” is the average order of first appearance among tracked entities (1 = mentioned first). “Shown” is how often the surface produced an answer at all — Google runs no AI Overview for many queries, and a brand rate of 0% across answers that never appeared means something different from being left out of one.">By prompt and provider</CardTitle></CardHeader>
-        <CardContent className="w-full">
+        <RowSelection rows={promptRows} rowKey={r => JSON.stringify([r.prompt_id,r.provider])}><CardContent className="w-full">
           <div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter prompts or providers…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-visibility-by-prompt.csv" rows={promptRows} columns={PROMPT_ROW_COLUMNS} /></div></div>
           <Table>
-            <THead><TR><TH>Prompt</TH><TH>Provider</TH><TH>Samples</TH><TH>Shown</TH><TH>Grounded</TH><TH>Brand</TH><TH>Pos.</TH><TH>Own site cited</TH><TH>Competitors</TH><TH>Top cited domains</TH></TR></THead>
-            <TBody>{pagedPrompts.items.map((r) => <TR key={r.prompt_id + r.provider}><TD className="max-w-xs text-xs">{r.prompt}<div className="text-muted-foreground">{r.intent}{r.topic ? ` · ${r.topic}` : ""}</div></TD><TD className="text-xs">{r.provider}<div className="text-muted-foreground">{r.models.join(", ")}</div></TD><TD>{r.samples}</TD><TD className={r.answer_shown < r.samples ? "text-amber-700 dark:text-amber-300" : undefined}>{r.answer_shown}/{r.samples}</TD><TD>{r.grounded_samples}/{r.samples}</TD><TD><Badge variant={r.brand_mention_rate >= 0.5 ? "success" : r.brand_mention_rate > 0 ? "warning" : "danger"}>{fmtPct(r.brand_mention_rate, 0)}</Badge>{r.answer_shown < r.samples && r.brand_mention_rate_when_shown != null && <div className="text-xs text-muted-foreground">{fmtPct(r.brand_mention_rate_when_shown, 0)} of answers shown</div>}</TD><TD className="tabular-nums">{r.brand_avg_position ?? "—"}</TD><TD>{fmtPct(r.own_domain_cited_rate, 0)}</TD><TD className="text-xs">{Object.entries(r.competitors).sort((a, b) => b[1].rate - a[1].rate).map(([n, v]) => <div key={n}>{n} <span className="text-muted-foreground">{fmtPct(v.rate, 0)}{v.avg_position ? ` · pos ${v.avg_position}` : ""}</span></div>)}</TD><TD className="text-xs text-muted-foreground">{r.top_cited_domains.slice(0, 4).map(([d, n]) => `${d} (${n})`).join(", ")}</TD></TR>)}</TBody>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Prompt</TH><TH>Provider</TH><TH>Samples</TH><TH>Shown</TH><TH>Grounded</TH><TH>Brand</TH><TH>Pos.</TH><TH>Own site cited</TH><TH>Competitors</TH><TH>Top cited domains</TH></TR></THead>
+            <TBody>{pagedPrompts.items.map((r) => <TR key={r.prompt_id + r.provider}><TD><SelectRow row={r} /></TD><TD className="max-w-xs text-xs">{r.prompt}<div className="text-muted-foreground">{r.intent}{r.topic ? ` · ${r.topic}` : ""}</div></TD><TD className="text-xs">{r.provider}<div className="text-muted-foreground">{r.models.join(", ")}</div></TD><TD>{r.samples}</TD><TD className={r.answer_shown < r.samples ? "text-amber-700 dark:text-amber-300" : undefined}>{r.answer_shown}/{r.samples}</TD><TD>{r.grounded_samples}/{r.samples}</TD><TD><Badge variant={r.brand_mention_rate >= 0.5 ? "success" : r.brand_mention_rate > 0 ? "warning" : "danger"}>{fmtPct(r.brand_mention_rate, 0)}</Badge>{r.answer_shown < r.samples && r.brand_mention_rate_when_shown != null && <div className="text-xs text-muted-foreground">{fmtPct(r.brand_mention_rate_when_shown, 0)} of answers shown</div>}</TD><TD className="tabular-nums">{r.brand_avg_position ?? "—"}</TD><TD>{fmtPct(r.own_domain_cited_rate, 0)}</TD><TD className="text-xs">{Object.entries(r.competitors).sort((a, b) => b[1].rate - a[1].rate).map(([n, v]) => <div key={n}>{n} <span className="text-muted-foreground">{fmtPct(v.rate, 0)}{v.avg_position ? ` · pos ${v.avg_position}` : ""}</span></div>)}</TD><TD className="text-xs text-muted-foreground">{r.top_cited_domains.slice(0, 4).map(([d, n]) => `${d} (${n})`).join(", ")}</TD></TR>)}</TBody>
           </Table>
           <Pagination state={pagedPrompts} label="rows" />
-        </CardContent>
+        </CardContent></RowSelection>
       </section>
     </div>
   );
@@ -182,16 +185,16 @@ function VisibilityTab({ pid }: { pid: string }) {
 function AnswersTab({ pid, prompts }: { pid: string; prompts: Prompt[] }) {
   const [f, setF] = useState({ prompt_id: "", provider_key: "" });
   const qs = new URLSearchParams({ limit: "100" }); if (f.prompt_id) qs.set("prompt_id", f.prompt_id); if (f.provider_key) qs.set("provider_key", f.provider_key);
-  const { data, isLoading } = useQuery({ queryKey: ["observations", pid, f], queryFn: () => api.get<Observation[]>(`/projects/${pid}/geo/observations?${qs}`) });
+  const { data, isLoading } = useQuery({ queryKey: ["observations", pid, f], queryFn: () => api.get<Observation[]>(`/brands/${pid}/geo/observations?${qs}`) });
   const [open, setOpen] = useState<Observation | null>(null);
   const paged = usePaged(data);
   return (
-    <div className="space-y-3">
+    <RowSelection rows={data ?? []} rowKey={r => r.id}><div className="space-y-3">
       <div className="flex gap-2"><Select className="w-96" value={f.prompt_id} onChange={(e) => setF({ ...f, prompt_id: e.target.value })}><option value="">All prompts</option>{prompts.map((p) => <option key={p.id} value={p.id}>{p.text.slice(0, 80)}</option>)}</Select><SearchBox className="w-64" placeholder="Search providers…" value={f.provider_key} onSearch={(provider_key) => setF({ ...f, provider_key })} /><div className="ml-auto"><CsvExportButton filename="ai-answers.csv" rows={data ?? []} columns={ANSWER_COLUMNS} /></div></div>
       {isLoading ? <Loading /> : !data?.length ? <EmptyState title="No answers collected yet" /> : (
         <Table>
-          <THead><TR><TH>When</TH><TH>Provider / model</TH><TH>Prompt</TH><TH>Grounded</TH><TH>Brand</TH><TH>Mentions</TH><TH>Citations</TH><TH /></TR></THead>
-          <TBody>{paged.items.map((o) => <TR key={o.id}><TD className="text-xs whitespace-nowrap"><TimeAgo value={o.observed_at} /></TD><TD className="text-xs">{o.provider_key}<div className="text-muted-foreground">{o.model_version ?? o.model}</div></TD><TD className="text-xs max-w-xs truncate">{prompts.find((p) => p.id === o.prompt_id)?.text}</TD><TD><Badge variant={o.grounded ? "info" : "muted"}>{o.grounding_type}</Badge></TD><TD>{o.error ? <Badge variant="danger">error</Badge> : <Badge variant={o.brand_mentioned ? "success" : "danger"}>{o.brand_mentioned ? `yes${o.brand_position ? ` · #${o.brand_position}` : ""}` : "no"}</Badge>}</TD><TD className="text-xs">{o.mentions.map((m) => <span key={m.entity_name} className={`mr-1 ${m.entity_type === "brand" ? "font-medium" : ""}`}>{m.entity_name}{m.position ? `#${m.position}` : ""}</span>)}</TD><TD className="text-xs">{o.citations.length}</TD><TD><Button size="sm" variant="ghost" onClick={() => setOpen(o)}>View</Button></TD></TR>)}</TBody>
+          <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>When</TH><TH>Provider / model</TH><TH>Prompt</TH><TH>Grounded</TH><TH>Brand</TH><TH>Mentions</TH><TH>Citations</TH><TH /></TR></THead>
+          <TBody>{paged.items.map((o) => <TR key={o.id}><TD><SelectRow row={o} /></TD><TD className="text-xs whitespace-nowrap"><TimeAgo value={o.observed_at} /></TD><TD className="text-xs">{o.provider_key}<div className="text-muted-foreground">{o.model_version ?? o.model}</div></TD><TD className="text-xs max-w-xs truncate">{prompts.find((p) => p.id === o.prompt_id)?.text}</TD><TD><Badge variant={o.grounded ? "info" : "muted"}>{o.grounding_type}</Badge></TD><TD>{o.error ? <Badge variant="danger">error</Badge> : <Badge variant={o.brand_mentioned ? "success" : "danger"}>{o.brand_mentioned ? `yes${o.brand_position ? ` · #${o.brand_position}` : ""}` : "no"}</Badge>}</TD><TD className="text-xs">{o.mentions.map((m) => <span key={m.entity_name} className={`mr-1 ${m.entity_type === "brand" ? "font-medium" : ""}`}>{m.entity_name}{m.position ? `#${m.position}` : ""}</span>)}</TD><TD className="text-xs">{o.citations.length}</TD><TD><Button size="sm" variant="ghost" onClick={() => setOpen(o)}>View</Button></TD></TR>)}</TBody>
         </Table>
       )}
       <Pagination state={paged} label="answers" />
@@ -202,13 +205,13 @@ function AnswersTab({ pid, prompts }: { pid: string; prompts: Prompt[] }) {
           <div className="mt-3 text-sm"><span className="font-medium">Citations:</span> {open.citations.length ? <ul className="text-xs list-disc pl-4">{open.citations.map((c) => <li key={c.url}><a className="text-primary hover:underline" href={c.url} target="_blank" rel="noreferrer">{c.title || c.url}</a> <span className="text-muted-foreground">({c.domain})</span></li>)}</ul> : <span className="text-muted-foreground">none (non-grounded or no citations returned)</span>}</div>
         </>}
       </DialogContent>}</Dialog>
-    </div>
+    </div></RowSelection>
   );
 }
 
 function AITrafficTab({ pid, days }: { pid: string; days: number }) {
   const [filter, setFilter] = useState("");
-  const { data, isLoading } = useQuery({ queryKey: ["ai-traffic", pid, days], queryFn: () => api.get<AITraffic>(`/projects/${pid}/geo/ai-traffic?days=${days}`) });
+  const { data, isLoading } = useQuery({ queryKey: ["ai-traffic", pid, days], queryFn: () => api.get<AITraffic>(`/brands/${pid}/geo/ai-traffic?days=${days}`) });
   if (isLoading) return <Loading />;
   const d = data?.domains?.[0];
   if (!d?.available) return <EmptyState title="No analytics data yet">{d?.reason ?? "Connect Google Analytics 4 under Integrations, then sync it."}</EmptyState>;
@@ -244,14 +247,14 @@ function AITrafficTab({ pid, days }: { pid: string; days: number }) {
           </CardContent></Card>
       )}
       <div className="grid lg:grid-cols-2 gap-4">
-        <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle>Which assistant sent them</CardTitle><CsvExportButton filename="ai-traffic-by-assistant.csv" rows={assistants} columns={ASSISTANT_TRAFFIC_COLUMNS} /></CardHeader><CardContent>
-          <Table><THead><TR><TH>Assistant</TH><TH className="text-right">Visits</TH><TH className="text-right">Conversions</TH><TH>Referrer</TH></TR></THead>
-            <TBody>{assistants.map((a) => <TR key={a.assistant}><TD className="font-medium">{a.assistant}</TD><TD className="text-right tabular-nums">{fmtInt(a.sessions)}</TD><TD className="text-right tabular-nums">{fmtInt(a.conversions)}</TD><TD className="text-xs text-muted-foreground">{a.sources.join(", ")}</TD></TR>)}</TBody></Table>
-        </CardContent></Card>
-        <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle info="The pages assistants point people to — keep these accurate and current.">Where they landed</CardTitle><CsvExportButton filename="ai-traffic-landing-pages.csv" rows={landingPages} columns={AI_LANDING_COLUMNS} /></CardHeader><CardContent>
-          <Table><THead><TR><TH>Landing page</TH><TH className="text-right">Visits</TH><TH className="text-right">Conv.</TH></TR></THead>
-            <TBody>{landingPages.map((p) => <TR key={p.landing_page}><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.landing_page} target="_blank" rel="noreferrer">{p.landing_page.replace(/^https?:\/\/[^/]+/, "") || "/"}</a></TD><TD className="text-right tabular-nums">{fmtInt(p.sessions)}</TD><TD className="text-right tabular-nums">{fmtInt(p.conversions)}</TD></TR>)}</TBody></Table>
-        </CardContent></Card>
+        <RowSelection rows={assistants} rowKey={r => r.assistant}><Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle>Which assistant sent them</CardTitle><CsvExportButton filename="ai-traffic-by-assistant.csv" rows={assistants} columns={ASSISTANT_TRAFFIC_COLUMNS} /></CardHeader><CardContent>
+          <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Assistant</TH><TH className="text-right">Visits</TH><TH className="text-right">Conversions</TH><TH>Referrer</TH></TR></THead>
+            <TBody>{assistants.map((a) => <TR key={a.assistant}><TD><SelectRow row={a} /></TD><TD className="font-medium">{a.assistant}</TD><TD className="text-right tabular-nums">{fmtInt(a.sessions)}</TD><TD className="text-right tabular-nums">{fmtInt(a.conversions)}</TD><TD className="text-xs text-muted-foreground">{a.sources.join(", ")}</TD></TR>)}</TBody></Table>
+        </CardContent></Card></RowSelection>
+        <RowSelection rows={landingPages} rowKey={r => r.landing_page}><Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle info="The pages assistants point people to — keep these accurate and current.">Where they landed</CardTitle><CsvExportButton filename="ai-traffic-landing-pages.csv" rows={landingPages} columns={AI_LANDING_COLUMNS} /></CardHeader><CardContent>
+          <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Landing page</TH><TH className="text-right">Visits</TH><TH className="text-right">Conv.</TH></TR></THead>
+            <TBody>{landingPages.map((p) => <TR key={p.landing_page}><TD><SelectRow row={p} /></TD><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.landing_page} target="_blank" rel="noreferrer">{p.landing_page.replace(/^https?:\/\/[^/]+/, "") || "/"}</a></TD><TD className="text-right tabular-nums">{fmtInt(p.sessions)}</TD><TD className="text-right tabular-nums">{fmtInt(p.conversions)}</TD></TR>)}</TBody></Table>
+        </CardContent></Card></RowSelection>
       </div>
     </div>
   );
@@ -259,7 +262,7 @@ function AITrafficTab({ pid, days }: { pid: string; days: number }) {
 
 function SourcesTab({ pid }: { pid: string }) {
   const [filter, setFilter] = useState("");
-  const { data, isLoading } = useQuery({ queryKey: ["citations", pid], queryFn: () => api.get<Citations>(`/projects/${pid}/geo/citations`) });
+  const { data, isLoading } = useQuery({ queryKey: ["citations", pid], queryFn: () => api.get<Citations>(`/brands/${pid}/geo/citations`) });
   const { data: competitors } = useCompetitors();
   const domains = useMemo(() => (data?.domains ?? []).filter((row) => !filter || `${row.domain} ${row.providers.join(" ")} ${row.sample_urls.join(" ")}`.toLowerCase().includes(filter.toLowerCase())), [data?.domains, filter]);
   const pagedDomains = usePaged(domains);
@@ -267,8 +270,8 @@ function SourcesTab({ pid }: { pid: string }) {
   if (!data?.domains.length) return <EmptyState title="No citations yet">Citations come only from grounded answers (OpenAI web search, Gemini Google Search, Perplexity).</EmptyState>;
   return (
     <section><CardHeader><CardTitle info="Earning accurate coverage on these sites improves how AI describes you. If a domain is a rival product, add it as a competitor to track its share of voice.">Websites that influence AI answers</CardTitle></CardHeader>
-      <CardContent><div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter domains or providers…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-influencing-sources.csv" rows={domains} columns={SOURCE_COLUMNS} /></div></div><Table><THead><TR><TH>Domain</TH><TH>Citations</TH><TH>Answers</TH><TH>Providers</TH><TH>Example URLs</TH><TH /></TR></THead>
-        <TBody>{pagedDomains.items.map((d) => <TR key={d.domain}><TD className="font-medium">{d.domain}</TD><TD>{d.citations}</TD><TD>{d.answers}</TD><TD className="text-xs">{d.providers.join(", ")}</TD><TD className="text-xs">{d.sample_urls.map((u) => <div key={u}><a className="text-primary hover:underline truncate block max-w-md" href={u} target="_blank" rel="noreferrer">{u}</a></div>)}</TD><TD className="text-right whitespace-nowrap"><AddCompetitorButton pid={pid} domain={d.domain} competitors={competitors ?? []} /></TD></TR>)}</TBody></Table><Pagination state={pagedDomains} label="domains" /></CardContent></section>
+      <RowSelection rows={domains} rowKey={r => r.domain}><CardContent><div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter domains or providers…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-influencing-sources.csv" rows={domains} columns={SOURCE_COLUMNS} /></div></div><Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Domain</TH><TH>Citations</TH><TH>Answers</TH><TH>Providers</TH><TH>Example URLs</TH><TH /></TR></THead>
+        <TBody>{pagedDomains.items.map((d) => <TR key={d.domain}><TD><SelectRow row={d} /></TD><TD className="font-medium">{d.domain}</TD><TD>{d.citations}</TD><TD>{d.answers}</TD><TD className="text-xs">{d.providers.join(", ")}</TD><TD className="text-xs">{d.sample_urls.map((u) => <div key={u}><a className="text-primary hover:underline truncate block max-w-md" href={u} target="_blank" rel="noreferrer">{u}</a></div>)}</TD><TD className="text-right whitespace-nowrap"><AddCompetitorButton pid={pid} domain={d.domain} competitors={competitors ?? []} /></TD></TR>)}</TBody></Table><Pagination state={pagedDomains} label="domains" /></CardContent></RowSelection></section>
   );
 }
 
@@ -281,10 +284,12 @@ function AddCompetitorButton({ pid, domain, competitors }: { pid: string; domain
   const qc = useQueryClient();
   const existing = competitors.find((c) => c.aliases.some((a) => a.toLowerCase().includes(domain.toLowerCase())) || c.name.toLowerCase() === competitorNameFromDomain(domain).toLowerCase());
   const add = useMutation({
-    mutationFn: () => api.post(`/projects/${pid}/competitors`, { name: competitorNameFromDomain(domain), aliases: [domain], website: `https://${domain}` }),
+    mutationFn: () => api.post(`/brands/${pid}/competitors`, { name: competitorNameFromDomain(domain), aliases: [domain], website: `https://${domain}` }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["competitors", pid] }); qc.invalidateQueries({ queryKey: ["domains", pid] }); },
   });
+  const { canEdit } = useBrandAccess();
   if (existing) return <Badge variant="muted">tracked as {existing.name}</Badge>;
+  if (!canEdit) return null;
   return (
     <>
       <Button size="sm" variant="outline" onClick={() => add.mutate()} disabled={add.isPending} title={`Track ${domain} as a competitor (name, alias and website are filled in)`}>
@@ -296,16 +301,22 @@ function AddCompetitorButton({ pid, domain, competitors }: { pid: string; domain
 }
 
 function PromptsTab({ pid, prompts, onAdd }: { pid: string; prompts: Prompt[]; onAdd: () => void }) {
+  const { canEdit } = useBrandAccess();
   const [filter, setFilter] = useState("");
   const qc = useQueryClient();
-  const upd = useMutation({ mutationFn: ({ id, ...body }: Partial<Prompt> & { id: string }) => api.patch(`/projects/${pid}/geo/prompts/${id}`, body), onSuccess: () => qc.invalidateQueries({ queryKey: ["prompts", pid] }) });
-  const del = useMutation({ mutationFn: (id: string) => api.delete(`/projects/${pid}/geo/prompts/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["prompts", pid] }) });
+  const upd = useMutation({ mutationFn: ({ id, ...body }: Partial<Prompt> & { id: string }) => api.patch(`/brands/${pid}/geo/prompts/${id}`, body), onSuccess: () => qc.invalidateQueries({ queryKey: ["prompts", pid] }) });
+  const del = useMutation({ mutationFn: (id: string) => api.delete(`/brands/${pid}/geo/prompts/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["prompts", pid] }) });
   const rows = prompts.filter((row) => !filter || `${row.text} ${row.intent} ${row.topic ?? ""} ${row.language} ${row.country}`.toLowerCase().includes(filter.toLowerCase()));
   const paged = usePaged(rows);
-  if (!prompts.length) return <EmptyState title="No prompts yet"><Button className="mt-2" onClick={onAdd}>Add prompts</Button></EmptyState>;
+  if (!prompts.length) return (
+    <EmptyState title="No prompts yet">
+      {canEdit ? "Add customer questions or generate suggestions using Run in the sidebar." : "No prompts have been added to this brand."}
+      {canEdit && <div className="mt-3 flex justify-center"><Button onClick={onAdd}>Add prompts</Button></div>}
+    </EmptyState>
+  );
   return (
-    <><div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter prompts…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-prompts.csv" rows={rows} columns={PROMPT_COLUMNS} /></div></div><Table><THead><TR><TH>Prompt</TH><TH>Intent</TH><TH>Topic</TH><TH>Locale</TH><TH>Samples/run</TH><TH>Active</TH><TH /></TR></THead>
-      <TBody>{paged.items.map((p) => <TR key={p.id}><TD className="max-w-md text-sm">{p.text}</TD><TD><Select value={p.intent} onChange={(e) => upd.mutate({ id: p.id, intent: e.target.value })} className="w-36">{["informational", "commercial", "comparison", "transactional", "navigational"].map((i) => <option key={i}>{i}</option>)}</Select></TD><TD className="text-xs">{p.topic ?? "—"}</TD><TD className="text-xs">{p.language}-{p.country}</TD><TD><Input type="number" min={1} max={10} className="w-16" defaultValue={p.samples_per_run} onBlur={(e) => upd.mutate({ id: p.id, samples_per_run: Number(e.target.value) })} /></TD><TD><input type="checkbox" checked={p.is_active} onChange={(e) => upd.mutate({ id: p.id, is_active: e.target.checked })} /></TD><TD><Button size="sm" variant="ghost" onClick={() => del.mutate(p.id)}>Delete</Button></TD></TR>)}</TBody></Table><Pagination state={paged} label="prompts" /></>
+    <RowSelection rows={rows} rowKey={r => r.id}><div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter prompts…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-prompts.csv" actions={canEdit ? [{ label: "Activate", run: p => upd.mutateAsync({ id: p.id, is_active: true }) }, { label: "Deactivate", run: p => upd.mutateAsync({ id: p.id, is_active: false }) }, { label: "Remove", confirm: true, run: row => del.mutateAsync(row.id) }] : []} rows={rows} columns={PROMPT_COLUMNS} /></div></div><Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Prompt</TH><TH>Intent</TH><TH>Topic</TH><TH>Locale</TH><TH>Samples/run</TH><TH>Active</TH><TH /></TR></THead>
+      <TBody>{paged.items.map((p) => <TR key={p.id}><TD><SelectRow row={p} /></TD><TD className="max-w-md text-sm">{p.text}</TD><TD><Select disabled={!canEdit} value={p.intent} onChange={(e) => upd.mutate({ id: p.id, intent: e.target.value })} className="w-36">{["informational", "commercial", "comparison", "transactional", "navigational"].map((i) => <option key={i}>{i}</option>)}</Select></TD><TD className="text-xs">{p.topic ?? "—"}</TD><TD className="text-xs">{p.language}-{p.country}</TD><TD><Input disabled={!canEdit} type="number" min={1} max={10} className="w-16" defaultValue={p.samples_per_run} onBlur={(e) => upd.mutate({ id: p.id, samples_per_run: Number(e.target.value) })} /></TD><TD><input disabled={!canEdit} type="checkbox" checked={p.is_active} onChange={(e) => upd.mutate({ id: p.id, is_active: e.target.checked })} /></TD><TD>{canEdit && <Button size="sm" variant="ghost" onClick={() => del.mutate(p.id)}>Delete</Button>}</TD></TR>)}</TBody></Table><Pagination state={paged} label="prompts" /></RowSelection>
   );
 }
 
@@ -313,7 +324,7 @@ function AddPrompts({ pid, onDone }: { pid: string; onDone: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState({ text: "", intent: "commercial", topic: "", language: "en", country: "US", samples: 3 });
   const add = useMutation({
-    mutationFn: () => api.post(`/projects/${pid}/geo/prompts`, form.text.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ text, intent: form.intent, topic: form.topic || null, language: form.language, country: form.country, samples_per_run: form.samples }))),
+    mutationFn: () => api.post(`/brands/${pid}/geo/prompts`, form.text.split("\n").map((t) => t.trim()).filter(Boolean).map((text) => ({ text, intent: form.intent, topic: form.topic || null, language: form.language, country: form.country, samples_per_run: form.samples }))),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["prompts", pid] }); onDone(); },
   });
   return (
@@ -334,13 +345,13 @@ function AddPrompts({ pid, onDone }: { pid: string; onDone: () => void }) {
 
 function RunsTab({ pid }: { pid: string }) {
   const [filter, setFilter] = useState("");
-  const { data, isLoading } = useQuery({ queryKey: ["geo-runs", pid], queryFn: () => api.get<Summary[]>(`/projects/${pid}/geo/runs`) });
+  const { data, isLoading } = useQuery({ queryKey: ["geo-runs", pid], queryFn: () => api.get<Summary[]>(`/brands/${pid}/geo/runs`) });
   const rows = (data ?? []).filter((row) => !filter || `${row.observed_at ?? ""} ${row.providers.join(" ")}`.toLowerCase().includes(filter.toLowerCase()));
   const pagedRuns = usePaged(rows, 10);
   if (isLoading) return <Loading />;
   if (!data?.length) return <EmptyState title="No runs yet" />;
   return (
-    <><div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter runs or providers…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-visibility-runs.csv" rows={rows} columns={RUN_COLUMNS} /></div></div><Table><THead><TR><TH>Run</TH><TH>Samples</TH><TH>Prompts</TH><TH>Providers</TH><TH>Brand mention rate</TH><TH>Own domain cited</TH><TH>Competitors</TH></TR></THead>
-      <TBody>{pagedRuns.items.map((r) => <TR key={r.run_id}><TD className="text-xs"><TimeAgo value={r.observed_at} /></TD><TD>{r.samples}</TD><TD>{r.prompts}</TD><TD className="text-xs">{r.providers.join(", ")}</TD><TD className="font-medium">{fmtPct(r.brand_mention_rate, 0)}</TD><TD>{fmtPct(r.own_domain_cited_rate, 0)}</TD><TD className="text-xs">{Object.entries(r.competitors).slice(0, 5).map(([n, v]) => `${n} ${fmtPct(v, 0)}`).join(" · ")}</TD></TR>)}</TBody></Table><Pagination state={pagedRuns} label="runs" /></>
+    <RowSelection rows={rows} rowKey={r => r.run_id ?? r.observed_at ?? "unknown-run"}><div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter runs or providers…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="ai-visibility-runs.csv" rows={rows} columns={RUN_COLUMNS} /></div></div><Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Run</TH><TH>Samples</TH><TH>Prompts</TH><TH>Providers</TH><TH>Brand mention rate</TH><TH>Own domain cited</TH><TH>Competitors</TH></TR></THead>
+      <TBody>{pagedRuns.items.map((r) => <TR key={r.run_id}><TD><SelectRow row={r} /></TD><TD className="text-xs"><TimeAgo value={r.observed_at} /></TD><TD>{r.samples}</TD><TD>{r.prompts}</TD><TD className="text-xs">{r.providers.join(", ")}</TD><TD className="font-medium">{fmtPct(r.brand_mention_rate, 0)}</TD><TD>{fmtPct(r.own_domain_cited_rate, 0)}</TD><TD className="text-xs">{Object.entries(r.competitors).slice(0, 5).map(([n, v]) => `${n} ${fmtPct(v, 0)}`).join(" · ")}</TD></TR>)}</TBody></Table><Pagination state={pagedRuns} label="runs" /></RowSelection>
   );
 }

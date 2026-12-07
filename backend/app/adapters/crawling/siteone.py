@@ -21,6 +21,14 @@ from app.core.safe_http import resolve_public_ip, validate_url
 # contact/social links are collected separately for key pages — see app/services/page_signals.py.
 EXTRA_COLUMNS = "Title,Description,H1=xpath://h1(500>)"
 
+# Cloudflare replaces email links with this endpoint; it is not a website page.
+# Match the exact path (including absolute URLs), not other /cdn-cgi/ resources.
+EMAIL_PROTECTION_PATTERN = r"^(?:(?:https?:)?//[^/?#]+)?/cdn-cgi/l/email-protection(?:[?#]|$)"
+
+
+def _is_protected_email_url(url: str | None) -> bool:
+    return bool(re.match(EMAIL_PROTECTION_PATTERN, (url or "").strip()))
+
 CONTENT_TYPES = {1: "html", 2: "js", 3: "css", 4: "image", 5: "audio", 6: "video", 7: "document", 8: "json",
                  9: "xml", 10: "font", 11: "redirect", 12: "other"}
 
@@ -136,6 +144,7 @@ class SiteOneCrawlerAdapter(ProviderAdapter):
                f"--max-visited-urls={int(cfg['max_urls'])}", f"--workers={int(cfg['workers'])}",
                f"--max-reqs-per-sec={int(cfg['max_reqs_per_sec'])}", f"--timeout={int(cfg['timeout'])}",
                f"--user-agent={settings.crawl_user_agent}", "--no-color",
+               f"--ignore-regex=~{EMAIL_PROTECTION_PATTERN}~",
                # Per-URL metadata for every page (the report's seo/seo-headings tables are capped at 200 rows).
                f"--extra-columns={EXTRA_COLUMNS}"]
         if int(cfg.get("max_depth") or 0) > 0:
@@ -222,11 +231,15 @@ class SiteOneCrawlerAdapter(ProviderAdapter):
 
         # Broken links and redirects discovered by the crawler
         for r in rows("404"):
+            if _is_protected_email_url(r.get("url")):
+                continue
             findings.append(NormalizedFinding("broken_link", "links", "critical",
                                               f"Broken link ({r.get('statusCode')}) found on {r.get('sourceUqId') or '?'}",
                                               url=r.get("url"), details={"source_page": r.get("sourceUqId"),
                                                                            "status_code": r.get("statusCode")}))
         for r in rows("redirects"):
+            if _is_protected_email_url(r.get("url")):
+                continue
             findings.append(NormalizedFinding("internal_redirect", "links", "warning",
                                               f"Link to redirecting URL ({r.get('statusCode')}) on {r.get('sourceUqId') or '?'}",
                                               url=r.get("url"), details={"target_url": r.get("targetUrl"),

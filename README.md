@@ -9,15 +9,32 @@ Local-first and on-prem ready: one `docker compose up`, your own API keys, no cl
 ## What is in the box
 
 **Sign in.** On first start GrowOS creates an administrator from `ADMIN_EMAIL` / `ADMIN_PASSWORD` in `.env`. The admin
-adds people under **Team** (email + temporary password), chooses which projects each person can see, and assigns
-checklist items to them. Members only see the projects they belong to; viewers are read-only. `APP_AUTH_TOKEN` keeps
+adds people under **Team** (email + temporary password), chooses which brands each person can see, and assigns
+checklist items to them. Members only see the brands they belong to; viewers are read-only. `APP_AUTH_TOKEN` keeps
 working for scripts and automation.
+
+**Choose a brand.** The home page (`/`) lists your brands, or offers **Add brand** when empty. **Team** (`/team`) and
+**Account** (`/account`) are available before entering a brand. Team assigns each person a separate Admin, Editor or Viewer
+role for each brand; brand Admin manages that brand's members, while account administrators have access to all brands.
+Selecting a brand opens `/<brand-slug>/overview`. All brand pages keep that slug in their URL. The GrowOS logo and the
+Home icon beside it both return to the brand list.
+Upload an optional brand logo during creation or under **Settings → Brand**. PNG, JPG and WebP images up to 2 MB are
+supported. Logos are resized for display, stored in the database and shown on the brand cards; remove a logo to return
+to the brand initial.
 
 **Start on the Growth Plan page.** It turns everything collected below into one checklist: *Business basics* (closed-loop
 self-check, company email, logo, trust pages, directory listings, Google Business Profile), *Fix once* (website and content fixes, with the exact pages listed) and *Keep doing* (weekly article, video, community replies, backlink outreach, monthly
 competitor review) — each with concrete suggestions taken from your own data: article topics from your Search Console
 queries, video scripts, threads to join, sites AI assistants cite that you should be mentioned on. Fixed items disappear
 automatically once the next audit confirms them; routines come back when they are due again.
+
+**Growth initiatives** in the plan cover larger programs: a blog/topic hub, an expert-reviewed Q&A library,
+and sitemap/internal-link discovery. Refresh the plan to seed them from the brand's available search topics and target
+keywords. Each initiative includes phased steps, completion criteria and measurement guidance. Run the AI analyst
+from **Run jobs** to personalize an open initiative; its refinements survive plan refreshes, and completed/skipped
+initiatives stay closed. With sparse data, these are explicitly proposed pilots, not verified defects or promised gains.
+The Q&A guidance follows [Google's AI search guidance](https://developers.google.com/search/docs/appearance/ai-features):
+useful, accessible content and normal SEO practices, without promising AI citations from a particular format or markup.
 
 | Module | What it does | Engines / sources |
 |---|---|---|
@@ -27,8 +44,8 @@ automatically once the next audit confirms them; routines come back when they ar
 | Growth Opportunity Intelligence | Evidence-backed opportunities from all modules with a transparent score (impact × confidence × effort factor), status + history, an AI analyst with tool calling that can only cite real records | Rule engine + one central AI analysis service |
 | Content studio | Writes the article, social post or short-video script for a checklist topic, grounded in your own search and competitor data. Returns captions (SRT), shot list, hashtags and metadata | Your configured AI provider — pick Ollama to keep generation fully open source and local |
 | Brand scorecard | Three 0–100 indices — Brand Influence 品牌影响力, Brand Competitiveness 品牌竞争力, Monetization Readiness 变现能力 — plus an annualised revenue model and indicative valuation range. Every component shows its raw value, source and formula; an index with less than half its data is withheld rather than guessed | All collected data |
-| Autonomy | New projects seed daily/weekly schedules and crawl on first domain, so collection runs without anyone remembering to click. Weekly digest and failure alerts push to members (in-app always, email when SMTP is set) | APScheduler + SMTP |
-| Team | Accounts, per-project membership (owner/editor/viewer) and checklist assignment | — |
+| Autonomy | New brands seed daily/weekly schedules and crawl on first domain, so collection runs without anyone remembering to click. Weekly digest and failure alerts push to members (in-app always, email when SMTP is set) | APScheduler + SMTP |
+| Team | Accounts, per-brand membership (owner/editor/viewer) and checklist assignment | — |
 | Actions & Results | Optimization actions, before/after outcome measurement from Search Console, analytics and AI visibility, first-party website analytics (sessions, conversions, revenue per landing page) | Google Analytics 4 Data API, CSV import |
 
 Everything collected keeps its provenance: provider, model/version, locale, request config, timestamp, raw artifact on disk,
@@ -74,7 +91,7 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
 
 ### First run checklist
 
-1. **Create a project** (brand name, aliases, website). Hirelala/MockReal or any site — nothing is hardcoded.
+1. **Create a brand** (brand name, aliases, website). Hirelala/MockReal or any site — nothing is hardcoded.
 2. **Integrations** → add the providers you own keys for:
    * OpenAI and/or Gemini (AI visibility + AI analyst). Tick *Use this connection for the AI analyst* on one of them.
    * Google Search Console and Google Analytics 4: click **Connect with Google** (one-time prerequisite: a Google OAuth

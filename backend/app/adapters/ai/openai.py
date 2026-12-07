@@ -7,11 +7,13 @@ from typing import Any, ClassVar
 
 import httpx
 
+from app.adapters.ai.streaming import stream_openai_chat
 from app.adapters.ai.common import AIAnswer, ChatTurn, Citation, ToolCall, dedupe_citations, domain_of
 from app.adapters.base import Capabilities, CollectResult, ConfigField, CredentialField, HealthResult, ProviderAdapter, ProviderError, UsageEstimate
 
 
 class OpenAIAdapter(ProviderAdapter):
+    stream_chat = stream_openai_chat
     key: ClassVar[str] = "openai"
     category: ClassVar[str] = "ai"
     vendor: ClassVar[str] = "OpenAI"
@@ -26,7 +28,6 @@ class OpenAIAdapter(ProviderAdapter):
         ConfigField("web_search", "Enable web search grounding for sampling", "boolean", True),
         ConfigField("temperature", "Temperature", "number", 1.0),
         ConfigField("base_url", "API base URL", "string", "https://api.openai.com/v1"),
-        ConfigField("use_for_analysis", "Use this connection for the AI analyst", "boolean", False),
     ]
 
     def _client(self) -> httpx.Client:

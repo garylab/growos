@@ -11,4 +11,4 @@ def test_default_schedules_cover_the_loop():
 def test_domain_scoped_tasks_are_marked():
     per_domain = {t for t, _, needs in DEFAULT_SCHEDULES if needs}
     assert "crawl_domain" in per_domain and "sync_search_console" in per_domain
-    assert "monitor_brand_mentions" not in per_domain  # project-wide, not per domain
+    assert "monitor_brand_mentions" not in per_domain  # brand-wide, not per domain

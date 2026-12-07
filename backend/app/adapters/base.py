@@ -81,6 +81,8 @@ class ProviderAdapter:
     config_fields: ClassVar[list[ConfigField]] = []
     # Adapters that need no stored credentials (e.g. bundled crawler, public APIs) can be used without a connection.
     requires_connection: ClassVar[bool] = True
+    # Provider setup is managed at the account level.
+    scope: ClassVar[str] = "account"
 
     def __init__(self, credentials: dict[str, Any] | None = None, config: dict[str, Any] | None = None):
         self.credentials = credentials or {}
@@ -129,7 +131,7 @@ class ProviderAdapter:
         return {
             "key": cls.key, "category": cls.category, "display_name": cls.display_name,
             "description": cls.description, "docs_url": cls.docs_url, "requires_connection": cls.requires_connection,
-            "vendor": cls.vendor or cls.display_name, "vendor_url": cls.vendor_url,
+            "scope": cls.scope, "vendor": cls.vendor or cls.display_name, "vendor_url": cls.vendor_url,
             "features": cls.declared_features(),
             "credential_fields": [f.__dict__ for f in cls.credential_fields],
             "config_fields": [f.__dict__ for f in cls.config_fields],

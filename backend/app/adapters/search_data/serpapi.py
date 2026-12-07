@@ -7,8 +7,10 @@ the SERP and does not model search volume, difficulty or a domain's whole rankin
 therefore by feature, not by category — see `app.tasks.search_data.connected_provider`.
 
 Engines used:
-  engine=google_light   organic results only, the cheap default for a position check
-  engine=google         the same plus SERP feature blocks (AI overview, People Also Ask, local pack, …)
+  engine=google         organic results plus the SERP feature blocks (AI overview, People Also Ask, local pack, …)
+  engine=google_light   organic results only and a little faster, at the same price — so it is the exception, not
+                        the default: it returns no `related_questions` and no `related_searches` at all, which
+                        makes keyword discovery and prompt suggestion come back empty
   engine=bing           Bing organic results, in its own provider (see SerpApiBingAdapter)
   engine=google_autocomplete   what Google suggests mid-typing, with a relevance score
   engine=google_trends         interest over time and related queries
@@ -122,9 +124,11 @@ class SerpApiSearchDataAdapter(SerpApiSerpBase):
                                  "difficulty — pair it with a keyword database for those.")
     docs_url: ClassVar[str] = "https://serpapi.com/search-api"
     config_fields: ClassVar[list[ConfigField]] = [
-        ConfigField("engine", "SERP engine", "select", "google_light", ["google_light", "google"],
-                    help="'google_light' is the fast, organic-only engine — right for pure position checks. "
-                         "'google' costs the same but also returns the SERP feature blocks."),
+        ConfigField("engine", "SERP engine", "select", "google", ["google", "google_light"],
+                    help="'google' is the default because it costs the same as 'google_light' and also returns the "
+                         "SERP feature blocks — People Also Ask, related searches and the AI Overview. "
+                         "'google_light' is organic results only and slightly faster: pick it if all you want is a "
+                         "position, and nothing that reads SERP features from this connection."),
         ConfigField("location", "Location", "string", "",
                     help="Optional city/country the search appears to come from, e.g. 'United States'."),
         ConfigField("gl", "Country code", "string", "us", help="Two-letter market code, e.g. us, gb, de."),
@@ -143,7 +147,7 @@ class SerpApiSearchDataAdapter(SerpApiSerpBase):
         return Capabilities(
             category="search_data", measurement_type="observed",
             features=["rank_tracking", "serp_features", "ai_overview_citations", "keyword_discovery",
-                      "keyword_trends"],
+                      "keyword_trends", "serp_questions"],
             notes="Positions are read off a live SERP, so they are observed rather than modelled — but a single "
                   "check is one location and one moment. No search volume, difficulty or competitor footprint.")
 
@@ -187,9 +191,15 @@ class SerpApiSearchDataAdapter(SerpApiSerpBase):
                                             "searches": 1})
 
     def collect_serp_ideas(self, request: dict[str, Any]) -> CollectResult:
-        """One SERP read for its related searches and People Also Ask questions rather than for a position."""
+        """One SERP read for its related searches and People Also Ask questions rather than for a position.
+
+        Always the full `google` engine, never the connection's configured one: `google_light` returns organic
+        results only — no `related_questions`, no `related_searches` — so reading ideas off it costs a search and
+        returns nothing. It is the right default for a position check and useless here, and the two prices are
+        the same.
+        """
         seed = request["seed"]
-        raw = self._client().search({"engine": "google_light", "q": seed, **self._locale()})
+        raw = self._client().search({"engine": "google", "q": seed, **self._locale()})
         return CollectResult(raw=raw, meta={"provider": self.key, "seed": seed, "source": "serp", "searches": 1})
 
     def collect_trend_queries(self, request: dict[str, Any]) -> CollectResult:
@@ -240,6 +250,26 @@ class SerpApiSearchDataAdapter(SerpApiSerpBase):
                 seen.add(row["keyword"])
                 unique.append(row)
         return unique
+
+    def normalize_questions(self, result: CollectResult) -> list[dict[str, Any]]:
+        """People Also Ask questions from a SERP read, exactly as Google phrased them.
+
+        Separate from `normalize_ideas` because the two want opposite things from the same payload: a keyword is
+        lowercased, trimmed and deduped into a term, whereas a question is only useful intact — capitalisation,
+        question mark and all — since that is what gets asked of an AI assistant.
+        """
+        out: list[dict[str, Any]] = []
+        seen = set()
+        for block in (result.raw.get("related_questions") or []):
+            if not isinstance(block, dict):
+                continue
+            text = " ".join(str(block.get("question") or "").split())
+            key = text.lower().rstrip("?")
+            if not text or key in seen:
+                continue
+            seen.add(key)
+            out.append({"question": text[:500], "source": "people_also_ask", "answer_url": block.get("link")})
+        return out
 
     # ---------------------------------------------------------------- seasonality
     def collect_interest_over_time(self, request: dict[str, Any]) -> CollectResult:

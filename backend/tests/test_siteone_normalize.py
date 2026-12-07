@@ -1,10 +1,63 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from app.adapters.base import CollectResult
 from app.adapters.crawling.siteone import SiteOneCrawlerAdapter, _page_findings, _score_page, NormalizedPage
 
 FIXTURE = Path(__file__).parent / "fixtures" / "siteone_example.json"
+
+
+@pytest.mark.parametrize("url", [
+    "/cdn-cgi/l/email-protection",
+    " /cdn-cgi/l/email-protection ",
+    "/cdn-cgi/l/email-protection#abcdef",
+    "https://example.com/cdn-cgi/l/email-protection#abcdef",
+    "http://example.com/cdn-cgi/l/email-protection?x=1",
+    "//example.com/cdn-cgi/l/email-protection",
+])
+def test_protected_email_is_not_a_broken_link_or_redirect(url):
+    raw = {"tables": {name: {"rows": [
+        {"url": url, "statusCode": status},
+        {"url": "https://example.com/missing", "statusCode": status},
+        {"url": "/cdn-cgi/scripts/missing.js", "statusCode": status},
+        {"url": "/cdn-cgi/l/email-protection-other", "statusCode": status},
+        {"url": "/help?next=/cdn-cgi/l/email-protection", "statusCode": status},
+    ]} for name, status in [("404", 404), ("redirects", 301)]}}
+    n = SiteOneCrawlerAdapter().normalize(CollectResult(raw=raw, meta={}))
+    for code in ("broken_link", "internal_redirect"):
+        assert {f.url for f in n.findings if f.code == code} == {
+            "https://example.com/missing", "/cdn-cgi/scripts/missing.js",
+            "/cdn-cgi/l/email-protection-other", "/help?next=/cdn-cgi/l/email-protection",
+        }
+
+
+def test_collect_excludes_cloudflare_email_endpoint(monkeypatch):
+    from app.adapters.crawling import siteone
+
+    monkeypatch.setattr(siteone, "resolve_public_ip", lambda host: None)
+    commands = []
+
+    class Process:
+        stdout = []
+
+        def __init__(self, cmd, **kwargs):
+            commands.append(cmd)
+            output = next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("--output-json-file="))
+            Path(output).write_text('{"results": []}')
+
+        def wait(self, **kwargs):
+            return 0
+
+    monkeypatch.setattr(siteone.subprocess, "Popen", Process)
+    SiteOneCrawlerAdapter().collect({"url": "https://example.com/"})
+    rule = next(arg.split("=", 1)[1] for arg in commands[0] if arg.startswith("--ignore-regex="))
+    assert rule.startswith("~") and rule.endswith("~")
+    import re
+    pattern = rule[1:-1]
+    assert re.search(pattern, "https://example.com/cdn-cgi/l/email-protection#1234")
+    assert not re.search(pattern, "https://example.com/cdn-cgi/scripts/email-decode.min.js")
 
 
 def test_normalize_real_output():

@@ -1,20 +1,20 @@
-from app.services.content_studio import _parse_json, to_srt
+from app.services.content_studio import parse_json, to_srt
 
 
 def test_parse_plain_json():
-    assert _parse_json('{"title": "A"}')["title"] == "A"
+    assert parse_json('{"title": "A"}')["title"] == "A"
 
 
 def test_parse_fenced_json():
-    assert _parse_json('```json\n{"title": "B"}\n```')["title"] == "B"
+    assert parse_json('```json\n{"title": "B"}\n```')["title"] == "B"
 
 
 def test_parse_json_with_surrounding_text():
-    assert _parse_json('Sure!\n{"title": "C"}\nHope that helps')["title"] == "C"
+    assert parse_json('Sure!\n{"title": "C"}\nHope that helps')["title"] == "C"
 
 
 def test_unparsable_text_is_kept_not_lost():
-    out = _parse_json("just prose, no json")
+    out = parse_json("just prose, no json")
     assert out["_unparsed"] and out["body_markdown"] == "just prose, no json"
 
 

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,8 +14,16 @@ from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 class ProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A configured external provider (API keys are encrypted at rest)."""
     __tablename__ = "provider_connections"
+    # A connection is the provider plus what it was set up to do; two rows agreeing on both are one connection
+    # added twice, which every collection task would then run (and pay for) twice. md5 because a custom endpoint's
+    # config is larger than a btree entry allows.
+    __table_args__ = (
+        CheckConstraint("brand_id IS NULL", name="ck_provider_account_scope"),
+        Index("uq_provider_connection_identity", "provider_key", text("md5(config::text)"),
+              unique=True, postgresql_where=text("brand_id IS NULL")),
+    )
 
-    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False, index=True)   # e.g. openai, gemini, gsc
     category: Mapped[str] = mapped_column(String(40), nullable=False)                   # ai, search_performance, ...
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -30,7 +38,7 @@ class ProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class ProviderUsage(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "provider_usage"
 
-    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("provider_connections.id", ondelete="SET NULL"))
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     operation: Mapped[str] = mapped_column(String(80), nullable=False)

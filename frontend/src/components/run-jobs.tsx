@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Play } from "lucide-react";
 import { api } from "@/lib/api";
-import { useProjectId } from "@/hooks/useProject";
+import { useBrandId } from "@/hooks/useBrand";
 import { useWorkerActivity } from "@/hooks/useJobs";
-import { useProjectAccess } from "@/hooks/useProjectAccess";
+import { useBrandAccess } from "@/hooks/useBrandAccess";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { JobWorkflow, type CatalogItem } from "@/components/job-workflow";
@@ -15,12 +15,16 @@ function JobPicker({ pid, runDisabled, jobsRunning, onDone }: { pid: string; run
   const [choices, setChoices] = useState<Record<string, boolean>>({});
   const { data: catalog, isPending, isError, refetch } = useQuery({
     queryKey: ["job-catalog", pid],
-    queryFn: () => api.get<CatalogItem[]>(`/projects/${pid}/jobs/catalog`),
+    queryFn: () => api.get<CatalogItem[]>(`/brands/${pid}/jobs/catalog`),
     retry: false,
   });
   const run = useMutation({
-    mutationFn: (task_types: string[]) => api.post(`/projects/${pid}/jobs/run-selected`, { task_types }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["jobs", pid] }); onDone(); },
+    mutationFn: (task_types: string[]) => api.post(`/brands/${pid}/jobs/run-selected`, { task_types }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["jobs", pid] });
+      void qc.invalidateQueries({ queryKey: ["job-runs", pid] });  // the new pipeline must appear on the Jobs page
+      onDone();
+    },
   });
   const items = catalog ?? [];
   const checked = (job: CatalogItem) => choices[job.task_type] ?? (job.default && job.cost === "free");
@@ -66,8 +70,8 @@ function JobPicker({ pid, runDisabled, jobsRunning, onDone }: { pid: string; run
 
 /** A fresh picker on each open keeps paid jobs opt-in, including after a previous run. */
 export function RunJobsButton() {
-  const pid = useProjectId();
-  const { canEdit } = useProjectAccess();
+  const pid = useBrandId();
+  const { canEdit } = useBrandAccess();
   const [open, setOpen] = useState(false);
   const activity = useWorkerActivity(canEdit);
   const activeCount = activity.data?.active ?? 0;

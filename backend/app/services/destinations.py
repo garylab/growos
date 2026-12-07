@@ -1,7 +1,7 @@
-"""Submission targets: sync the awesome-submitlist dataset and recommend relevant places for a project.
+"""Submission targets: sync the awesome-submitlist dataset and recommend relevant places for a brand.
 
 Matching is hybrid. Each target carries an embedding of its text (name + audience + description + categories).
-A project carries a cached embedding of its profile (brand + description + keywords) and a short list of
+A brand carries a cached embedding of its profile (brand + description + keywords) and a short list of
 category tags classified from the dataset's own category vocabulary. Recommendations blend semantic similarity,
 lexical audience overlap, category fit and domain authority. With no embedding key, it degrades to lexical + tags.
 """
@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.models import Keyword, Project, SubmissionTarget
+from app.models import Keyword, Brand, SubmissionTarget
 from app.services.embeddings import batch_size, cosine, embed_texts, embeddings_available
 
 log = get_logger("destinations")
@@ -122,15 +122,15 @@ def _embed_missing_targets(db: Session, *, limit: int = 4000) -> int:
     return done
 
 
-# ------------------------------------------------------------------ project profile & recommendation
-def _project_terms(db: Session, project: Project) -> set[str]:
-    words = re.findall(r"[a-z0-9]+", _project_profile_text(db, project).lower())
+# ------------------------------------------------------------------ brand profile & recommendation
+def _brand_terms(db: Session, brand: Brand) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", _brand_profile_text(db, brand).lower())
     return {w for w in words if len(w) >= 4 and w not in _STOP}
 
 
-def _project_profile_text(db: Session, project: Project) -> str:
-    kws = db.scalars(select(Keyword.text).where(Keyword.project_id == project.id).limit(40)).all()
-    return " ".join(filter(None, [project.brand_name, project.name, project.description, *kws]))
+def _brand_profile_text(db: Session, brand: Brand) -> str:
+    kws = db.scalars(select(Keyword.text).where(Keyword.brand_id == brand.id).limit(40)).all()
+    return " ".join(filter(None, [brand.brand_name, brand.name, brand.description, *kws]))
 
 
 def _category_vocab(db: Session) -> list[str]:
@@ -138,21 +138,21 @@ def _category_vocab(db: Session) -> list[str]:
     return sorted({r[0] for r in rows if r[0]})
 
 
-def ensure_project_profile(db: Session, project: Project) -> None:
-    """Refresh the project's cached embedding and category tags when its profile text changes. No-op w/o a key."""
+def ensure_brand_profile(db: Session, brand: Brand) -> None:
+    """Refresh the brand's cached embedding and category tags when its profile text changes. No-op w/o a key."""
     if not embeddings_available(db):
         return
-    text = _project_profile_text(db, project)
+    text = _brand_profile_text(db, brand)
     digest = hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
-    if project.profile_embedding and project.profile_hash == digest:
+    if brand.profile_embedding and brand.profile_hash == digest:
         return
     res = embed_texts(db, [text])
     emb = res[0] if res else None
     if not emb:
         return
-    project.profile_embedding = emb
-    project.profile_hash = digest
-    project.profile_embedded_at = datetime.now(UTC)
+    brand.profile_embedding = emb
+    brand.profile_hash = digest
+    brand.profile_embedded_at = datetime.now(UTC)
     # Classify into the dataset's category vocabulary by nearest label embedding.
     vocab = _category_vocab(db)
     missing = [c for c in vocab if c not in _CATEGORY_CACHE]
@@ -166,7 +166,7 @@ def ensure_project_profile(db: Session, project: Project) -> None:
     # covers category fit without this blunt instrument.
     scored = sorted(((c, cosine(emb, _CATEGORY_CACHE.get(c))) for c in vocab), key=lambda cs: -cs[1])
     top = scored[0][1] if scored else 0.0
-    project.category_tags = [c for c, s in scored if s >= top - 0.02][:3]
+    brand.category_tags = [c for c, s in scored if s >= top - 0.02][:3]
     db.commit()
 
 
@@ -186,9 +186,9 @@ def _lexical(d: SubmissionTarget, terms: set[str]) -> int:
     return 2 * sum(1 for t in terms if t in aud) + sum(1 for t in terms if t in rest)
 
 
-def recommend_for_project(db: Session, project: Project, *, limit: int = 40,
+def recommend_for_brand(db: Session, brand: Brand, *, limit: int = 40,
                           audience: str | None = None, q: str | None = None, want_type: str | None = None) -> dict[str, Any]:
-    """Hybrid-ranked submission targets for a project; subreddits collapsed into one expandable group."""
+    """Hybrid-ranked submission targets for a brand; subreddits collapsed into one expandable group."""
     total = db.scalar(select(func.count()).select_from(SubmissionTarget)) or 0
     if not total:
         return {"available": False, "destinations": [], "reddit": {"count": 0, "subreddits": []}, "audiences": [], "total": 0}
@@ -209,13 +209,13 @@ def recommend_for_project(db: Session, project: Project, *, limit: int = 40,
     if filtered:
         ranked = sorted(rows, key=lambda d: (-(d.domain_rating or 0), d.name))
     else:
-        ensure_project_profile(db, project)
-        terms = _project_terms(db, project)
-        pemb = project.profile_embedding
+        ensure_brand_profile(db, brand)
+        terms = _brand_terms(db, brand)
+        pemb = brand.profile_embedding
         lex = {d.slug: _lexical(d, terms) for d in rows}
         maxlex = max(lex.values() or [1]) or 1
 
-        # Semantic similarity (target embedding vs project profile) is the primary signal; lexical audience overlap
+        # Semantic similarity (target embedding vs brand profile) is the primary signal; lexical audience overlap
         # is the secondary; domain authority is only a small tiebreak. Category fit is already inside the embedding.
         def blended(d: SubmissionTarget) -> float:
             lx = lex[d.slug] / maxlex
@@ -234,7 +234,7 @@ def recommend_for_project(db: Session, project: Project, *, limit: int = 40,
     audiences = sorted({(d.audience or "").split(".")[0].strip() for d in rows if d.audience})[:60]
     return {
         "available": True, "total": total, "filtered": filtered,
-        "matched_tags": sorted(project.category_tags or []),
+        "matched_tags": sorted(brand.category_tags or []),
         "destinations": [_row(d) for d in others],
         "reddit": {"count": len(subs), "subreddits": [_row(d) for d in subs[:200]]},
         "audiences": audiences,

@@ -1,7 +1,9 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Member, type User } from "@/lib/api";
-import { useProjectId } from "@/hooks/useProject";
+import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
+import type { BatchAction } from "@/components/ui/batch-actions";
+import { useId, useState } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type Member, type Brand, type User } from "@/lib/api";
+import { useBrands } from "@/hooks/useBrand";
 import { useAppStore } from "@/store/app";
 import { Button } from "@/components/ui/button";
 import { CardContent } from "@/components/ui/card";
@@ -15,98 +17,181 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { TimeAgo } from "@/components/ui/time";
 import { CsvExportButton, type CsvColumn } from "@/components/ui/csv-export";
 
-interface AccountRow extends User { member?: Member }
+interface Assignment { brand: Brand; member: Member }
+interface AccountRow extends User { assignments: Assignment[] }
+const roleLabel = (role: string) => role === "owner" ? "Admin" : role === "editor" ? "Editor" : "Viewer";
 const USER_COLUMNS: CsvColumn<AccountRow>[] = [
   { key: "name", label: "Name", value: (r) => r.name }, { key: "email", label: "Email", value: (r) => r.email },
-  { key: "role", label: "Role", value: (r) => r.member?.role ?? "not on this brand" }, { key: "active", label: "Active", value: (r) => r.is_active },
+  { key: "brands", label: "Brand access", value: (r) => r.role === "admin" ? "All brands (account administrator)" : r.assignments.map((a) => `${a.brand.brand_name}: ${roleLabel(a.member.role)}`).join("; ") },
+  { key: "active", label: "Active", value: (r) => r.is_active },
   { key: "last_login", label: "Last signed in", value: (r) => r.last_login_at },
 ];
 
-/** Project access is assigned separately for the project currently being viewed. */
+// The stored owner role is presented as brand Admin; it never grants account-wide admin access.
 const ROLES = [
-  { value: "owner", label: "Owner — can manage this brand’s members" },
-  { value: "editor", label: "Editor — can run and change things" },
-  { value: "viewer", label: "Viewer — read only" },
+  { value: "owner", label: "Admin" },
+  { value: "editor", label: "Editor" },
+  { value: "viewer", label: "Viewer" },
 ];
-const ROLE_HELP = "This role applies only to the current brand. Add the person separately from each brand’s Team page.";
+const ROLE_HELP = "Choose a role for each brand. Admin manages that brand and its members; Editor can make changes; Viewer has read-only access.";
+
+function BrandRoleOptions({ brand, value, onChange, disabled = false }: {
+  brand: Brand; value: string; onChange: (role: string) => void; disabled?: boolean;
+}) {
+  const name = useId();
+  const label = brand.brand_name || brand.name;
+  return <fieldset role="radiogroup" aria-label={`${label} role`} disabled={disabled} className="min-w-0 disabled:opacity-50">
+    <legend className="mb-2 text-sm font-medium">{label}</legend>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      {[{ value: "", label: "No access" }, ...ROLES].map((role) => (
+        <label key={role.value} className={`flex items-center gap-2 py-2 text-sm ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}>
+          <input type="radio" name={name} value={role.value} checked={value === role.value}
+            onChange={() => onChange(role.value)} className="h-4 w-4 shrink-0 accent-primary" />
+          {role.label}
+        </label>
+      ))}
+    </div>
+  </fieldset>;
+}
 
 export function TeamPage() {
-  const pid = useProjectId();
+  const { data: brands = [], isLoading: brandsLoading, error: brandsError } = useBrands();
   const me = useAppStore((s) => s.user);
   const qc = useQueryClient();
-  const isAdmin = me?.role === "admin" || me == null; // system-token sessions have no user record
-  const { data: users, error: usersError } = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users"), enabled: isAdmin, retry: false });
-  const { data: members, isLoading } = useQuery({ queryKey: ["members", pid], queryFn: () => api.get<Member[]>(`/projects/${pid}/members`), enabled: !!pid });
+  const isAdmin = me?.role === "admin" || me == null;
+  const { data: users, error: usersError, isLoading: usersLoading } = useQuery({ queryKey: ["users"], queryFn: () => api.get<User[]>("/users"), enabled: isAdmin, retry: false });
+  const memberQueries = useQueries({ queries: brands.map((brand) => ({
+    queryKey: ["members", brand.id], queryFn: () => api.get<Member[]>(`/brands/${brand.id}/members`),
+  })) });
   const [adding, setAdding] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftRoles, setDraftRoles] = useState<Record<string, string>>({});
   const [userFilter, setUserFilter] = useState("");
-  const setRole = useMutation({
-    mutationFn: (b: { user_id: string; role: string }) => api.put<Member>(`/projects/${pid}/members/${b.user_id}/role`, { role: b.role }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["members", pid] }); qc.invalidateQueries({ queryKey: ["users"] }); },
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ["members"] }), qc.invalidateQueries({ queryKey: ["users"] }),
+  ]);
+  const saveRoles = useMutation({
+    mutationFn: async ({ userId, changes }: { userId: string; changes: { brand: Brand; role: string }[] }) => {
+      let saved = 0;
+      for (const { brand, role } of changes) {
+        try {
+          if (role) await api.put<Member>(`/brands/${brand.id}/members/${userId}/role`, { role });
+          else await api.delete(`/brands/${brand.id}/members/${userId}`);
+          saved++;
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : "Please try again.";
+          throw new Error(`Could not save ${brand.brand_name || brand.name}: ${reason}${saved ? " Earlier changes were saved." : ""}`);
+        }
+      }
+    },
+    onSuccess: () => setEditingId(null),
+    // Refresh even after a partial failure so retry sends only changes that are still unsaved.
+    onSettled: refresh,
   });
-  const removeMember = useMutation({
-    mutationFn: (userId: string) => api.delete(`/projects/${pid}/members/${userId}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["members", pid] }),
-  });
-  const selfMember = (members ?? []).find((member) => member.user_id === me?.id);
-  const canManageProject = isAdmin || selfMember?.effective_role === "owner";
-  const accounts: AccountRow[] = isAdmin
-    ? (users ?? []).map((user) => ({ ...user, member: (members ?? []).find((member) => member.user_id === user.id) }))
-    : (members ?? []).map((member) => ({
-        id: member.user_id, email: member.email, name: member.name, role: member.user_role,
-        is_active: member.is_active, last_login_at: null, must_change_password: false,
-        created_at: member.added_at, member,
-      }));
-  const userRows = accounts.filter((row) => !userFilter || `${row.name ?? ""} ${row.email} ${row.member?.role ?? ""}`.toLowerCase().includes(userFilter.toLowerCase()));
+  const manageable = brands.filter((_, i) => !memberQueries[i].error && (isAdmin || memberQueries[i].data?.some((m) => m.user_id === me?.id && m.role === "owner")));
+  const people = new Map<string, AccountRow>((isAdmin ? users ?? [] : []).map((user) => [user.id, { ...user, assignments: [] }]));
+  brands.forEach((brand, i) => memberQueries[i].data?.forEach((member) => {
+    if (!people.has(member.user_id)) people.set(member.user_id, {
+      id: member.user_id, email: member.email, name: member.name, role: member.user_role,
+      is_active: member.is_active, last_login_at: null, must_change_password: false,
+      created_at: member.added_at, assignments: [],
+    });
+    people.get(member.user_id)!.assignments.push({ brand, member });
+  }));
+  const accounts = [...people.values()];
+  const userRows = accounts.filter((row) => !userFilter || `${row.name ?? ""} ${row.email} ${row.assignments.map((a) => `${a.brand.brand_name} ${roleLabel(a.member.role)}`).join(" ")}`.toLowerCase().includes(userFilter.toLowerCase()));
+  const batchActions: BatchAction<AccountRow>[] = isAdmin ? [
+    { label: "Disable", allowed: u => u.id !== me?.id && u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: false }); await refresh(); } },
+    { label: "Enable", allowed: u => u.id !== me?.id && !u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: true }); await refresh(); } },
+    { label: "Delete", confirm: true, allowed: u => u.id !== me?.id, run: async u => { await api.delete(`/users/${u.id}`); await refresh(); } },
+  ] : [];
+  for (const brand of manageable) {
+    for (const role of [...ROLES, { value: "", label: "Remove access" }]) {
+      batchActions.push({
+        label: `${brand.slug} · ${role.label}`,
+        confirm: true,
+        allowed: u => u.id !== me?.id && u.role !== "admin" &&
+          (u.assignments.find(a => a.brand.id === brand.id)?.member.role ?? "") !== role.value,
+        run: u => saveRoles.mutateAsync({ userId: u.id, changes: [{ brand, role: role.value }] }),
+      });
+    }
+  }
   const pagedUsers = usePaged(userRows);
-  if (isLoading) return <Loading />;
+  const editing = accounts.find((user) => user.id === editingId);
+  const roleChanges = editing ? manageable.flatMap((brand) => {
+    const current = editing.assignments.find((a) => a.brand.id === brand.id)?.member.role ?? "";
+    const role = draftRoles[brand.id] ?? current;
+    return role === current ? [] : [{ brand, role }];
+  }) : [];
+  if (brandsLoading || usersLoading || memberQueries.some((q) => q.isLoading)) return <Loading />;
   return (
     <div>
-      <PageHeader title="Team"
+      <PageHeader title="Team" info="Manage people and their access to each brand."
         actions={isAdmin ? <Button onClick={() => setAdding(true)}>Add person</Button> : undefined} />
-      <div>
-          <section>
-            <CardContent>
-              <div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter accounts…" value={userFilter} onSearch={setUserFilter} /><div className="ml-auto"><CsvExportButton filename="accounts.csv" rows={userRows} columns={USER_COLUMNS} /></div></div>
-              {usersError ? <ErrorBox error={usersError} /> : !accounts.length ? <EmptyState title="No accounts yet">Add the first person to replace token sign-in.</EmptyState> : (
-                <Table>
-                  <THead><TR><TH>Person</TH><TH>Role</TH><TH>Status</TH><TH>Last signed in</TH><TH /></TR></THead>
-                  <TBody>{pagedUsers.items.map((u) => <UserRow key={u.id} user={u} isMe={me?.id === u.id} isAdmin={isAdmin} canManageProject={canManageProject}
-                    onSetRole={(role) => setRole.mutate({ user_id: u.id, role })} onRemove={() => removeMember.mutate(u.id)} />)}</TBody>
-                </Table>
-              )}
-              <Pagination state={pagedUsers} label="accounts" />
-              <ErrorBox error={removeMember.error || setRole.error} />
-            </CardContent>
-          </section>
-      </div>
+      <ErrorBox error={brandsError || usersError || memberQueries.find((q) => q.error)?.error} />
+      <section><RowSelection rows={userRows} rowKey={r => r.id}><CardContent>
+        <div className="mb-3 flex flex-wrap gap-2"><SearchBox className="w-full sm:w-80" placeholder="Filter people or brands…" value={userFilter} onSearch={setUserFilter} /><div className="ml-auto"><CsvExportButton filename="accounts.csv" actions={batchActions} rows={userRows} columns={USER_COLUMNS} /></div></div>
+        {!accounts.length ? <EmptyState title="No people yet">{isAdmin ? "Add a person and choose which brands they can access." : "People from your brands will appear here."}</EmptyState> : (
+          <Table>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Person</TH><TH>Brand access</TH><TH>Status</TH><TH>Last signed in</TH><TH /></TR></THead>
+            <TBody>{pagedUsers.items.map((user) => <UserRow key={user.id} user={user} isMe={me?.id === user.id} isAdmin={isAdmin}
+              canManageAccess={manageable.length > 0 && user.id !== me?.id && user.role !== "admin"}
+              onManageAccess={() => {
+                saveRoles.reset();
+                setDraftRoles(Object.fromEntries(brands.map((brand) => [brand.id, user.assignments.find((a) => a.brand.id === brand.id)?.member.role ?? ""])));
+                setEditingId(user.id);
+              }} />)}</TBody>
+          </Table>
+        )}
+        <Pagination state={pagedUsers} label="people" />
+      </CardContent></RowSelection></section>
       <Dialog open={adding} onOpenChange={setAdding}>
-        <DialogContent title="Add a person" description="Creates an account and adds it only to this brand.">
-          <NewUserForm currentProjectId={pid} onDone={() => { setAdding(false); qc.invalidateQueries({ queryKey: ["users"] }); qc.invalidateQueries({ queryKey: ["members", pid] }); }} />
+        <DialogContent title="Add a person" description="Choose the person’s account role and access.">
+          <NewUserForm brands={brands} onDone={() => { setAdding(false); refresh(); }} />
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!editing} onOpenChange={(open) => { if (!open && !saveRoles.isPending) setEditingId(null); }}>
+        <DialogContent title={`Brand access · ${editing?.name || editing?.email || ""}`} description={ROLE_HELP}>
+          <form className="space-y-3" onSubmit={(e) => {
+            e.preventDefault();
+            if (editing && roleChanges.length && !saveRoles.isPending) saveRoles.mutate({ userId: editing.id, changes: roleChanges });
+          }}>
+            {editing && brands.map((brand) => (
+              <BrandRoleOptions key={brand.id} brand={brand}
+                value={draftRoles[brand.id] ?? editing.assignments.find((a) => a.brand.id === brand.id)?.member.role ?? ""}
+                disabled={saveRoles.isPending || !manageable.some((p) => p.id === brand.id)}
+                onChange={(role) => setDraftRoles((current) => ({ ...current, [brand.id]: role }))} />
+            ))}
+            <ErrorBox error={saveRoles.error} />
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" disabled={saveRoles.isPending} onClick={() => setEditingId(null)}>Cancel</Button>
+              <Button type="submit" disabled={saveRoles.isPending || !roleChanges.length}>{saveRoles.isPending ? "Saving…" : "Save"}</Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
     </div>
   );
 }
 
-function UserRow({ user, isMe, isAdmin, canManageProject, onSetRole, onRemove }: {
-  user: AccountRow; isMe: boolean; isAdmin: boolean; canManageProject: boolean;
-  onSetRole: (role: string) => void; onRemove: () => void;
+function UserRow({ user, isMe, isAdmin, canManageAccess, onManageAccess }: {
+  user: AccountRow; isMe: boolean; isAdmin: boolean; canManageAccess: boolean; onManageAccess: () => void;
 }) {
   const qc = useQueryClient();
   const [pw, setPw] = useState("");
   const [showPw, setShowPw] = useState(false);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["users"] });
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["users"] }); qc.invalidateQueries({ queryKey: ["members"] }); };
   const update = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch<User>(`/users/${user.id}`, b), onSuccess: () => { refresh(); setPw(""); setShowPw(false); } });
   const del = useMutation({ mutationFn: () => api.delete(`/users/${user.id}`), onSuccess: refresh });
   return (
-    <TR>
+    <TR><TD><SelectRow row={user} label={user.email} /></TD>
       <TD><div className="font-medium">{user.name || user.email}{isMe && <span className="text-xs text-muted-foreground"> (you)</span>}</div><div className="text-xs text-muted-foreground">{user.email}</div></TD>
-      <TD>{canManageProject && !isMe ? (
-        <Select className="w-72" value={user.member?.role ?? ""} onChange={(e) => e.target.value ? onSetRole(e.target.value) : onRemove()}>
-          <option value="">Not on this brand</option>
-          {ROLES.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
-        </Select>
-      ) : <><Badge variant="muted">{user.member?.role ?? "not on this brand"}</Badge>{user.role === "admin" && <Badge variant="info" className="ml-1">account admin</Badge>}</>}</TD>
+      <TD>
+        {user.role === "admin" ? <Badge variant="info">All brands · Account administrator</Badge> : user.assignments.length ? (
+          <div className="space-y-1">{user.assignments.map(({ brand, member }) => <div key={brand.id} className="flex items-center gap-2 text-sm"><span>{brand.brand_name || brand.name}</span><Badge variant="muted">{roleLabel(member.role)}</Badge></div>)}</div>
+        ) : <span className="text-sm text-muted-foreground">No brand access</span>}
+        {canManageAccess && <Button size="sm" variant="ghost" className="mt-1" onClick={onManageAccess}>Manage access</Button>}
+      </TD>
       <TD><StatusBadge status={user.is_active ? "healthy" : "disabled"} />{user.must_change_password && <Badge variant="warning" className="ml-1">must change password</Badge>}</TD>
       <TD className="text-xs text-muted-foreground"><TimeAgo value={user.last_login_at} fallback="never" /></TD>
       <TD className="text-right whitespace-nowrap">
@@ -129,19 +214,33 @@ function UserRow({ user, isMe, isAdmin, canManageProject, onSetRole, onRemove }:
   );
 }
 
-function NewUserForm({ currentProjectId, onDone }: { currentProjectId: string; onDone: () => void }) {
-  const [form, setForm] = useState({ email: "", password: "", name: "", role: "editor", must_change_password: true });
-  const create = useMutation({ mutationFn: () => api.post<User>("/users", { ...form, project_ids: [currentProjectId] }), onSuccess: onDone });
+function NewUserForm({ brands, onDone }: { brands: Brand[]; onDone: () => void }) {
+  const [form, setForm] = useState({ email: "", password: "", name: "", role: "member", must_change_password: true });
+  const [roles, setRoles] = useState<Record<string, string>>({});
+  const create = useMutation({ mutationFn: () => api.post<User>("/users", {
+    ...form, brand_assignments: form.role === "admin" ? [] : Object.entries(roles).filter(([, role]) => role).map(([brand_id, role]) => ({ brand_id, role })),
+  }), onSuccess: onDone });
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-      <Field label="Email"><Input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
-      <Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-      <Field label="Temporary password" help="At least 8 characters. They will be asked to change it at first sign-in.">
-        <PasswordInput required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+      <Field label="Email"><Input aria-label="Email" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+      <Field label="Name"><Input aria-label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+      <Field label="Temporary password" help="At least 8 characters.">
+        <PasswordInput aria-label="Temporary password" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
       </Field>
-      <Field label="Role" help={ROLE_HELP}>
-        <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</Select>
+      <Field label="Account role">
+        <Select aria-label="Account role" value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
+          <option value="member">Member</option>
+          <option value="admin">Account administrator</option>
+        </Select>
       </Field>
+      {form.role === "admin" ? (
+        <p className="text-sm text-muted-foreground">Account administrators can manage people, integrations, and all current and future brands.</p>
+      ) : <fieldset className="space-y-3 rounded-md border p-3">
+        <legend className="px-1 text-sm font-medium">Brand access</legend>
+        <p className="text-xs text-muted-foreground">{brands.length ? ROLE_HELP : "You can assign brand access after adding a brand."}</p>
+        {brands.map((brand) => <BrandRoleOptions key={brand.id} brand={brand} value={roles[brand.id] ?? ""}
+          onChange={(role) => setRoles({ ...roles, [brand.id]: role })} />)}
+      </fieldset>}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.must_change_password} onChange={(e) => setForm({ ...form, must_change_password: e.target.checked })} /> Ask them to change the password at first sign-in</label>
       <ErrorBox error={create.error} />
       <Button type="submit" disabled={create.isPending}>Create account</Button>

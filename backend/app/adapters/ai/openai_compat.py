@@ -7,11 +7,13 @@ from typing import Any, ClassVar
 
 import httpx
 
+from app.adapters.ai.streaming import stream_openai_chat
 from app.adapters.ai.common import AIAnswer, ChatTurn, Citation, ToolCall, dedupe_citations, domain_of
 from app.adapters.base import Capabilities, CollectResult, ConfigField, CredentialField, HealthResult, ProviderAdapter, ProviderError, UsageEstimate
 
 
 class OpenAICompatibleAdapter(ProviderAdapter):
+    stream_chat = stream_openai_chat
     key: ClassVar[str] = "openai_compatible"
     category: ClassVar[str] = "ai"
     vendor: ClassVar[str] = "OpenAI-compatible API"
@@ -23,7 +25,6 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         ConfigField("model", "Model for visibility sampling", "string", ""),
         ConfigField("analysis_model", "Model for analysis (tool calling)", "string", ""),
         ConfigField("temperature", "Temperature", "number", 1.0),
-        ConfigField("use_for_analysis", "Use this connection for the AI analyst", "boolean", False),
     ]
     grounding_type: ClassVar[str] = "none"
     always_grounded: ClassVar[bool] = False
@@ -136,7 +137,6 @@ class OllamaAdapter(OpenAICompatibleAdapter):
         ConfigField("model", "Model for visibility sampling", "string", "llama3.1"),
         ConfigField("analysis_model", "Model for analysis (tool calling)", "string", "llama3.1"),
         ConfigField("temperature", "Temperature", "number", 1.0),
-        ConfigField("use_for_analysis", "Use this connection for the AI analyst", "boolean", False),
     ]
 
 

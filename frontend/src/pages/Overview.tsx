@@ -1,9 +1,10 @@
+import { SearchChanges } from "@/components/SearchChanges";
 import { TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { BrandLink as Link } from "@/components/BrandLink";
 import { ReactNode } from "react";
 import { api } from "@/lib/api";
-import { useProjectId } from "@/hooks/useProject";
+import { useBrandId } from "@/hooks/useBrand";
 import { EmptyState, ErrorBox, InfoHint, Loading, Metric, PageHeader } from "@/components/ui/misc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { delta, fmtInt, fmtNum, fmtPct } from "@/lib/utils";
@@ -21,23 +22,32 @@ function SectionHeading({ children, info }: { children: ReactNode; info?: ReactN
   );
 }
 
-type VisitorsDay = { date: string; sessions: number; users: number; conversions: number; avg_engagement_seconds: number };
+type VisitorsDay = { date: string; sessions: number; users: number; page_views: number; conversions: number; avg_engagement_seconds: number };
 
-const VISITOR_SERIES: ChartSeries[] = [
-  { key: "users", label: "Users", color: "#2563eb" },
+const VISITOR_SERIES: Omit<ChartSeries, "defaultHidden">[] = [
+  { key: "page_views", label: "Page views", color: "#0ea5e9" },
   { key: "sessions", label: "Sessions", color: "#16a34a" },
+  { key: "users", label: "Users", color: "#2563eb" },
   { key: "conversions", label: "Conversions", color: "#d97706" },
   { key: "avg_engagement_seconds", label: "Avg. engagement", color: "#9333ea", axis: "right" },
 ];
 
-/** Daily GA4 visitors. Click a series button to hide or show that line; avg. engagement rides a second axis. */
+/**
+ * Daily GA4 visitors. Click a series button to hide or show that line; avg. engagement rides a second axis.
+ *
+ * A series that is zero for the whole period starts hidden: a property with no key events configured, or one
+ * synced before page views were collected, otherwise contributes a flat line along the axis that reads as a
+ * third identical metric. Users and sessions do genuinely coincide on sites where almost nobody returns within
+ * the window — the line is drawn once, over the other, which the toggles let you check.
+ */
 function VisitorsChart({ daily }: { daily: VisitorsDay[] }) {
-  const rows = daily.map((r) => ({ t: fmtDay(r.date), users: r.users, sessions: r.sessions, conversions: r.conversions, avg_engagement_seconds: Math.round(r.avg_engagement_seconds) }));
+  const rows = daily.map((r) => ({ t: fmtDay(r.date), users: r.users, sessions: r.sessions, page_views: r.page_views ?? 0, conversions: r.conversions, avg_engagement_seconds: Math.round(r.avg_engagement_seconds) }));
+  const series: ChartSeries[] = VISITOR_SERIES.map((s) => ({ ...s, defaultHidden: rows.every((r) => !(r as Record<string, any>)[s.key]) }));
   return (
     <Card className="mb-6">
-      <CardHeader><CardTitle info="Daily GA4 users, sessions, conversions and average engagement over the last 28 days. Click a series to hide or show its line; the axes rescale to what is shown.">Visitors</CardTitle></CardHeader>
+      <CardHeader><CardTitle info="Daily GA4 page views, sessions, users, conversions and average engagement over the last 28 days. Click a series to hide or show its line; the axes rescale to what is shown. A metric that stayed at zero all period starts hidden.">Visitors</CardTitle></CardHeader>
       <CardContent>
-        <TimeSeriesChart data={rows} xKey="t" series={VISITOR_SERIES} height={220}
+        <TimeSeriesChart data={rows} xKey="t" series={series} height={220}
           rightTickFormatter={(v) => `${v}s`}
           tooltipFormatter={(value, name) => (name === "Avg. engagement" ? [`${value}s`, name] : [value, name])} />
       </CardContent>
@@ -46,19 +56,19 @@ function VisitorsChart({ daily }: { daily: VisitorsDay[] }) {
 }
 
 interface OverviewData {
-  project: { name: string; brand_name: string };
-  seo: { domain_id: string; hostname: string; gsc_property: string | null; crawl: { run_id: string; finished_at: string; overall_score: number | null; categories: Record<string, number>; findings_count: Record<string, number>; html_pages: number; total_urls: number } | null; search: { available: boolean; totals?: { clicks: number; impressions: number; ctr: number; position: number }; previous?: { clicks: number; impressions: number; ctr: number; position: number }; daily?: { date: string; clicks: number; impressions: number }[] }; analytics: { available: boolean; totals?: AnalyticsTotals; previous?: AnalyticsTotals; daily?: { date: string; sessions: number; users: number; conversions: number; avg_engagement_seconds: number }[] } }[];
+  brand: { name: string; brand_name: string };
+  seo: { domain_id: string; hostname: string; gsc_property: string | null; crawl: { run_id: string; finished_at: string; overall_score: number | null; categories: Record<string, number>; findings_count: Record<string, number>; html_pages: number; total_urls: number } | null; search: { available: boolean; totals?: { clicks: number; impressions: number; ctr: number; position: number }; previous?: { clicks: number; impressions: number; ctr: number; position: number }; daily?: { date: string; clicks: number; impressions: number }[] }; analytics: { available: boolean; totals?: AnalyticsTotals; previous?: AnalyticsTotals; daily?: VisitorsDay[] } }[];
   geo: { current: GeoSummary | null; previous: GeoSummary | null; runs_history: GeoSummary[]; ai_traffic?: { available: boolean; sessions: number; previous_sessions: number; share_of_sessions: number; by_assistant: { assistant: string; sessions: number }[] } };
-  brand: { mentions: Record<string, number>; total: number; with_intent: number };
+  brand_monitoring: { mentions: Record<string, number>; total: number; with_intent: number };
   opportunities: { counts: Record<string, number>; top: { id: string; title: string; module: string; priority_score: number; impact_score: number; confidence: number; effort: number; recommended_action: string; status: string }[] };
   actions: { counts: Record<string, number>; recent: { id: string; title: string; status: string; updated_at: string }[]; outcomes: { action_id: string; metric_key: string; baseline_value: number | null; current_value: number | null; delta_pct: number | null; measured_at: string }[] };
 }
-interface AnalyticsTotals { sessions: number; conversions: number; conversion_rate: number; avg_engagement_seconds: number; engagement_rate: number }
+interface AnalyticsTotals { sessions: number; page_views: number; pages_per_session: number; conversions: number; conversion_rate: number; avg_engagement_seconds: number; engagement_rate: number }
 interface GeoSummary { run_id: string | null; observed_at: string | null; samples: number; prompts?: number; providers: string[]; brand_mention_rate: number | null; own_domain_cited_rate: number | null; competitors: Record<string, number> }
 
 export function Overview() {
-  const pid = useProjectId();
-  const { data, isLoading, error } = useQuery({ queryKey: ["overview", pid], queryFn: () => api.get<OverviewData>(`/projects/${pid}/overview`), refetchInterval: 20000 });
+  const pid = useBrandId();
+  const { data, isLoading, error } = useQuery({ queryKey: ["overview", pid], queryFn: () => api.get<OverviewData>(`/brands/${pid}/overview`), refetchInterval: 20000 });
   // Started here, not inside ScorecardSection: that only mounts past the early return below, so its request
   // used to wait for this one even though neither depends on the other. Same key, so it reuses this fetch.
   // Waiting for both is what stops the scorecard landing late and shoving every section below it down the
@@ -72,7 +82,7 @@ export function Overview() {
   const geo = data.geo.current;
   const aiTraffic = data.geo.ai_traffic;
   const comps = geo ? Object.entries(geo.competitors).slice(0, 5) : [];
-  const nothingConfigured = !primary?.crawl && !primary?.search?.available && !geo && !data.brand.total;
+  const nothingConfigured = !primary?.crawl && !primary?.search?.available && !geo && !data.brand_monitoring.total;
 
   return (
     <div>
@@ -113,11 +123,14 @@ export function Overview() {
         </Card>
       )}
 
+      {primary?.search?.available && <div className="mb-6"><SearchChanges pid={pid} domainId={primary.domain_id} /></div>}
+
       {primary?.analytics?.available && (
         <>
           <SectionHeading info="First-party data from Google Analytics 4, last 28 days vs the previous 28 days.">Website analytics</SectionHeading>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
             <Metric label="Sessions" value={fmtInt(primary.analytics.totals?.sessions)} change={delta(primary.analytics.totals?.sessions, primary.analytics.previous?.sessions)} source="GA4 · vs previous 28 days" />
+            <Metric label="Page views" value={fmtInt(primary.analytics.totals?.page_views)} change={delta(primary.analytics.totals?.page_views, primary.analytics.previous?.page_views)} source={`${(primary.analytics.totals?.pages_per_session ?? 0).toFixed(1)} per session`} hint="GA4 screen/page views. Zero until the next Analytics sync if this brand was last synced before page views were collected." />
             <Metric label="Conversions (key events)" value={fmtInt(primary.analytics.totals?.conversions)} change={delta(primary.analytics.totals?.conversions, primary.analytics.previous?.conversions)} source="GA4" />
             <Metric label="Conversion rate" value={fmtPct(primary.analytics.totals?.conversion_rate)} change={delta(primary.analytics.totals?.conversion_rate, primary.analytics.previous?.conversion_rate)} source="conversions / sessions" />
             <Metric label="Avg. engagement" value={fmtDuration(primary.analytics.totals?.avg_engagement_seconds)} change={delta(primary.analytics.totals?.avg_engagement_seconds, primary.analytics.previous?.avg_engagement_seconds)} source={`${fmtPct(primary.analytics.totals?.engagement_rate, 0)} of sessions engaged`} hint="GA4 average engagement time per session: total engagement time ÷ sessions." />

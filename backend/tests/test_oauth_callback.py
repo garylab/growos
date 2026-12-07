@@ -32,3 +32,38 @@ def test_health_and_login_stay_public():
     for path in ("/api/health", "/api/auth/login"):
         for names in _dependency_names(path):
             assert "get_principal" not in names
+
+
+def test_oauth_cancellation_returns_to_the_account_integrations_page():
+    import uuid
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.api.routes.integrations import google_oauth_callback
+    from app.models import OAuthState, ProviderConnection
+
+    cid = uuid.uuid4()
+    state = SimpleNamespace(connection_id=cid, brand_id=None, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    db = MagicMock()
+    db.get.side_effect = lambda model, key: {OAuthState: state, ProviderConnection: SimpleNamespace(id=cid)}[model]
+    response = google_oauth_callback(state="test-state", error="access_denied", db=db)
+    assert response.headers["location"] == "/integrations?error=access_denied"
+    db.delete.assert_called_once_with(state)
+
+
+def test_one_click_connect_creates_the_account_level_connection(monkeypatch):
+    """A Google grant covers every brand's properties, so Connect never produces a brand-scoped connection."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.api.routes import integrations
+
+    start = MagicMock(return_value={"auth_url": "https://accounts.google.com/"})
+    monkeypatch.setattr(integrations, "_start_oauth", start)
+    db = MagicMock()
+    db.scalar.return_value = None
+    integrations.google_connect("google_search_console", db)
+    created = db.add.call_args.args[0]
+    assert created.brand_id is None and created.provider_key == "google_search_console"
+    start.assert_called_once_with(db, created, None)

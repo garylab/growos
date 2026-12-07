@@ -1,4 +1,4 @@
-import { ReactNode } from "react";
+import { Component, ErrorInfo, ReactNode } from "react";
 import { Info, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { Card, CardContent } from "./card";
 import { InfoHint } from "./info-hint";
@@ -55,6 +55,30 @@ export function ErrorBox({ error }: { error: unknown }) {
   if (!error) return null;
   const msg = error instanceof Error ? error.message : String(error);
   return <div className="rounded-md border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{msg}</div>;
+}
+
+/** Catches render-time crashes in a page so one bad field blanks a panel, not the whole app. Keyed by the
+ *  current location by the caller, so navigating away clears the error. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Render error:", error, info.componentStack);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="space-y-3">
+        <EmptyState title="This page hit an error">Something in this page could not be displayed. Reload, or go back and try another item.</EmptyState>
+        <ErrorBox error={this.state.error} />
+      </div>
+    );
+  }
 }
 
 export function Spinner({ className }: { className?: string }) {

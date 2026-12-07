@@ -19,7 +19,7 @@ class ContentDraft(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A piece of content generated for a checklist item: article, social post or short-video script."""
     __tablename__ = "content_drafts"
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     plan_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("plan_items.id", ondelete="SET NULL"), index=True)
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     channel: Mapped[str] = mapped_column(String(20), default="blog", nullable=False)

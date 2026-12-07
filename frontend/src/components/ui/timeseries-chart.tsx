@@ -10,6 +10,8 @@ export interface ChartSeries {
   axis?: "left" | "right";
   /** Draw as a filled area instead of a plain line. */
   area?: boolean;
+  /** Start out toggled off — for a series that is present but has nothing to show (e.g. a metric at zero all period). */
+  defaultHidden?: boolean;
   fill?: string;
   width?: number;
 }
@@ -42,12 +44,15 @@ function niceMax(max: number, cap?: number): number {
 
 /** A time-series line/area chart whose y-axes rescale to the lines that are currently shown. Each series has
  *  a toggle button beneath the chart (shown only when there is more than one), so a dominant line can be
- *  hidden to read the rest. Supports a second, right-hand axis for series on a different scale. */
+ *  hidden to read the rest. Supports a second, right-hand axis for series on a different scale.
+ *
+ *  `defaultHidden` is read once, when the chart mounts: it picks the starting state, and a later change to the
+ *  series does not override what the reader has since toggled. */
 export function TimeSeriesChart({
   data, xKey, series, height = 200,
   xTickFormatter, leftTickFormatter, rightTickFormatter, tooltipLabelFormatter, tooltipFormatter, leftMaxCap,
 }: Props) {
-  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set(series.filter((s) => s.defaultHidden).map((s) => s.key)));
   const toggle = (key: string) => setHidden((prev) => {
     const next = new Set(prev);
     if (next.has(key)) next.delete(key); else next.add(key);

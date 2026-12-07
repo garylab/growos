@@ -16,12 +16,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.models import Notification, ProjectMember, User
+from app.models import Notification, Brand, BrandMember, User
 
 log = get_logger("notify")
 
 
-def notify(db: Session, *, title: str, kind: str, user_id: uuid.UUID | None = None, project_id: uuid.UUID | None = None,
+def notify(db: Session, *, title: str, kind: str, user_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None,
            body: str | None = None, severity: str = "info", link: str | None = None, data: dict[str, Any] | None = None,
            dedupe_key: str | None = None, email: bool = True) -> Notification | None:
     """Create one notification. If dedupe_key matches an unread one for the same user, skip (returns None)."""
@@ -30,7 +30,7 @@ def notify(db: Session, *, title: str, kind: str, user_id: uuid.UUID | None = No
                                                         Notification.user_id == user_id, Notification.read_at.is_(None)))
         if existing is not None:
             return None
-    n = Notification(user_id=user_id, project_id=project_id, kind=kind, severity=severity, title=title[:300],
+    n = Notification(user_id=user_id, brand_id=brand_id, kind=kind, severity=severity, title=title[:300],
                      body=body, link=link, data=data or {}, dedupe_key=dedupe_key,
                      email_pending=bool(email and user_id is not None))
     db.add(n)
@@ -38,18 +38,23 @@ def notify(db: Session, *, title: str, kind: str, user_id: uuid.UUID | None = No
     return n
 
 
-def notify_project(db: Session, project_id: uuid.UUID, *, roles: tuple[str, ...] = ("owner", "editor"), admins: bool = True,
+def notify_brand(db: Session, brand_id: uuid.UUID, *, roles: tuple[str, ...] = ("owner", "editor"), admins: bool = True,
                    **kwargs: Any) -> int:
-    """Notify every member of a project (and optionally all admins). Returns how many notifications were created."""
+    """Notify every member of a brand (and optionally all admins). Returns how many notifications were created."""
+    link = kwargs.get("link")
+    if link and link.startswith("/"):
+        brand = db.get(Brand, brand_id)
+        if brand and not link.startswith(f"/{brand.slug}/"):
+            kwargs["link"] = f"/{brand.slug}{'/overview' if link == '/' else link}"
     recipients: set[uuid.UUID] = set(db.scalars(
-        select(ProjectMember.user_id).where(ProjectMember.project_id == project_id, ProjectMember.role.in_(roles))).all())
+        select(BrandMember.user_id).where(BrandMember.brand_id == brand_id, BrandMember.role.in_(roles))).all())
     if admins:
         recipients |= set(db.scalars(select(User.id).where(User.role == "admin", User.is_active.is_(True))).all())
     made = 0
     for uid in recipients:
         key = kwargs.get("dedupe_key")
         per_user = {**kwargs, "dedupe_key": f"{key}:{uid}" if key else None}
-        if notify(db, user_id=uid, project_id=project_id, **per_user) is not None:
+        if notify(db, user_id=uid, brand_id=brand_id, **per_user) is not None:
             made += 1
     return made
 

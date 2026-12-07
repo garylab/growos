@@ -1,8 +1,8 @@
-"""AI answer surfaces via SerpApi: Google AI Overview, Google AI Mode and Bing Copilot.
+"""AI answer surfaces via SerpApi: Google AI Overview, Google AI Mode, Google Gemini and Bing Copilot.
 
 Why this sits in the `ai` category next to OpenAI and Gemini: GEO asks "when someone searches this, does the AI
 answer mention us and cite us?". The model APIs answer a near version of that question — but nobody's customers
-query the OpenAI API. These three are the surfaces real users see, so they are sampled through exactly the same
+query the OpenAI API. These are the surfaces real users see, so they are sampled through exactly the same
 prompts, run grouping and mention extraction, and land in the same AIAnswerObservation rows. `grounding_type` is
 `provider_search` because the surface did its own retrieval; no prompt of ours chose the sources.
 
@@ -10,7 +10,7 @@ One connection samples one surface, so tracking two surfaces means two connectio
 plus `model` meaningful per observation and lets each surface be enabled, disabled and billed on its own.
 
 Cost: one credit per prompt per sample, except AI Overview, which costs two when Google withholds the overview
-behind a page token (see `_ai_overview`). There are no tokens to count, so the project's AI token budget does not
+behind a page token (see `_ai_overview`). There are no tokens to count, so the brand's AI token budget does not
 apply to this provider — the ceiling is the SerpApi plan.
 """
 from __future__ import annotations
@@ -27,8 +27,13 @@ from app.adapters.serpapi_client import (SerpApiClient, account_summary, flatten
 SURFACES = {
     "google_ai_overview": "Google AI Overview",
     "google_ai_mode": "Google AI Mode",
+    "google_gemini": "Google Gemini",
     "bing_copilot": "Bing Copilot",
 }
+# Engines that take the prompt and nothing else. Gemini is the assistant, not a search page: it has no country or
+# UI language to vary, and SerpApi drops `gl`/`hl`/`location` silently — so they are not sent, and the surface is
+# reported for what it is rather than appearing to be localised per prompt.
+PROMPT_ONLY_SURFACES = {"google_gemini"}
 
 
 class SerpApiAISurfacesAdapter(ProviderAdapter):
@@ -36,9 +41,10 @@ class SerpApiAISurfacesAdapter(ProviderAdapter):
     category: ClassVar[str] = "ai"
     vendor: ClassVar[str] = "SerpApi"
     vendor_url: ClassVar[str] = "https://serpapi.com"
-    display_name: ClassVar[str] = "SerpApi AI surfaces (AI Overview / AI Mode / Copilot)"
-    description: ClassVar[str] = ("Samples the AI answers real users see — Google AI Overview, Google AI Mode or Bing "
-                                  "Copilot — including which sources each one cites. One connection per surface.")
+    display_name: ClassVar[str] = "SerpApi AI surfaces (AI Overview / AI Mode / Gemini / Copilot)"
+    description: ClassVar[str] = ("Samples the AI answers real users see — Google AI Overview, Google AI Mode, Google "
+                                  "Gemini or Bing Copilot — including which sources each one cites. One connection "
+                                  "per surface.")
     docs_url: ClassVar[str] = "https://serpapi.com/google-ai-overview-api"
     credential_fields: ClassVar[list[CredentialField]] = [
         CredentialField("api_key", "API key", secret=True, required=True,
@@ -49,7 +55,8 @@ class SerpApiAISurfacesAdapter(ProviderAdapter):
                     help="Which answer engine this connection measures. Add a second connection for a second surface."),
         ConfigField("location", "Location", "string", "",
                     help="Optional city/country the search appears to come from, e.g. 'Austin, Texas, United States'. "
-                         "Leave blank to use the country below only."),
+                         "Leave blank to use the country below only. Ignored for Google Gemini, which is an "
+                         "assistant rather than a localised search page."),
         ConfigField("timeout_seconds", "Request timeout", "number", 90,
                     help="AI surfaces are slower than a plain SERP; 90s is a safe floor."),
     ]
@@ -59,8 +66,11 @@ class SerpApiAISurfacesAdapter(ProviderAdapter):
         return Capabilities(
             category="ai", measurement_type="observed",
             features=["answer_sampling", "citation_tracking", "ai_surface"],
-            notes=f"Scraped from {SURFACES[surface]} as a user in the prompt's country would see it. No model "
-                  f"tokens are consumed; usage is counted in SerpApi searches.")
+            notes=(f"Scraped from {SURFACES[surface]}"
+                   + (" as the assistant answers it; the prompt's country and language do not apply to this surface. "
+                      if surface in PROMPT_ONLY_SURFACES
+                      else " as a user in the prompt's country would see it. ")
+                   + "No model tokens are consumed; usage is counted in SerpApi searches."))
 
     def _surface(self) -> str:
         s = str(self.config.get("surface") or "google_ai_overview")
@@ -93,10 +103,12 @@ class SerpApiAISurfacesAdapter(ProviderAdapter):
     def collect(self, request: dict[str, Any]) -> CollectResult:
         prompt = request["prompt"]
         language, country = request.get("language", "en"), request.get("country", "US")
-        base = {"q": prompt, "gl": str(country).lower(), "hl": str(language).lower(),
-                "location": self.config.get("location") or None}
-        client = self._client()
         surface = self._surface()
+        base: dict[str, Any] = {"q": prompt}
+        if surface not in PROMPT_ONLY_SURFACES:
+            base |= {"gl": str(country).lower(), "hl": str(language).lower(),
+                     "location": self.config.get("location") or None}
+        client = self._client()
         t0 = time.monotonic()
         if surface == "google_ai_overview":
             raw, searches = self._ai_overview(client, base)

@@ -1,3 +1,5 @@
+import { BatchActions, type BatchAction } from "./batch-actions";
+import { useRowSelection } from "./row-selection";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, RefreshCw } from "lucide-react";
@@ -21,17 +23,22 @@ function downloadCsv(filename: string, headers: string[], rows: unknown[][]) {
   URL.revokeObjectURL(href);
 }
 
-export function CsvExportButton<T>({ filename, rows, columns, defaultSelected, label = "Export CSV" }: {
+export function CsvExportButton<T>({ filename, rows, columns, actions, defaultRows, defaultSelected, label = "Export CSV" }: {
+  actions?: BatchAction<T>[];
+  defaultRows?: T[];
   filename: string;
   rows: T[];
   columns: CsvColumn<T>[];
   defaultSelected?: string[];
   label?: string;
 }) {
+  const selection = useRowSelection();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set(defaultSelected ?? columns.map((column) => column.key)));
+  const [subset, setSubset] = useState<T[] | null>(null);
+  const exportItems = subset ?? defaultRows ?? rows;
   const chosen = columns.filter((column) => selected.has(column.key));
   const toggle = (key: string) => setSelected((previous) => {
     const next = new Set(previous);
@@ -40,7 +47,7 @@ export function CsvExportButton<T>({ filename, rows, columns, defaultSelected, l
     return next;
   });
   const exportRows = () => {
-    downloadCsv(filename, chosen.map((column) => column.label), rows.map((row) => chosen.map((column) => column.value(row))));
+    downloadCsv(filename, chosen.map((column) => column.label), exportItems.map((row) => chosen.map((column) => column.value(row))));
     setOpen(false);
   };
   const refresh = async () => {
@@ -53,14 +60,15 @@ export function CsvExportButton<T>({ filename, rows, columns, defaultSelected, l
   };
   return (
     <span className="inline-flex items-center gap-2">
+      <BatchActions rows={rows} actions={actions} />
       <Button size="sm" variant="outline" className="px-2" onClick={refresh} disabled={refreshing} aria-label="Refresh data" title="Refresh data">
         <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <Button size="icon" variant="outline" onClick={() => setOpen(true)} aria-label={label} title={label}>
+        <Button size="icon" variant="outline" onClick={() => { setSubset(selection?.selected.size ? rows.filter(row => selection.selected.has(selection.keys.get(row)!)) : null); setOpen(true); }} aria-label={label} title={label}>
           <Download className="h-4 w-4" />
         </Button>
-        <DialogContent title="Export CSV" description={`${rows.length} matching row${rows.length === 1 ? "" : "s"}. Select the columns to include.`}>
+        <DialogContent title="Export CSV" description={`${exportItems.length} matching row${exportItems.length === 1 ? "" : "s"}. Select the columns to include.`}>
           <div className="flex items-center justify-between gap-3 border-b pb-3">
             <span className="text-sm text-muted-foreground">{chosen.length} of {columns.length} columns selected</span>
             <div className="flex gap-2">
@@ -77,7 +85,7 @@ export function CsvExportButton<T>({ filename, rows, columns, defaultSelected, l
             ))}
           </div>
           <div className="mt-4 flex justify-end">
-            <Button size="sm" onClick={exportRows} disabled={!rows.length || !chosen.length}>Export {rows.length} rows</Button>
+            <Button size="sm" onClick={exportRows} disabled={!exportItems.length || !chosen.length}>Export {exportItems.length} {exportItems.length === 1 ? "row" : "rows"}</Button>
           </div>
         </DialogContent>
       </Dialog>

@@ -1,11 +1,13 @@
 """Google Gemini adapter (generateContent). Optional Google Search grounding yields citations via groundingMetadata."""
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, ClassVar
 
 import httpx
 
+from app.adapters.ai.streaming import sse_data
 from app.adapters.ai.common import AIAnswer, ChatTurn, Citation, ToolCall, dedupe_citations, domain_of
 from app.adapters.base import Capabilities, CollectResult, ConfigField, CredentialField, HealthResult, ProviderAdapter, ProviderError, UsageEstimate
 
@@ -27,11 +29,10 @@ class GeminiAdapter(ProviderAdapter):
                              "key for PageSpeed and CrUX."),
     ]
     config_fields: ClassVar[list[ConfigField]] = [
-        ConfigField("model", "Model for visibility sampling", "string", "gemini-2.5-flash"),
-        ConfigField("analysis_model", "Model for analysis (tool calling)", "string", "gemini-2.5-pro"),
+        ConfigField("model", "Model for visibility sampling", "string", "gemini-3.8-flash"),
+        ConfigField("analysis_model", "Model for analysis (tool calling)", "string", "gemini-3.1-flash-lite"),
         ConfigField("google_search", "Enable Google Search grounding for sampling", "boolean", True),
         ConfigField("temperature", "Temperature", "number", 1.0),
-        ConfigField("use_for_analysis", "Use this connection for the AI analyst", "boolean", False),
     ]
 
     def _post(self, model: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -95,8 +96,7 @@ class GeminiAdapter(ProviderAdapter):
                         latency_ms=result.meta["latency_ms"], request_config=result.meta["request"], raw=raw)
 
     # ------------------------------------------------------------ tool calling (analysis)
-    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
-             model: str | None = None) -> ChatTurn:
+    def _chat_body(self, messages, tools):
         system = next((m["content"] for m in messages if m["role"] == "system"), None)
         contents = []
         for m in messages:
@@ -113,12 +113,40 @@ class GeminiAdapter(ProviderAdapter):
             body["systemInstruction"] = {"parts": [{"text": system}]}
         if tools:
             body["tools"] = [{"functionDeclarations": tools}]
-        raw = self._post(model or self.config["analysis_model"], body)
+        return body
+
+    def stream_chat(self, messages, tools=None):
+        parts, usage = [], {}
+        finished = False
+        model = self.config["analysis_model"]
+        with httpx.stream("POST", f"{BASE}/models/{model}:streamGenerateContent", params={"alt": "sse"},
+                          headers={"x-goog-api-key": self.credentials["api_key"]}, json=self._chat_body(messages, tools),
+                          timeout=120) as response:
+            for frame in sse_data(response):
+                chunk = json.loads(frame)
+                usage = chunk.get("usageMetadata") or usage
+                for candidate in chunk.get("candidates", []):
+                    finished |= bool(candidate.get("finishReason"))
+                    for part in candidate.get("content", {}).get("parts", []):
+                        parts.append(part)
+                        if part.get("text") and not part.get("thought"):
+                            yield part["text"]
+        if not finished:
+            raise ProviderError("Analyst stream interrupted")
+        yield self._chat_turn({"candidates": [{"content": {"role": "model", "parts": parts}}], "usageMetadata": usage})
+
+    def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+             model: str | None = None) -> ChatTurn:
+        raw = self._post(model or self.config["analysis_model"], self._chat_body(messages, tools))
+        return self._chat_turn(raw)
+
+    @staticmethod
+    def _chat_turn(raw):
         cand = (raw.get("candidates") or [{}])[0]
         content = cand.get("content") or {"role": "model", "parts": []}
         text_parts, calls = [], []
         for i, p in enumerate(content.get("parts", [])):
-            if "text" in p:
+            if "text" in p and not p.get("thought"):
                 text_parts.append(p["text"])
             if "functionCall" in p:
                 fc = p["functionCall"]

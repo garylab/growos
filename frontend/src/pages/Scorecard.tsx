@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { BrandLink as Link } from "@/components/BrandLink";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, ErrorBox, InfoHint, Loading } from "@/components/ui/misc";
@@ -13,7 +13,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 interface Component { key: string; label: string; weight: number; weight_used: number; score: number | null; raw: any; unit: string; source: string; formula: string; note: string; available: boolean }
 interface Lever { id: string; title: string; priority: number; category: string }
 interface Index { key: string; label: string; question: string; score: number | null; grade: string; coverage: number; confidence: string; insufficient_data: boolean; provisional_score: number | null; insufficient_reason: string | null; formula: string; components: Component[]; missing: string[]; delta: number | null; previous_score: number | null; levers: Lever[] }
-interface Scorecard { project: { name: string; brand: string }; generated_at: string; overall: { score: number | null; grade: string; label: string; formula: string; coverage: number; indices_counted: number; indices_total: number; delta: number | null; previous_score: number | null; weakest_link: { key: string; label: string; score: number } | null }; indices: Index[]; history: { date: string; overall: number | null; brand_influence?: number | null; brand_competitiveness?: number | null; monetization?: number | null }[]; revenue: Revenue; economics: Record<string, any>; data_sources: Record<string, any>; how_to_read: Record<string, string> }
+interface Scorecard { brand: { name: string; brand: string }; generated_at: string; overall: { score: number | null; grade: string; label: string; formula: string; coverage: number; indices_counted: number; indices_total: number; delta: number | null; previous_score: number | null; weakest_link: { key: string; label: string; score: number } | null }; indices: Index[]; history: { date: string; overall: number | null; brand_influence?: number | null; brand_competitiveness?: number | null; monetization?: number | null }[]; revenue: Revenue; economics: Record<string, any>; data_sources: Record<string, any>; how_to_read: Record<string, string> }
 
 const GRADE_COLOR: Record<string, string> = {
   A: "text-emerald-600 dark:text-emerald-400", B: "text-sky-600 dark:text-sky-400", C: "text-amber-600 dark:text-amber-400",
@@ -30,11 +30,11 @@ const HISTORY_SERIES = [
 /** The scorecard query, shared so a host page can start it on mount rather than after its own data arrives.
  *
  *  Overview used to mount `ScorecardSection` only after its own query resolved, which serialised two requests
- *  that have no dependency on each other — on a large project that is ~1.4s + ~1.4s instead of ~1.4s total.
+ *  that have no dependency on each other — on a large brand that is ~1.4s + ~1.4s instead of ~1.4s total.
  *  Calling this hook alongside the host's own query makes them run together; react-query dedupes on the key, so
  *  `ScorecardSection` then reads the same in-flight request rather than issuing a second one. */
 export function useScorecard(pid: string) {
-  return useQuery({ queryKey: ["scorecard", pid], queryFn: () => api.get<Scorecard>(`/projects/${pid}/scorecard`), enabled: !!pid });
+  return useQuery({ queryKey: ["scorecard", pid], queryFn: () => api.get<Scorecard>(`/brands/${pid}/scorecard`), enabled: !!pid });
 }
 
 /** The full Brand Scorecard, embeddable as a section (used inside Overview). Fetches its own data. */

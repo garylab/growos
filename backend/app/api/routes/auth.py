@@ -11,12 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.adapters.base import ProviderError
 from app.adapters.google_auth import LOGIN_SCOPE, build_auth_url, exchange_code, fetch_userinfo
-from app.api.deps import Principal, get_principal, get_project, require_admin
+from app.api.deps import Principal, get_principal, get_brand, require_admin
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.ratelimit import RateLimiter
 from app.core.security import hash_password, hash_token, needs_rehash, new_session_token, verify_password
-from app.models import GoogleLoginState, Project, ProjectMember, User, UserSession
+from app.models import GoogleLoginState, Brand, BrandMember, User, UserSession
 from app.models.user import MEMBER_ROLES, ROLES, USER_ROLES, split_role, unified_role
 from app.schemas.auth import (LoginIn, MemberIn, MemberOut, PasswordChange, ProfileUpdate, RoleIn, SessionOut,
                               UserCreate, UserOut, UserUpdate)
@@ -162,13 +162,23 @@ def list_users(db: Session = Depends(get_db), _: Principal = Depends(require_adm
 @router.post("/users", response_model=UserOut, status_code=201)
 def create_user(body: UserCreate, db: Session = Depends(get_db), _: Principal = Depends(require_admin)):
     if body.role in MEMBER_ROLES:          # unified role: owner/editor/viewer implies a non-admin account
-        account_role, project_role = "member", body.role
+        account_role, brand_role = "member", body.role
     elif body.role in USER_ROLES:
-        account_role, project_role = body.role, body.project_role
+        account_role, brand_role = body.role, body.brand_role
     else:
         raise HTTPException(400, f"role must be one of {ROLES}")
-    if project_role not in MEMBER_ROLES:
-        raise HTTPException(400, f"project_role must be one of {MEMBER_ROLES}")
+    if brand_role not in MEMBER_ROLES:
+        raise HTTPException(400, f"brand_role must be one of {MEMBER_ROLES}")
+    assignments = {pid: brand_role for pid in body.brand_ids}
+    for assignment in body.brand_assignments:
+        if assignment.role not in MEMBER_ROLES:
+            raise HTTPException(400, f"Brand role must be one of {MEMBER_ROLES}")
+        if assignment.brand_id in assignments:
+            raise HTTPException(400, "Each brand can only be assigned once")
+        assignments[assignment.brand_id] = assignment.role
+    for pid in assignments:
+        if db.get(Brand, pid) is None:
+            raise HTTPException(404, "Brand not found")
     if db.scalar(select(User).where(func.lower(User.email) == body.email.lower())):
         raise HTTPException(409, "A user with that email already exists")
     try:
@@ -179,9 +189,8 @@ def create_user(body: UserCreate, db: Session = Depends(get_db), _: Principal = 
                 must_change_password=body.must_change_password)
     db.add(user)
     db.flush()
-    for pid in body.project_ids:
-        if db.get(Project, pid):
-            db.add(ProjectMember(project_id=pid, user_id=user.id, role=project_role))
+    for pid, assigned_role in assignments.items():
+        db.add(BrandMember(brand_id=pid, user_id=user.id, role=assigned_role))
     db.commit()
     db.refresh(user)
     return user
@@ -231,33 +240,33 @@ def delete_user(user_id: uuid.UUID, db: Session = Depends(get_db), principal: Pr
     db.commit()
 
 
-# ------------------------------------------------------------------ project membership
-@router.get("/projects/{project_id}/members", response_model=list[MemberOut])
-def list_members(project: Project = Depends(get_project), db: Session = Depends(get_db)):
-    rows = db.execute(select(ProjectMember, User).join(User, User.id == ProjectMember.user_id)
-                      .where(ProjectMember.project_id == project.id).order_by(User.email)).all()
+# ------------------------------------------------------------------ brand membership
+@router.get("/brands/{brand_id}/members", response_model=list[MemberOut])
+def list_members(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
+    rows = db.execute(select(BrandMember, User).join(User, User.id == BrandMember.user_id)
+                      .where(BrandMember.brand_id == brand.id).order_by(User.email)).all()
     return [MemberOut(user_id=u.id, email=u.email, name=u.name, role=m.role, user_role=u.role,
                       effective_role=unified_role(u.role, m.role), is_active=u.is_active,
                       added_at=m.created_at) for m, u in rows]
 
 
-@router.post("/projects/{project_id}/members", response_model=MemberOut, status_code=201)
-def add_member(body: MemberIn, project: Project = Depends(get_project), db: Session = Depends(get_db),
+@router.post("/brands/{brand_id}/members", response_model=MemberOut, status_code=201)
+def add_member(body: MemberIn, brand: Brand = Depends(get_brand), db: Session = Depends(get_db),
                principal: Principal = Depends(get_principal)):
     from app.api.deps import member_role
-    if not (principal.is_admin or member_role(db, project.id, principal.id) == "owner"):
+    if not (principal.is_admin or member_role(db, brand.id, principal.id) == "owner"):
         raise HTTPException(403, "Only an administrator or the brand owner can add members")
     if body.role not in MEMBER_ROLES:
         raise HTTPException(400, f"role must be one of {MEMBER_ROLES}")
     user = db.get(User, body.user_id)
     if user is None:
         raise HTTPException(404, "User not found")
-    existing = db.scalar(select(ProjectMember).where(ProjectMember.project_id == project.id, ProjectMember.user_id == user.id))
+    existing = db.scalar(select(BrandMember).where(BrandMember.brand_id == brand.id, BrandMember.user_id == user.id))
     if existing:
         existing.role = body.role
         member = existing
     else:
-        member = ProjectMember(project_id=project.id, user_id=user.id, role=body.role)
+        member = BrandMember(brand_id=brand.id, user_id=user.id, role=body.role)
         db.add(member)
     db.commit()
     db.refresh(member)
@@ -266,10 +275,10 @@ def add_member(body: MemberIn, project: Project = Depends(get_project), db: Sess
                      added_at=member.created_at)
 
 
-@router.put("/projects/{project_id}/members/{user_id}/role", response_model=MemberOut)
-def set_member_role(user_id: uuid.UUID, body: RoleIn, project: Project = Depends(get_project),
+@router.put("/brands/{brand_id}/members/{user_id}/role", response_model=MemberOut)
+def set_member_role(user_id: uuid.UUID, body: RoleIn, brand: Brand = Depends(get_brand),
                     db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
-    """Set a person's role on this project without changing their account-level permissions."""
+    """Set a person's role on this brand without changing their account-level permissions."""
     from app.api.deps import member_role
     if body.role not in MEMBER_ROLES:
         raise HTTPException(400, f"role must be one of {MEMBER_ROLES}")
@@ -278,13 +287,13 @@ def set_member_role(user_id: uuid.UUID, body: RoleIn, project: Project = Depends
         raise HTTPException(404, "User not found")
     if principal.user is not None and principal.user.id == user.id:
         raise HTTPException(400, "You cannot change your own role")
-    is_owner = bool(principal.id) and member_role(db, project.id, principal.id) == "owner"
+    is_owner = bool(principal.id) and member_role(db, brand.id, principal.id) == "owner"
     if not (principal.is_admin or is_owner):
         raise HTTPException(403, "Only an administrator or the brand owner can change roles")
-    member = db.scalar(select(ProjectMember).where(ProjectMember.project_id == project.id,
-                                                   ProjectMember.user_id == user.id))
+    member = db.scalar(select(BrandMember).where(BrandMember.brand_id == brand.id,
+                                                   BrandMember.user_id == user.id))
     if member is None:
-        member = ProjectMember(project_id=project.id, user_id=user.id, role=body.role)
+        member = BrandMember(brand_id=brand.id, user_id=user.id, role=body.role)
         db.add(member)
     else:
         member.role = body.role
@@ -296,11 +305,11 @@ def set_member_role(user_id: uuid.UUID, body: RoleIn, project: Project = Depends
                      added_at=member.created_at)
 
 
-@router.delete("/projects/{project_id}/members/{user_id}", status_code=204)
-def remove_member(user_id: uuid.UUID, project: Project = Depends(get_project), db: Session = Depends(get_db),
+@router.delete("/brands/{brand_id}/members/{user_id}", status_code=204)
+def remove_member(user_id: uuid.UUID, brand: Brand = Depends(get_brand), db: Session = Depends(get_db),
                   principal: Principal = Depends(get_principal)):
     from app.api.deps import member_role
-    if not (principal.is_admin or member_role(db, project.id, principal.id) == "owner"):
+    if not (principal.is_admin or member_role(db, brand.id, principal.id) == "owner"):
         raise HTTPException(403, "Only an administrator or the brand owner can remove members")
-    db.execute(delete(ProjectMember).where(ProjectMember.project_id == project.id, ProjectMember.user_id == user_id))
+    db.execute(delete(BrandMember).where(BrandMember.brand_id == brand.id, BrandMember.user_id == user_id))
     db.commit()

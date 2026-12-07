@@ -26,7 +26,7 @@ class ActionRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """An optimization action the user commits to (optionally derived from an opportunity)."""
     __tablename__ = "action_records"
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     plan_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("plan_items.id", ondelete="SET NULL"), index=True)
     # The plan item's stable key, stored alongside the id so the link survives plan regeneration: the playbook
     # upserts plan items by key, but a key change gives a new row (and SET NULL orphans plan_item_id). The key lets
@@ -49,7 +49,7 @@ class OutcomeMeasurement(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "outcome_measurements"
 
     action_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("action_records.id", ondelete="CASCADE"), index=True)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     metric_key: Mapped[str] = mapped_column(String(80), nullable=False)   # gsc_clicks, gsc_impressions, gsc_ctr, gsc_position, ai_brand_mention_rate, ...
     source: Mapped[str] = mapped_column(String(60), nullable=False)       # google_search_console | ai_visibility | analytics
     measurement_type: Mapped[str] = mapped_column(String(20), nullable=False)  # first_party | observed | estimated

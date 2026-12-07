@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
 from app.intelligence.scoring import expected_ctr
-from app.models import (AnalyticsEvent, CollectionJob, PageSnapshot, PlanItem, Project, RankedKeyword,
+from app.models import (AnalyticsEvent, CollectionJob, PageSnapshot, PlanItem, Brand, RankedKeyword,
                         ReferringDomain, ScorecardSnapshot, SearchObservation)
 
-# Defaults used only when the user has not set project economics. Shown in the UI as assumptions.
+# Defaults used only when the user has not set brand economics. Shown in the UI as assumptions.
 # An index built on less than this share of its model is not published as a number: a single component scoring 100
 # must never look like an "A". The UI shows what to collect instead.
 MIN_COVERAGE = 0.5
@@ -149,8 +149,8 @@ def grade(score: float | None) -> str:
 
 
 # ----------------------------------------------------------------------- data gathering
-def _facts(db: Session, project: Project) -> dict[str, Any]:
-    f: dict[str, Any] = {"domains": D.primary_domains(db, project.id)}
+def _facts(db: Session, brand: Brand) -> dict[str, Any]:
+    f: dict[str, Any] = {"domains": D.primary_domains(db, brand.id)}
     domain = f["domains"][0] if f["domains"] else None
     f["domain"] = domain
     if domain is None:
@@ -162,7 +162,7 @@ def _facts(db: Session, project: Project) -> dict[str, Any]:
         f["totals"] = D.gsc_totals(db, domain.id, start, end)
         f["totals_prev"] = D.gsc_totals(db, domain.id, prev_start, start)
         rows = D.gsc_query_page_rows(db, domain.id, 28, 1, 3000)
-        terms = [project.brand_name.lower(), *[a.lower() for a in (project.brand_aliases or [])]]
+        terms = [brand.brand_name.lower(), *[a.lower() for a in (brand.brand_aliases or [])]]
         branded_idx = {n for n, r in enumerate(rows) if any(t and t in r["query"].lower() for t in terms)}
         branded = [r for n, r in enumerate(rows) if n in branded_idx]
         nonbranded = [r for n, r in enumerate(rows) if n not in branded_idx]
@@ -175,26 +175,26 @@ def _facts(db: Session, project: Project) -> dict[str, Any]:
         f["branded_prev"] = prev_rows
     f["run"] = D.latest_crawl_run(db, domain.id)
     f["perf"] = [o for o in D.latest_performance(db, domain.id) if o.measurement_type == "lab"]
-    runs = D.latest_runs(db, project.id, 2)
-    f["geo"] = D.visibility_summary(db, project.id, runs[0]) if runs else None
-    f["geo_prev"] = D.visibility_summary(db, project.id, runs[1]) if len(runs) > 1 else None
+    runs = D.latest_runs(db, brand.id, 2)
+    f["geo"] = D.visibility_summary(db, brand.id, runs[0]) if runs else None
+    f["geo_prev"] = D.visibility_summary(db, brand.id, runs[1]) if len(runs) > 1 else None
     today = date.today()
     f["analytics"] = D.analytics_totals(db, domain.id, today - timedelta(days=28), today)
     f["analytics_prev"] = D.analytics_totals(db, domain.id, today - timedelta(days=56), today - timedelta(days=28))
     f["ai_traffic"] = D.ai_referral_traffic(db, domain.id, 28)
     f["direct"] = _direct_sessions(db, domain.id, today - timedelta(days=28), today)
-    f["mentions"] = D.recent_mentions(db, project.id, 30, 500)
+    f["mentions"] = D.recent_mentions(db, brand.id, 30, 500)
     # Distinguish "we looked and found nothing" from "we never looked" — a zero is only meaningful after a run.
     f["mentions_collected"] = bool(db.scalar(
         select(func.count()).select_from(CollectionJob)
-        .where(CollectionJob.project_id == project.id, CollectionJob.task_type == "monitor_brand_mentions",
+        .where(CollectionJob.brand_id == brand.id, CollectionJob.task_type == "monitor_brand_mentions",
                CollectionJob.status == "succeeded")))
-    f["plan"] = db.scalars(select(PlanItem).where(PlanItem.project_id == project.id)).all()
+    f["plan"] = db.scalars(select(PlanItem).where(PlanItem.brand_id == brand.id)).all()
     f["signals"] = _signals(db, f["run"]) if f["run"] else {}
     f["backlinks"] = _backlinks(db, domain.id) if domain else None
-    f["keyword_gap"] = _keyword_gap(db, project.id)
-    f["keywords"] = D.target_keywords(db, project.id)
-    f["competitors"] = D.competitors(db, project.id)
+    f["keyword_gap"] = _keyword_gap(db, brand.id)
+    f["keywords"] = D.target_keywords(db, brand.id)
+    f["competitors"] = D.competitors(db, brand.id)
     return f
 
 
@@ -233,13 +233,13 @@ def _backlinks(db: Session, domain_id: uuid.UUID) -> dict[str, Any] | None:
     return cur
 
 
-def _keyword_gap(db: Session, project_id: uuid.UUID) -> dict[str, Any] | None:
+def _keyword_gap(db: Session, brand_id: uuid.UUID) -> dict[str, Any] | None:
     """Share of the keywords competitors rank for that we also rank for, weighted by search volume."""
-    latest = db.scalar(select(RankedKeyword.observed_on).where(RankedKeyword.project_id == project_id)
+    latest = db.scalar(select(RankedKeyword.observed_on).where(RankedKeyword.brand_id == brand_id)
                        .order_by(desc(RankedKeyword.observed_on)).limit(1))
     if latest is None:
         return None
-    rows = db.scalars(select(RankedKeyword).where(RankedKeyword.project_id == project_id,
+    rows = db.scalars(select(RankedKeyword).where(RankedKeyword.brand_id == brand_id,
                                                   RankedKeyword.observed_on == latest)).all()
     mine = {r.keyword for r in rows if r.is_own}
     theirs = {r.keyword for r in rows if not r.is_own}
@@ -272,7 +272,7 @@ def _signals(db: Session, run) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------------- the three indices
-def brand_influence(project: Project, f: dict[str, Any]) -> Index:
+def brand_influence(brand: Brand, f: dict[str, Any]) -> Index:
     """How well known is the brand? Awareness-side signals only."""
     idx = Index("brand_influence", "Brand Influence", "Do people and machines already know this brand?")
     br = f.get("branded")
@@ -351,7 +351,7 @@ def _backlink_source(f: dict[str, Any]) -> str:
     return (f.get("backlinks") or {}).get("provider") or "Connected backlink provider"
 
 
-def brand_competitiveness(project: Project, f: dict[str, Any]) -> Index:
+def brand_competitiveness(brand: Brand, f: dict[str, Any]) -> Index:
     """Can the brand win against the alternatives people are also considering?"""
     idx = Index("brand_competitiveness", "Brand Competitiveness",
                 "Against the alternatives, how strong is this brand's position?")
@@ -438,7 +438,7 @@ def brand_competitiveness(project: Project, f: dict[str, Any]) -> Index:
     return idx
 
 
-def monetization(project: Project, f: dict[str, Any], econ: dict[str, Any]) -> Index:
+def monetization(brand: Brand, f: dict[str, Any], econ: dict[str, Any]) -> Index:
     """Can the attention be turned into money? Scores the machine, not the brand."""
     idx = Index("monetization", "Monetization Readiness", "Is this traffic set up to become revenue?")
     an, prev = f.get("analytics"), f.get("analytics_prev")
@@ -552,28 +552,28 @@ def revenue_model(f: dict[str, Any], econ: dict[str, Any]) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------------- entry point
-def build_scorecard(db: Session, project: Project) -> dict[str, Any]:
-    econ = {**DEFAULT_ECONOMICS, **((project.settings or {}).get("economics") or {})}
-    f = _facts(db, project)
+def build_scorecard(db: Session, brand: Brand) -> dict[str, Any]:
+    econ = {**DEFAULT_ECONOMICS, **((brand.settings or {}).get("economics") or {})}
+    f = _facts(db, brand)
     if f.get("run"):
         f["page_titles"] = [p.title or "" for p in D.html_pages(db, f["run"].id)] + \
                            [p.path for p in D.html_pages(db, f["run"].id)]
-    indices = [brand_influence(project, f), brand_competitiveness(project, f), monetization(project, f, econ)]
+    indices = [brand_influence(brand, f), brand_competitiveness(brand, f), monetization(brand, f, econ)]
     results = [i.result() for i in indices]
     scored = [r["score"] for r in results if r["score"] is not None]  # provisional scores never reach the overall
     overall = overall_score(scored)
     weakest = min((r for r in results if r["score"] is not None), key=lambda r: r["score"], default=None)
     revenue = revenue_model(f, econ)
-    _record_snapshot(db, project.id, overall, results, revenue.get("current_run_rate"))
-    prev, series = _history(db, project.id)
+    _record_snapshot(db, brand.id, overall, results, revenue.get("current_run_rate"))
+    prev, series = _history(db, brand.id)
     # attach deltas + levers to each index
-    levers = _levers(db, project.id)
+    levers = _levers(db, brand.id)
     for r in results:
         r["delta"] = _delta(r["score"], (prev.get("scores") or {}).get(r["key"]) if prev else None)
         r["previous_score"] = (prev.get("scores") or {}).get(r["key"]) if prev else None
         r["levers"] = levers.get(r["key"], [])
     return {
-        "project": {"id": str(project.id), "name": project.name, "brand": project.brand_name},
+        "brand": {"id": str(brand.id), "name": brand.name, "brand": brand.brand_name},
         "generated_at": date.today().isoformat(),
         "overall": {"score": overall, "grade": grade(overall), "label": "Growth Score",
                     "formula": "Geometric mean of the scored indices (weakest-link): a low dimension pulls the whole down.",
@@ -614,27 +614,27 @@ def _delta(now: float | None, before: float | None) -> float | None:
     return round(now - before, 1)
 
 
-def _record_snapshot(db: Session, project_id: uuid.UUID, overall: float | None, results: list[dict[str, Any]],
+def _record_snapshot(db: Session, brand_id: uuid.UUID, overall: float | None, results: list[dict[str, Any]],
                      run_rate: float | None) -> None:
-    """Persist one snapshot per project per day so the scorecard can draw trend lines. Idempotent by day."""
+    """Persist one snapshot per brand per day so the scorecard can draw trend lines. Idempotent by day."""
     from datetime import date as _date
     today = _date.today()
-    existing = db.scalar(select(ScorecardSnapshot).where(ScorecardSnapshot.project_id == project_id,
+    existing = db.scalar(select(ScorecardSnapshot).where(ScorecardSnapshot.brand_id == brand_id,
                                                          ScorecardSnapshot.day == today))
     scores = {r["key"]: r["score"] for r in results}
     coverage = {r["key"]: r["coverage"] for r in results}
     if existing is None:
-        db.add(ScorecardSnapshot(project_id=project_id, day=today, overall=overall, scores=scores,
+        db.add(ScorecardSnapshot(brand_id=brand_id, day=today, overall=overall, scores=scores,
                                  coverage=coverage, revenue_run_rate=run_rate))
     else:
         existing.overall, existing.scores, existing.coverage, existing.revenue_run_rate = overall, scores, coverage, run_rate
     db.commit()
 
 
-def _history(db: Session, project_id: uuid.UUID, days: int = 90) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+def _history(db: Session, brand_id: uuid.UUID, days: int = 90) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """Return (previous snapshot before today, time series for the chart)."""
     from datetime import date as _date
-    rows = db.scalars(select(ScorecardSnapshot).where(ScorecardSnapshot.project_id == project_id)
+    rows = db.scalars(select(ScorecardSnapshot).where(ScorecardSnapshot.brand_id == brand_id)
                       .order_by(ScorecardSnapshot.day.asc())).all()
     today = _date.today()
     prior = [r for r in rows if r.day < today]
@@ -643,9 +643,9 @@ def _history(db: Session, project_id: uuid.UUID, days: int = 90) -> tuple[dict[s
     return prev, series
 
 
-def _levers(db: Session, project_id: uuid.UUID) -> dict[str, list[dict[str, Any]]]:
+def _levers(db: Session, brand_id: uuid.UUID) -> dict[str, list[dict[str, Any]]]:
     """Top open plan items that would raise each index, so a score links straight to the work."""
-    items = db.scalars(select(PlanItem).where(PlanItem.project_id == project_id, PlanItem.section != "routine",
+    items = db.scalars(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.section != "routine",
                                               PlanItem.status.in_(("todo", "in_progress")))
                        .order_by(PlanItem.priority.desc())).all()
     out: dict[str, list[dict[str, Any]]] = {}

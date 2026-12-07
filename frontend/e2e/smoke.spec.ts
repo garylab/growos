@@ -1,18 +1,24 @@
 import { expect, test } from "@playwright/test";
 
-// Requires a running stack (docker compose up) and APP_AUTH_TOKEN passed via E2E_TOKEN if auth is enabled.
-test("app loads, creates a project and shows navigation", async ({ page }) => {
-  await page.goto("/");
+// Read-only smoke test against a running stack; E2E_TOKEN can supply the system token.
+test("entry pages and brand navigation load", async ({ page }) => {
   if (process.env.E2E_TOKEN) {
-    await page.getByPlaceholder("Access token").fill(process.env.E2E_TOKEN);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.addInitScript((token) => {
+      localStorage.setItem("growos-app", JSON.stringify({ state: { token, user: null, brandId: null, theme: "light" }, version: 0 }));
+    }, process.env.E2E_TOKEN);
   }
-  const hasSetup = await page.getByText("Create a project").isVisible().catch(() => false);
-  if (hasSetup) {
-    await page.getByPlaceholder("Acme").fill("E2E Project");
-    await page.getByRole("button", { name: "Create project" }).click();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Brands", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Members", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Account", exact: true })).toBeVisible();
+  const brands = page.getByRole("link", { name: /^Open / });
+  if (await brands.count()) {
+    await brands.first().click();
+    await expect(page).toHaveURL(/\/[^/]+\/overview$/);
+    await expect(page.getByRole("link", { name: "Growth Plan", exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Back to brands" }).first().click();
+    await expect(page).toHaveURL(/\/$/);
+  } else {
+    await expect(page.getByRole("button", { name: "Add brand" })).toBeVisible();
   }
-  await expect(page.getByRole("link", { name: "Growth Opportunities" })).toBeVisible();
-  await page.getByRole("link", { name: "Integrations" }).click();
-  await expect(page.getByText("SiteOne Crawler (bundled)")).toBeVisible();
 });

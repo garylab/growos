@@ -24,8 +24,8 @@ def test_enqueue_claim_complete_idempotent(db):
     from app.queue.postgres import PostgresTaskQueue
     q = PostgresTaskQueue()
     key = f"test:{uuid.uuid4()}"
-    j1 = q.enqueue(db, task_type="build_growth_plan", params={}, project_id=None, idempotency_key=key)
-    j2 = q.enqueue(db, task_type="build_growth_plan", params={}, project_id=None, idempotency_key=key)
+    j1 = q.enqueue(db, task_type="build_growth_plan", params={}, brand_id=None, idempotency_key=key)
+    j2 = q.enqueue(db, task_type="build_growth_plan", params={}, brand_id=None, idempotency_key=key)
     assert j1.id == j2.id
     db.commit()
     claimed = q.claim(db, "w1", ["build_growth_plan"])
@@ -34,7 +34,7 @@ def test_enqueue_claim_complete_idempotent(db):
     q.complete(db, claimed.id, {"ok": True})
     db.refresh(claimed)
     assert claimed.status == "succeeded" and claimed.progress == 100
-    j3 = q.enqueue(db, task_type="build_growth_plan", params={}, project_id=None, idempotency_key=key)
+    j3 = q.enqueue(db, task_type="build_growth_plan", params={}, brand_id=None, idempotency_key=key)
     assert j3.id != j1.id  # terminal job released the key
     db.commit()
 
@@ -42,7 +42,7 @@ def test_enqueue_claim_complete_idempotent(db):
 def test_fail_retry_cancel(db):
     from app.queue.postgres import PostgresTaskQueue
     q = PostgresTaskQueue()
-    j = q.enqueue(db, task_type="build_growth_plan", params={}, project_id=None, max_attempts=2)
+    j = q.enqueue(db, task_type="build_growth_plan", params={}, brand_id=None, max_attempts=2)
     db.commit()
     c = q.claim(db, "w1")
     q.fail(db, c.id, "boom")

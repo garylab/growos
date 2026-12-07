@@ -8,21 +8,24 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, select
+from pydantic import BaseModel, Field
+from typing import Literal
 from sqlalchemy.orm import Session
 
 from app.adapters.base import ProviderError
 from app.adapters.registry import ADAPTERS, CATEGORIES, PLANNED_ADAPTERS, get_adapter_class
 from app.adapters.google_auth import build_auth_url, exchange_code
+from app.api.deps import require_admin
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.secrets import decrypt_credentials
-from app.models import CrawlRun, OAuthState, Project, ProviderConnection
+from app.models import CrawlRun, Domain, OAuthState, Brand, ProviderConnection
 from app.schemas.integrations import ConnectionIn, ConnectionOut, ConnectionTestIn, ConnectionUpdate
 from app.services.providers import (GOOGLE_PROVIDERS, build_adapter, build_connectionless_adapter, credential_preview,
-                                     env_credentials, env_credential_vars, google_client_credentials, run_health_check,
-                                     upsert_credentials)
+                                     env_credentials, env_credential_vars, google_client_credentials,
+                                     run_health_check, upsert_credentials)
 
-router = APIRouter(prefix="/integrations", tags=["integrations"])
+router = APIRouter(prefix="/integrations", tags=["integrations"], dependencies=[Depends(require_admin)])
 # Google redirects the user's browser here, so this endpoint cannot require a session. It is protected instead by the
 # one-time `state` token: random, stored hashed-by-value in the database, single use and valid for 15 minutes.
 public_router = APIRouter(prefix="/integrations", tags=["integrations"])
@@ -33,6 +36,24 @@ def _out(conn: ProviderConnection) -> ConnectionOut:
     o = ConnectionOut.model_validate(conn)
     o.credential_preview = credential_preview(conn)
     return o
+
+
+def _same_settings(db: Session, provider_key: str, config: dict[str, Any],
+                   exclude_id: uuid.UUID | None = None) -> ProviderConnection | None:
+    """An existing account connection for the same provider and the same settings, if there is one.
+
+    What a connection *is* is the provider plus what it was set up to do — which AI surface, which SERP engine. Two
+    rows that agree on both are not two connections, they are one added twice: every collection task would run them
+    both and the account would be billed twice for identical calls.
+    """
+    rows = db.scalars(select(ProviderConnection).where(ProviderConnection.provider_key == provider_key,
+                                                       ProviderConnection.brand_id.is_(None))).all()
+    return next((c for c in rows if c.id != exclude_id and (c.config or {}) == config), None)
+
+
+def _check_scope(brand_id: uuid.UUID | None) -> None:
+    if brand_id is not None:
+        raise HTTPException(400, "Set up provider connections at the account level under Integrations.")
 
 
 @router.get("/providers")
@@ -49,10 +70,10 @@ def list_providers():
 
 
 @router.get("/connections", response_model=list[ConnectionOut])
-def list_connections(project_id: uuid.UUID | None = None, db: Session = Depends(get_db)):
+def list_connections(brand_id: uuid.UUID | None = None, db: Session = Depends(get_db)):
     stmt = select(ProviderConnection).order_by(ProviderConnection.category, ProviderConnection.created_at)
     conns = db.scalars(stmt).all()
-    return [_out(c) for c in conns if project_id is None or c.project_id in (None, project_id)]
+    return [_out(c) for c in conns if brand_id is None or c.brand_id in (None, brand_id)]
 
 
 @router.post("/connections", response_model=ConnectionOut, status_code=201)
@@ -61,6 +82,7 @@ def create_connection(body: ConnectionIn, db: Session = Depends(get_db)):
         cls = get_adapter_class(body.provider_key)
     except KeyError as exc:
         raise HTTPException(400, str(exc)) from exc
+    _check_scope(body.brand_id)
     allowed_cred_keys = {f.key for f in cls.credential_fields}
     creds = {k: v for k, v in body.credentials.items() if k in allowed_cred_keys}
     from_env = env_credential_vars(cls.key)
@@ -70,9 +92,21 @@ def create_connection(body: ConnectionIn, db: Session = Depends(get_db)):
         raise HTTPException(400, f"Missing required credentials: {', '.join(missing)}")
     # The category comes from the config, not the class: a custom endpoint is filed under the job it was set up
     # for, which is what decides who collects from it.
-    conn = ProviderConnection(project_id=body.project_id, provider_key=cls.key,
-                              category=cls.category_for_config(body.config or {}),
-                              display_name=body.display_name or cls.display_name, config=body.config or {})
+    config = {k: v for k, v in (body.config or {}).items() if k != "use_for_analysis"}
+    # Adding what is already there is a no-op on the row count: the existing connection takes any name or key
+    # typed this time, so a second Add behaves like an edit rather than leaving a duplicate behind.
+    existing = _same_settings(db, cls.key, config)
+    if existing is not None:
+        if body.display_name:
+            existing.display_name = body.display_name
+        if upsert_credentials(existing, creds):
+            existing.status = "unverified"
+        db.commit()
+        db.refresh(existing)
+        return _out(existing)
+    conn = ProviderConnection(brand_id=body.brand_id, provider_key=cls.key,
+                              category=cls.category_for_config(config),
+                              display_name=body.display_name or cls.display_name, config=config)
     upsert_credentials(conn, creds)
     db.add(conn)
     db.commit()
@@ -82,28 +116,30 @@ def create_connection(body: ConnectionIn, db: Session = Depends(get_db)):
 
 @router.patch("/connections/{connection_id}", response_model=ConnectionOut)
 def update_connection(connection_id: uuid.UUID, body: ConnectionUpdate, db: Session = Depends(get_db)):
-    conn = db.get(ProviderConnection, connection_id)
+    conn = db.get(ProviderConnection, connection_id, with_for_update=True)
     if conn is None:
         raise HTTPException(404, "Connection not found")
     if body.display_name is not None:
         conn.display_name = body.display_name
-    if body.config is not None:
-        conn.config = {**(conn.config or {}), **body.config}
+    changes = {k: v for k, v in (body.config or {}).items() if k != "use_for_analysis"}
+    merged_config = {**(conn.config or {}), **changes}
+    if merged_config != (conn.config or {}):
+        if _same_settings(db, conn.provider_key, merged_config, exclude_id=connection_id) is not None:
+            raise HTTPException(409, "Another connection for this provider already uses these settings. "
+                                     "Edit that one, or remove this duplicate.")
+        conn.config = merged_config
         # Changing what the endpoint returns moves the connection to the matching category, and so hands it to a
         # different collection task. Re-derived here rather than left stale on the row.
         conn.category = get_adapter_class(conn.provider_key).category_for_config(conn.config)
         conn.status = "unverified"
     if body.is_enabled is not None:
         conn.is_enabled = body.is_enabled
-    if "project_id" in body.model_fields_set:
-        if body.project_id is not None and db.get(Project, body.project_id) is None:
-            raise HTTPException(404, "Brand not found")
-        conn.project_id = body.project_id
+    _check_scope(body.brand_id)
     if body.credentials:
         cls = get_adapter_class(conn.provider_key)
         allowed = {f.key for f in cls.credential_fields}
-        upsert_credentials(conn, {k: v for k, v in body.credentials.items() if k in allowed})
-        conn.status = "unverified"
+        if upsert_credentials(conn, {k: v for k, v in body.credentials.items() if k in allowed}):
+            conn.status = "unverified"
     db.commit()
     db.refresh(conn)
     return _out(conn)
@@ -231,7 +267,7 @@ def google_status():
             "client_id": s.google_oauth_client_id, "api_key_configured": bool(s.google_api_key)}
 
 
-def _start_oauth(db: Session, conn: ProviderConnection, project_id: uuid.UUID | None) -> dict[str, str]:
+def _start_oauth(db: Session, conn: ProviderConnection, brand_id: uuid.UUID | None) -> dict[str, str]:
     creds = google_client_credentials(decrypt_credentials(conn.credentials_encrypted))
     if not creds["client_id"] or not creds["client_secret"]:
         raise HTTPException(400, "No Google OAuth client configured. Set GOOGLE_OAUTH_CLIENT_ID/SECRET in .env (one-time) "
@@ -239,7 +275,7 @@ def _start_oauth(db: Session, conn: ProviderConnection, project_id: uuid.UUID | 
     now = datetime.now(UTC)
     db.execute(delete(OAuthState).where(OAuthState.expires_at < now))  # housekeeping
     state = secrets.token_urlsafe(24)
-    db.add(OAuthState(state=state, provider_key=conn.provider_key, connection_id=conn.id, project_id=project_id,
+    db.add(OAuthState(state=state, provider_key=conn.provider_key, connection_id=conn.id, brand_id=brand_id,
                       expires_at=now + OAUTH_STATE_TTL))
     db.commit()
     scope = getattr(get_adapter_class(conn.provider_key), "oauth_scope")
@@ -247,26 +283,30 @@ def _start_oauth(db: Session, conn: ProviderConnection, project_id: uuid.UUID | 
 
 
 @router.get("/google/connect")
-def google_connect(provider_key: str = Query(...), project_id: uuid.UUID | None = None, db: Session = Depends(get_db)):
-    """One-click connect: creates (or reuses) a connection for the Google provider and returns the consent URL."""
+def google_connect(provider_key: str = Query(...), db: Session = Depends(get_db)):
+    """One-click connect: creates (or reuses) the account-level connection for a Google provider and returns the consent URL.
+
+    A Google grant is to an account, which holds properties for any number of brands, so there is one connection
+    shared by all of them; which property each website reads from is chosen per brand afterwards.
+    """
     if provider_key not in GOOGLE_PROVIDERS:
         raise HTTPException(400, "Not a Google provider")
     cls = get_adapter_class(provider_key)
     conn = db.scalar(select(ProviderConnection).where(ProviderConnection.provider_key == provider_key,
-                                                      ProviderConnection.project_id == project_id))
+                                                      ProviderConnection.brand_id.is_(None)))
     if conn is None:
-        conn = ProviderConnection(project_id=project_id, provider_key=provider_key, category=cls.category,
+        conn = ProviderConnection(brand_id=None, provider_key=provider_key, category=cls.category,
                                   display_name=cls.display_name, config={"auth_mode": "oauth"}, status="unverified")
         db.add(conn)
         db.commit()
         db.refresh(conn)
-    return _start_oauth(db, conn, project_id)
+    return _start_oauth(db, conn, None)
 
 
 @router.get("/connections/{connection_id}/google/oauth/start")
 def google_oauth_start(connection_id: uuid.UUID, db: Session = Depends(get_db)):
     conn = _google_conn(db, connection_id)
-    return _start_oauth(db, conn, conn.project_id)
+    return _start_oauth(db, conn, conn.brand_id)
 
 
 # Backwards-compatible alias
@@ -286,8 +326,10 @@ def google_oauth_callback(code: str | None = None, state: str = Query(...), erro
     conn = db.get(ProviderConnection, st.connection_id)
     if conn is None:
         raise HTTPException(404, "Connection not found")
+    # Integrations is an account page; after connecting, the properties still to be picked are pointed out per brand.
+    return_path = "/integrations"
     if error or not code:
-        return RedirectResponse(url=f"/integrations?error={error or 'access_denied'}", status_code=302)
+        return RedirectResponse(url=f"{return_path}?error={error or 'access_denied'}", status_code=302)
     creds = google_client_credentials(decrypt_credentials(conn.credentials_encrypted))
     try:
         token = exchange_code(creds["client_id"], creds["client_secret"], code, _redirect_uri())
@@ -299,20 +341,29 @@ def google_oauth_callback(code: str | None = None, state: str = Query(...), erro
     conn.config = {**(conn.config or {}), "auth_mode": "oauth"}
     db.commit()
     result = run_health_check(db, conn)
-    matched = _auto_match_properties(db, conn, st.project_id) if result["ok"] else []
-    qs = f"connected={conn.provider_key}" + (f"&matched={len(matched)}" if matched else "")
-    return RedirectResponse(url=f"/integrations?{qs}", status_code=302)
+    match = _auto_match_properties(db, conn, st.brand_id) if result["ok"] else {"matched": [], "unmatched": []}
+    qs = f"connected={conn.provider_key}"
+    if match["matched"]:
+        qs += f"&matched={len(match['matched'])}"
+    if match["unmatched"]:
+        qs += f"&unmatched={len(match['unmatched'])}"
+    return RedirectResponse(url=f"{return_path}?{qs}", status_code=302)
 
 
-def _auto_match_properties(db: Session, conn: ProviderConnection, project_id: uuid.UUID | None) -> list[str]:
-    """After connecting, fill gsc_property / ga4_property on the project's primary domains when a match is unambiguous."""
-    from app.models import Domain
+def _auto_match_properties(db: Session, conn: ProviderConnection, brand_id: uuid.UUID | None) -> dict[str, list[str]]:
+    """After connecting, fill gsc_property / ga4_property on the brand's primary domains when a match is unambiguous.
+
+    Returns the hostnames it decided and the ones it could not: an account with two properties for the same site, or
+    a site that was never verified, is not something to guess at, and the caller turns the leftovers into a prompt to
+    pick by hand.
+    """
     stmt = select(Domain).where(Domain.role == "primary", Domain.is_active.is_(True))
-    if project_id:
-        stmt = stmt.where(Domain.project_id == project_id)
+    if brand_id:
+        stmt = stmt.where(Domain.brand_id == brand_id)
     domains = db.scalars(stmt).all()
     adapter = build_adapter(conn)
     matched: list[str] = []
+    unmatched: list[str] = []
     try:
         if conn.provider_key == "google_search_console":
             sites = [s.get("siteUrl", "") for s in adapter.list_sites()]  # type: ignore[attr-defined]
@@ -322,8 +373,11 @@ def _auto_match_properties(db: Session, conn: ProviderConnection, project_id: uu
                 host = d.hostname.removeprefix("www.")
                 candidates = [s for s in sites if s == f"sc-domain:{host}" or s.rstrip("/").lower() in (d.base_url.rstrip("/").lower(), f"https://{d.hostname}", f"http://{d.hostname}", f"https://www.{host}", f"https://{host}")]
                 if candidates:
+                    d.gsc_connection_id = conn.id
                     d.gsc_property = sorted(candidates, key=lambda s: 0 if s.startswith("sc-domain:") else 1)[0]
                     matched.append(d.hostname)
+                else:
+                    unmatched.append(d.hostname)
         elif conn.provider_key == "google_analytics_4":
             streams = adapter.list_web_streams()  # type: ignore[attr-defined]
             for d in domains:
@@ -332,13 +386,16 @@ def _auto_match_properties(db: Session, conn: ProviderConnection, project_id: uu
                 host = d.hostname.removeprefix("www.")
                 props = {s["property"] for s in streams if (s.get("host") or "").removeprefix("www.") == host}
                 if len(props) == 1:
+                    d.ga4_connection_id = conn.id
                     d.ga4_property = props.pop().removeprefix("properties/")
                     matched.append(d.hostname)
+                else:
+                    unmatched.append(d.hostname)
     except Exception:  # noqa: BLE001 — matching is best-effort
         db.rollback()
-        return []
+        return {"matched": [], "unmatched": [d.hostname for d in domains]}
     db.commit()
-    return matched
+    return {"matched": matched, "unmatched": unmatched}
 
 
 @router.get("/connections/{connection_id}/ga4/properties")
@@ -350,3 +407,128 @@ def ga4_properties(connection_id: uuid.UUID, db: Session = Depends(get_db)):
         return build_adapter(conn).list_properties()  # type: ignore[attr-defined]
     except ProviderError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def _property_options(conn: ProviderConnection | None) -> dict[str, Any]:
+    """What a Google connection could be pointed at, in a form a dropdown can show.
+
+    Listing goes through the live API, so it can fail for reasons the operator needs to see (consent revoked, the
+    Admin API not enabled). That is returned as `error` rather than raised: the other provider's list, and the
+    bindings already stored, are still worth rendering.
+    """
+    if conn is None:
+        return {"connected": False, "connection_id": None, "scope": None, "error": None, "options": []}
+    out: dict[str, Any] = {"connected": True, "connection_id": str(conn.id),
+                           "scope": "brand" if conn.brand_id else "global", "error": None, "options": []}
+    try:
+        adapter = build_adapter(conn)
+        if conn.provider_key == "google_search_console":
+            for site in adapter.list_sites():  # type: ignore[attr-defined]
+                url = site.get("siteUrl") or ""
+                if not url:
+                    continue
+                domain_property = url.startswith("sc-domain:")
+                out["options"].append({"value": url, "label": url.removeprefix("sc-domain:"),
+                                       "detail": " · ".join(filter(None, ["domain property" if domain_property else "URL prefix",
+                                                                          site.get("permissionLevel")]))})
+        else:
+            # Hosts come from the data streams and are what actually distinguishes two properties with the same
+            # name. They cost one request per property, so a failure here just drops the hint.
+            hosts: dict[str, list[str]] = {}
+            try:
+                for stream in adapter.list_web_streams():  # type: ignore[attr-defined]
+                    if stream.get("host"):
+                        hosts.setdefault(stream["property"], []).append(stream["host"])
+            except Exception:  # noqa: BLE001 — the labels are a nicety
+                pass
+            for prop in adapter.list_properties():  # type: ignore[attr-defined]
+                name = prop.get("property") or ""
+                numeric = name.removeprefix("properties/")
+                if not numeric:
+                    continue
+                out["options"].append({"value": numeric, "label": f"{prop.get('display_name') or numeric} ({numeric})",
+                                       "detail": " · ".join(filter(None, [prop.get("account"),
+                                                                          ", ".join(sorted(set(hosts.get(name, []))))]))})
+    except Exception as exc:  # noqa: BLE001 — surfaced in the response
+        out["error"] = str(exc)
+    out["options"].sort(key=lambda o: o["label"].lower())
+    return out
+
+
+@router.get("/property-bindings")
+def property_bindings(db: Session = Depends(get_db)):
+    domains = db.execute(select(Domain, Brand.brand_name).join(Brand, Brand.id == Domain.brand_id)
+                         .where(Domain.role == "primary", Domain.is_active.is_(True))
+                         .order_by(Brand.brand_name, Domain.hostname)).all()
+    providers = {}
+    for key in GOOGLE_PROVIDERS:
+        options, errors = [], []
+        connections = db.scalars(select(ProviderConnection).where(
+            ProviderConnection.provider_key == key, ProviderConnection.is_enabled.is_(True)
+        ).order_by(ProviderConnection.created_at, ProviderConnection.id)).all()
+        for conn in connections:
+            result = _property_options(conn)
+            if result["error"]:
+                errors.append(f"{conn.display_name}: {result['error']}")
+            for option in result["options"]:
+                options.append({**option, "connection_id": str(conn.id), "connection_name": conn.display_name})
+        providers[key] = {"connected": bool(connections), "error": "; ".join(errors) or None, "options": options}
+    return {"domains": [{"id": d.id, "brand_name": brand_name, "hostname": d.hostname, "base_url": d.base_url,
+                         "gsc_property": d.gsc_property, "ga4_property": d.ga4_property, "bing_site_url": d.bing_site_url,
+                         "gsc_connection_id": d.gsc_connection_id, "ga4_connection_id": d.ga4_connection_id}
+                        for d, brand_name in domains], "providers": providers}
+
+
+class BindingUpdate(BaseModel):
+    field: Literal["gsc_property", "ga4_property", "bing_site_url"]
+    value: str | None = Field(max_length=500)
+    connection_id: uuid.UUID | None = None
+
+
+@router.patch("/property-bindings/{domain_id}", status_code=204)
+def set_binding(domain_id: uuid.UUID, body: BindingUpdate, db: Session = Depends(get_db)):
+    domain = db.get(Domain, domain_id)
+    if domain is None or domain.role != "primary":
+        raise HTTPException(404, "Website not found")
+    if body.field != "bing_site_url":
+        key = "google_search_console" if body.field == "gsc_property" else "google_analytics_4"
+        if body.value:
+            conn = db.get(ProviderConnection, body.connection_id) if body.connection_id else None
+            if not conn or conn.provider_key != key or not conn.is_enabled:
+                raise HTTPException(400, "Choose an enabled Google connection for this property")
+            if body.field == "ga4_property" and len(body.value) > 100:
+                raise HTTPException(400, "Analytics property ID is too long")
+        setattr(domain, body.field.replace("_property", "_connection_id"), body.connection_id if body.value else None)
+    setattr(domain, body.field, body.value or None)
+    db.commit()
+
+
+def _analyst_connections(db, lock=False):
+    from app.intelligence.analyst import ANALYST_PROVIDERS
+    stmt = select(ProviderConnection).where(ProviderConnection.provider_key.in_(ANALYST_PROVIDERS)).order_by(
+        ProviderConnection.created_at, ProviderConnection.id)
+    return db.scalars(stmt.with_for_update() if lock else stmt).all()
+
+
+@router.get("/analyst-options")
+def analyst_options(db: Session = Depends(get_db)):
+    return [{"id": c.id, "display_name": c.display_name, "model": c.config.get("analysis_model") or c.config.get("model"),
+             "is_default": bool(c.config.get("use_for_analysis"))} for c in _analyst_connections(db) if c.is_enabled]
+
+
+class AnalystChoice(BaseModel):
+    connection_id: uuid.UUID | None
+
+
+@router.put("/analyst", status_code=204)
+def set_analyst(body: AnalystChoice, db: Session = Depends(get_db)):
+    connections = _analyst_connections(db, lock=True)
+    if body.connection_id and not any(c.id == body.connection_id and c.is_enabled for c in connections):
+        raise HTTPException(400, "Choose an enabled AI analyst connection")
+    for c in connections:
+        config = dict(c.config or {})
+        config.pop("use_for_analysis", None)
+        if c.id == body.connection_id:
+            config["use_for_analysis"] = True
+        c.config = config
+    db.commit()

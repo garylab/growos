@@ -1,4 +1,4 @@
-# Project: AI Customer Acquisition Intelligence Platform
+# Brand: AI Customer Acquisition Intelligence Platform
 
 Act as a senior software architect, full-stack engineer, AI engineer, and DevOps engineer.
 
@@ -228,7 +228,7 @@ Design a normalized PostgreSQL schema.
 
 At minimum, consider:
 
-- Project
+- Brand
 - Domain
 - ProviderConnection
 - CollectionJob
@@ -389,7 +389,7 @@ Then proceed with implementation unless a genuinely blocking decision requires c
 Implement:
 - Frontend and backend foundation.
 - PostgreSQL schema and migrations.
-- Project and domain management.
+- Brand and domain management.
 - Provider configuration.
 - Background job system.
 - Docker Compose deployment.
@@ -452,7 +452,7 @@ The first delivery should be a working internal alpha, not a collection of UI mo
 I should be able to:
 
 1. Start the application using Docker Compose.
-2. Create a project and add my website.
+2. Create a brand and add my website.
 3. Configure API credentials.
 4. Run an actual website crawl.
 5. View real SEO audit results.

@@ -1,7 +1,7 @@
 """Content studio: turns a checklist topic into a publishable draft.
 
-The generator is whichever AI provider the project has configured. Choosing the Ollama connection keeps everything
-open source and on your own hardware — no text leaves the network. Prompts are grounded in the project's own data
+The generator is whichever AI provider the brand has configured. Choosing the Ollama connection keeps everything
+open source and on your own hardware — no text leaves the network. Prompts are grounded in the brand's own data
 (the search query behind the topic, competitors, brand description) so drafts are specific rather than generic.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
-from app.models import PlanItem, Project
+from app.models import PlanItem, Brand
 from app.services.providers import ProviderNotConfigured, build_adapter, list_connections_for, record_usage, usage_tokens
 
 GENERATOR_PROVIDERS = ("openai", "gemini", "openai_compatible", "ollama")
@@ -50,8 +50,8 @@ VIDEO_SCHEMA = """Return ONLY valid JSON:
  "thumbnail_text": "3-5 words"}"""
 
 
-def pick_generator(db: Session, project_id: uuid.UUID, provider_key: str | None = None):
-    conns = [c for c in list_connections_for(db, project_id, "ai") if c.provider_key in GENERATOR_PROVIDERS]
+def pick_generator(db: Session, brand_id: uuid.UUID, provider_key: str | None = None):
+    conns = [c for c in list_connections_for(db, brand_id, "ai") if c.provider_key in GENERATOR_PROVIDERS]
     if provider_key:
         conns = [c for c in conns if c.provider_key == provider_key]
     if not conns:
@@ -62,13 +62,13 @@ def pick_generator(db: Session, project_id: uuid.UUID, provider_key: str | None 
     return (preferred or conns)[0]
 
 
-def topic_context(db: Session, project: Project, topic: str, plan_item: PlanItem | None) -> dict[str, Any]:
-    """Facts from the project's own data that make the draft specific."""
-    ctx: dict[str, Any] = {"brand": project.brand_name, "description": project.description,
-                           "language": project.default_language, "country": project.default_country,
-                           "competitors": [c.name for c in D.competitors(db, project.id)][:6]}
+def topic_context(db: Session, brand: Brand, topic: str, plan_item: PlanItem | None) -> dict[str, Any]:
+    """Facts from the brand's own data that make the draft specific."""
+    ctx: dict[str, Any] = {"brand": brand.brand_name, "description": brand.description,
+                           "language": brand.default_language, "country": brand.default_country,
+                           "competitors": [c.name for c in D.competitors(db, brand.id)][:6]}
     evidence: list[dict[str, Any]] = []
-    for d in D.primary_domains(db, project.id):
+    for d in D.primary_domains(db, brand.id):
         ctx.setdefault("website", d.base_url)
         if D.gsc_available(db, d.id):
             rows = [r for r in D.gsc_query_page_rows(db, d.id, 90, 1, 2000) if topic.lower() in r["query"].lower()]
@@ -118,7 +118,7 @@ def _prompt(kind: str, channel: str, topic: str, ctx: dict[str, Any], notes: str
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _parse_json(text: str) -> dict[str, Any]:
+def parse_json(text: str) -> dict[str, Any]:
     text = (text or "").strip()
     fenced = re.search(r"```(?:json)?\s*(.+?)```", text, re.S)
     if fenced:
@@ -143,18 +143,18 @@ def to_srt(captions: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def generate(db: Session, project: Project, *, kind: str, topic: str, channel: str = "blog",
+def generate(db: Session, brand: Brand, *, kind: str, topic: str, channel: str = "blog",
              plan_item: PlanItem | None = None, notes: str | None = None, provider_key: str | None = None,
              job_id: uuid.UUID | None = None) -> dict[str, Any]:
-    conn = pick_generator(db, project.id, provider_key)
+    conn = pick_generator(db, brand.id, provider_key)
     adapter = build_adapter(conn)
-    built = topic_context(db, project, topic, plan_item)
+    built = topic_context(db, brand, topic, plan_item)
     messages = _prompt(kind, channel, topic, built["context"], notes)
     turn = adapter.chat(messages)  # type: ignore[attr-defined]
-    payload = _parse_json(turn.text or "")
+    payload = parse_json(turn.text or "")
     tin, tout = usage_tokens(turn.usage)
     model = adapter.config.get("analysis_model") or adapter.config.get("model")
-    record_usage(db, project_id=project.id, provider_key=conn.provider_key, operation=f"content:{kind}",
+    record_usage(db, brand_id=brand.id, provider_key=conn.provider_key, operation=f"content:{kind}",
                  connection_id=conn.id, job_id=job_id, units=tin + tout, unit_type="tokens",
                  tokens_in=tin, tokens_out=tout, details={"model": model, "channel": channel})
 

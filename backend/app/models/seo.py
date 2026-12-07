@@ -15,7 +15,7 @@ class CrawlRun(UUIDPrimaryKeyMixin, Base):
     """One historical crawl/audit snapshot of a domain."""
     __tablename__ = "crawl_runs"
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_jobs.id", ondelete="SET NULL"))
     artifact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("raw_artifacts.id", ondelete="SET NULL"))
@@ -38,7 +38,7 @@ class PageSnapshot(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (Index("ix_page_snapshots_run_url", "crawl_run_id", "url"),)
 
     crawl_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"), index=True)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     url: Mapped[str] = mapped_column(String(2000), nullable=False)
     path: Mapped[str] = mapped_column(String(2000), nullable=False)
@@ -68,7 +68,7 @@ class AuditFinding(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "audit_findings"
 
     crawl_run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("crawl_runs.id", ondelete="CASCADE"), index=True)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     page_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("page_snapshots.id", ondelete="CASCADE"))
     url: Mapped[str | None] = mapped_column(String(2000))
@@ -84,7 +84,7 @@ class PerformanceObservation(UUIDPrimaryKeyMixin, Base):
     """Lighthouse (lab) and Chrome UX Report (field) measurements. measurement_type distinguishes them."""
     __tablename__ = "performance_observations"
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_jobs.id", ondelete="SET NULL"))
     artifact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("raw_artifacts.id", ondelete="SET NULL"))
@@ -107,13 +107,15 @@ class SearchObservation(UUIDPrimaryKeyMixin, Base):
         Index("ix_search_obs_domain_date", "domain_id", "date"),
     )
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_jobs.id", ondelete="SET NULL"))
     provider_key: Mapped[str] = mapped_column(String(60), default="google_search_console", nullable=False)
     property_uri: Mapped[str] = mapped_column(String(500), nullable=False)
     date: Mapped[date] = mapped_column(Date, nullable=False)
-    query: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    # Not a phrase length: engines report boolean strings and pasted text as queries, and anything longer
+    # than this is clamped on ingest rather than failing the sync.
+    query: Mapped[str] = mapped_column(String(2000), default="", nullable=False)
     page: Mapped[str] = mapped_column(String(2000), default="", nullable=False)
     country: Mapped[str] = mapped_column(String(5), default="", nullable=False)
     device: Mapped[str] = mapped_column(String(10), default="", nullable=False)
@@ -145,14 +147,14 @@ class BingSearchObservation(UUIDPrimaryKeyMixin, Base):
         Index("ix_bing_search_obs_domain_date", "domain_id", "date"),
     )
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_jobs.id", ondelete="SET NULL"))
     provider_key: Mapped[str] = mapped_column(String(60), default="bing_webmaster", nullable=False)
     site_url: Mapped[str] = mapped_column(String(500), nullable=False)
     dataset: Mapped[str] = mapped_column(String(20), nullable=False)  # rank_traffic | query_stats | page_stats
     date: Mapped[date] = mapped_column(Date, nullable=False)
-    query: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    query: Mapped[str] = mapped_column(String(2000), default="", nullable=False)
     page: Mapped[str] = mapped_column(String(2000), default="", nullable=False)
     clicks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     impressions: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -171,7 +173,7 @@ class ReferringDomain(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (UniqueConstraint("domain_id", "provider_key", "observed_on", "referring_domain",
                                        name="uq_referring_domain_day"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)
     observed_on: Mapped[date] = mapped_column(Date, nullable=False)
@@ -191,7 +193,7 @@ class BacklinkProfileSnapshot(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (UniqueConstraint("domain_id", "provider_key", "observed_on",
                                        name="uq_backlink_profile_day"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)
     observed_on: Mapped[date] = mapped_column(Date, nullable=False)
@@ -216,7 +218,7 @@ class Backlink(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "backlinks"
     __table_args__ = (UniqueConstraint("domain_id", "provider_key", "link_hash", name="uq_backlink_link"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)
     link_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -242,7 +244,7 @@ class KeywordMetric(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "keyword_metrics"
     __table_args__ = (UniqueConstraint("keyword_id", "provider_key", "observed_on", name="uq_keyword_metric_day"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     keyword_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("keywords.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)
     observed_on: Mapped[date] = mapped_column(Date, nullable=False)
@@ -261,10 +263,10 @@ class RankedKeyword(UUIDPrimaryKeyMixin, Base):
     keyword gap is then a set difference over this one table.
     """
     __tablename__ = "ranked_keywords"
-    __table_args__ = (UniqueConstraint("project_id", "provider_key", "host", "observed_on", "keyword",
+    __table_args__ = (UniqueConstraint("brand_id", "provider_key", "host", "observed_on", "keyword",
                                        name="uq_ranked_keyword_day"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)
     host: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     is_own: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -284,7 +286,7 @@ class RankObservation(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (UniqueConstraint("keyword_id", "domain_id", "provider_key", "observed_on",
                                        name="uq_rank_observation_day"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     keyword_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("keywords.id", ondelete="CASCADE"), index=True)
     domain_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)

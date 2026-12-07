@@ -1,6 +1,6 @@
 """Google Analytics 4 adapter (GA4 Data API runReport). First-party website analytics.
 
-Imports daily landing-page sessions, users, key events (conversions) and revenue by session source/medium into
+Imports daily landing-page sessions, users, page views, key events (conversions) and revenue by session source/medium into
 AnalyticsEvent rows. Auth: service account (add its email as a Viewer on the GA4 property) or OAuth.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
     vendor: ClassVar[str] = "Google"
     vendor_url: ClassVar[str] = "https://analytics.google.com"
     display_name: ClassVar[str] = "Google Analytics 4"
-    description: ClassVar[str] = "First-party sessions, users, key events (conversions), engagement and revenue per landing page from the GA4 Data API."
+    description: ClassVar[str] = "First-party sessions, users, page views, key events (conversions), engagement and revenue per landing page from the GA4 Data API."
     docs_url: ClassVar[str] = "https://developers.google.com/analytics/devguides/reporting/data/v1"
     oauth_scope: ClassVar[str] = SCOPE
     credential_fields: ClassVar[list[CredentialField]] = [
@@ -102,7 +102,7 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
             body = {"dateRanges": [{"startDate": start.isoformat(), "endDate": end.isoformat()}],
                     "dimensions": [{"name": "date"}, {"name": "landingPagePlusQueryString"}, {"name": "sessionSource"}, {"name": "sessionMedium"}],
                     "metrics": [{"name": "sessions"}, {"name": "totalUsers"}, {"name": metric}, {"name": "totalRevenue"},
-                                {"name": "engagedSessions"}, {"name": "userEngagementDuration"}],
+                                {"name": "engagedSessions"}, {"name": "userEngagementDuration"}, {"name": "screenPageViews"}],
                     "limit": PAGE_SIZE, "offset": offset, "keepEmptyRows": False}
             resp = httpx.post(f"{DATA_API}/{prop}:runReport", headers=headers, json=body, timeout=120)
             if resp.status_code != 200:
@@ -131,9 +131,10 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
                 continue
             out.append({"date": day, "landing_page": d[1] or "(not set)", "source": _clean(d[2]), "medium": _clean(d[3]),
                         "sessions": _int(m[0]), "users": _int(m[1]), "conversions": _int(m[2]), "revenue": _float(m[3]),
-                        # Engagement metrics were added later; older stored artifacts replay without them.
+                        # Engagement metrics and page views were added later; older stored artifacts replay without them.
                         "engaged_sessions": _int(m[4]) if len(m) > 4 else 0,
-                        "engagement_time_sec": _float(m[5]) if len(m) > 5 else 0.0})
+                        "engagement_time_sec": _float(m[5]) if len(m) > 5 else 0.0,
+                        "page_views": _int(m[6]) if len(m) > 6 else 0})
         return out
 
 

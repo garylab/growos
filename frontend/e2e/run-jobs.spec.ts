@@ -3,31 +3,31 @@ import { expect, test, type Page } from "@playwright/test";
 const jobs = [
   ["crawl_domain", "free", "domain"], ["measure_performance", "free", "domain"],
   ["sync_search_console", "free", "domain"], ["sync_bing_webmaster", "free", "domain"],
-  ["sync_analytics", "free", "domain"], ["build_growth_plan", "free", "project"],
-  ["measure_outcomes", "free", "project"], ["snapshot_scorecard", "free", "project"],
-  ["run_ai_visibility", "paid", "project"], ["suggest_keywords", "paid", "project"],
-  ["suggest_competitors", "paid", "project"], ["suggest_prompts", "paid", "project"],
-  ["sync_rankings", "paid", "project"], ["sync_keyword_metrics", "paid", "project"],
-  ["sync_backlinks", "paid", "domain"], ["monitor_brand_mentions", "paid", "project"],
+  ["sync_analytics", "free", "domain"], ["build_growth_plan", "free", "brand"],
+  ["measure_outcomes", "free", "brand"], ["snapshot_scorecard", "free", "brand"],
+  ["run_ai_visibility", "paid", "brand"], ["suggest_keywords", "paid", "brand"],
+  ["suggest_competitors", "paid", "brand"], ["suggest_prompts", "paid", "brand"],
+  ["sync_rankings", "paid", "brand"], ["sync_keyword_metrics", "paid", "brand"],
+  ["sync_backlinks", "paid", "domain"], ["monitor_brand_mentions", "paid", "brand"],
 ].map(([task_type, cost, scope]) => ({ task_type, label: task_type, cost, scope, default: cost === "free" }));
 
 async function mockApp(page: Page, options: { active?: number; failCatalog?: boolean; empty?: boolean; failRun?: boolean; limited?: boolean; slow?: boolean } = {}) {
-  const project = { id: "workflow-brand", slug: "mockreal", name: "MockReal", brand_name: "MockReal", settings: {}, brand_aliases: [], logo_version: null };
+  const brand = { id: "workflow-brand", slug: "mockreal", name: "MockReal", brand_name: "MockReal", settings: {}, brand_aliases: [], logo_version: null };
   const user = { id: "test-user", name: "Gary", email: "gary@example.com", role: "admin", is_active: true };
   const submitted: string[][] = [];
   let catalogRequests = 0;
   await page.addInitScript((user) => {
-    localStorage.setItem("growos-app", JSON.stringify({ state: { token: "test-token", user, projectId: null, theme: "light" }, version: 0 }));
+    localStorage.setItem("growos-app", JSON.stringify({ state: { token: "test-token", user, brandId: null, theme: "light" }, version: 0 }));
   }, user);
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname.replace(/^\/api/, "");
     let data: unknown = [];
     if (path === "/meta") data = { auth_required: true };
     else if (path === "/auth/me") data = user;
-    else if (path === "/projects") data = [project];
-    else if (path === `/projects/${project.id}`) data = project;
+    else if (path === "/brands") data = [brand];
+    else if (path === `/brands/${brand.id}`) data = brand;
     else if (path === "/notifications") data = { unread: 0, items: [] };
-    else if (path.endsWith("/overview")) data = { project, seo: [], geo: { current: null, previous: null, runs_history: [] }, brand: { total: 0, mentions: {}, with_intent: 0 }, opportunities: { counts: {}, top: [] }, actions: { counts: {}, recent: [], outcomes: [] } };
+    else if (path.endsWith("/overview")) data = { brand, seo: [], geo: { current: null, previous: null, runs_history: [] }, brand_monitoring: { total: 0, mentions: {}, with_intent: 0 }, opportunities: { counts: {}, top: [] }, actions: { counts: {}, recent: [], outcomes: [] } };
     else if (path.endsWith("/jobs/activity")) data = { active: options.active ?? 0 };
     else if (path.endsWith("/scorecard")) data = null;
     else if (path.endsWith("/jobs/catalog")) {

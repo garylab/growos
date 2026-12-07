@@ -1,4 +1,4 @@
-import { BarChart3, Bot, ClipboardCheck, LayoutDashboard, ListChecks, ListTodo, Megaphone, Plug, Settings, UserCog, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Bot, Building2, ClipboardCheck, LayoutDashboard, ListChecks, ListTodo, Megaphone, Plug, Settings, UserCog, UserRound, Users, type LucideIcon } from "lucide-react";
 
 export interface NavTab {
   id: string;
@@ -16,6 +16,8 @@ export interface NavItem {
   tabs?: NavTab[];
   /** Draw a rule above this entry, splitting the menu into act / investigate / configure. */
   dividerBefore?: boolean;
+  /** Shown to account administrators only. */
+  adminOnly?: boolean;
 }
 
 const seo: NavTab[] = [
@@ -35,7 +37,7 @@ const geo: NavTab[] = [
   { id: "prompts", label: "Prompts" },
   { id: "runs", label: "Run History" },
 ];
-const brand: NavTab[] = [
+const brandMonitoring: NavTab[] = [
   { id: "mentions", label: "Mentions" },
   { id: "by-entity", label: "By entity" },
 ];
@@ -49,24 +51,30 @@ const competitors: NavTab[] = [
 
 /** The whole left-hand menu. Sections with `tabs` render as collapsible sub-menus; there is no second grouping level. */
 export const NAV: NavItem[] = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/overview", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/plan", label: "Growth Plan", icon: ClipboardCheck },
   { to: "/results", label: "Results", icon: ListChecks },
   { to: "/geo", label: "GEO AI Visibility", icon: Bot, tabs: geo, dividerBefore: true },
   { to: "/seo", label: "SEO Performance", icon: BarChart3, tabs: seo },
-  { to: "/brand", label: "Brand Monitoring", icon: Megaphone, tabs: brand },
+  { to: "/brand", label: "Brand Monitoring", icon: Megaphone, tabs: brandMonitoring },
   { to: "/competitors", label: "Competitors", icon: Users, tabs: competitors },
   { to: "/jobs", label: "Jobs", icon: ListTodo, dividerBefore: true },
-  { to: "/integrations", label: "Integrations", icon: Plug },
-  { to: "/team", label: "Team", icon: UserCog },
   { to: "/settings", label: "Settings", icon: Settings },
+];
+
+export const ENTRY_NAV: NavItem[] = [
+  { to: "/", label: "Brands", icon: Building2, end: true },
+  // Provider keys are the account's, shared by every brand, so they are managed here rather than brand by brand.
+  { to: "/integrations", label: "Integrations", icon: Plug, adminOnly: true },
+  { to: "/team", label: "Members", icon: UserCog },
+  { to: "/account", label: "Account", icon: UserRound },
 ];
 
 // Each page reads its own tab ids from the same list the menu is built from, so the two cannot drift apart.
 const ids = (tabs: NavTab[]) => tabs.map((t) => t.id);
 export const SEO_TABS = ids(seo);
 export const GEO_TABS = ids(geo);
-export const BRAND_TABS = ids(brand);
+export const BRAND_TABS = ids(brandMonitoring);
 export const COMPETITOR_TABS = ids(competitors);
 
 /** Where a sub-page lives. A `base` tab sits at the section root rather than under a child segment. */

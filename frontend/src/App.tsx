@@ -1,9 +1,10 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AppShell } from "@/components/layout/AppShell";
 import { useAppStore } from "@/store/app";
 import { ChangePassword, Login } from "@/pages/Login";
 import { TeamPage } from "@/pages/Team";
+import { BrandsPage } from "@/pages/Brands";
 import { Setup } from "@/pages/Setup";
 import { Overview } from "@/pages/Overview";
 import { PlanPage, PlanItemPage } from "@/pages/Plan";
@@ -16,8 +17,9 @@ import { IntegrationsPage } from "@/pages/Integrations";
 import { SettingsPage } from "@/pages/Settings";
 import { JobsPage } from "@/pages/Jobs";
 import { ProfilePage } from "@/pages/Profile";
-import { useProjects } from "@/hooks/useProject";
-import { Loading } from "@/components/ui/misc";
+import { brandPath, useBrandPath, useBrands } from "@/hooks/useBrand";
+import { useBrandAccess } from "@/hooks/useBrandAccess";
+import { EmptyState, Loading } from "@/components/ui/misc";
 import { useEffect, useState } from "react";
 
 /** Reads the one-time token (or error) that the "Sign in with Google" callback leaves in the URL fragment. */
@@ -56,38 +58,75 @@ export default function App() {
 }
 
 function Gate() {
-  const { data: projects, isLoading, error } = useProjects();
-  const projectId = useAppStore((s) => s.projectId);
-  const setProjectId = useAppStore((s) => s.setProjectId);
-  useEffect(() => {
-    if (projects && projects.length && (!projectId || !projects.some((p) => p.id === projectId))) setProjectId(projects[0].id);
-  }, [projects, projectId, setProjectId]);
-  if (isLoading) return <Loading />;
-  if (error) return <div className="p-8 text-red-700 dark:text-red-300">Cannot reach the API: {(error as Error).message}</div>;
-  if (!projects?.length) return <Routes><Route path="*" element={<Setup />} /></Routes>;
   return (
     <Routes>
-      <Route path="/setup" element={<Setup />} />
-      <Route element={<AppShell />}>
-        {/* Overview is the home page. Keep the old URL as a redirect for existing bookmarks. */}
-        <Route index element={<Overview />} />
-        <Route path="/overview" element={<Navigate to="/" replace />} />
-        <Route path="/plan" element={<PlanPage />} />
-        <Route path="/plan/:itemId" element={<PlanItemPage />} />
-        <Route path="/scorecard" element={<Navigate to="/" replace />} />
-        <Route path="/seo/:tab?/:view?" element={<SeoPage />} />
-        <Route path="/geo/:tab?" element={<AIVisibilityPage />} />
-        <Route path="/brand/:tab?" element={<BrandPage />} />
-        <Route path="/competitors/:tab?" element={<CompetitorsPage />} />
-        <Route path="/results" element={<ActionsPage />} />
-        <Route path="/actions" element={<Navigate to="/results" replace />} />
-        <Route path="/jobs" element={<JobsPage />} />
-        <Route path="/integrations" element={<IntegrationsPage />} />
+      <Route element={<AppShell entry />}>
+        <Route index element={<BrandsPage />} />
         <Route path="/team" element={<TeamPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/profile" element={<ProfilePage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route element={<AccountAdminOnly />}>
+          <Route path="/integrations" element={<IntegrationsPage />} />
+        </Route>
+        <Route path="/account" element={<ProfilePage />} />
+        <Route path="/profile" element={<Navigate to="/account" replace />} />
+        <Route path="/setup" element={<Setup />} />
+      </Route>
+      <Route path="/:brandSlug" element={<BrandGate />}>
+        <Route index element={<Navigate to="overview" replace />} />
+        <Route path="overview" element={<Overview />} />
+        <Route path="plan" element={<PlanPage />} />
+        <Route path="plan/:itemId" element={<PlanItemPage />} />
+        <Route path="scorecard" element={<Navigate to="../overview" replace />} />
+        <Route path="seo/:tab?/:view?" element={<SeoPage />} />
+        <Route path="geo/:tab?" element={<AIVisibilityPage />} />
+        <Route path="brand/:tab?" element={<BrandPage />} />
+        <Route path="competitors/:tab?" element={<CompetitorsPage />} />
+        <Route path="results" element={<ActionsPage />} />
+        <Route path="actions" element={<Navigate to="../results" replace />} />
+        <Route element={<BrandAdminOnly />}>
+          <Route path="jobs" element={<JobsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+        </Route>
+        <Route path="integrations" element={<Navigate to="/integrations" replace />} />
+        <Route path="team" element={<Navigate to="/team" replace />} />
+        <Route path="profile" element={<Navigate to="/account" replace />} />
+        <Route path="*" element={<Navigate to="../overview" replace />} />
       </Route>
     </Routes>
   );
+}
+
+function AccountAdminOnly() {
+  const user = useAppStore((s) => s.user);
+  return !user || user.role === "admin" ? <Outlet /> : <Navigate to="/" replace />;
+}
+
+function BrandAdminOnly() {
+  const { canManage, isLoading } = useBrandAccess();
+  const path = useBrandPath();
+  if (isLoading) return <Loading />;
+  return canManage ? <Outlet /> : <Navigate to={path("/overview")} replace />;
+}
+
+const LEGACY_SECTIONS = new Set(["overview", "plan", "scorecard", "seo", "geo", "brand", "competitors", "results", "actions", "jobs", "settings"]);
+
+function BrandGate() {
+  const { brandSlug } = useParams();
+  const location = useLocation();
+  const { data: brands, isLoading, error } = useBrands();
+  const rememberedId = useAppStore((s) => s.brandId);
+  const setBrandId = useAppStore((s) => s.setBrandId);
+  const brand = brands?.find((p) => p.slug === brandSlug);
+  useEffect(() => { if (brand) setBrandId(brand.id); }, [brand?.id, setBrandId]);
+  if (isLoading) return <Loading />;
+  if (error) return <div className="p-8">Cannot reach the API: {(error as Error).message}</div>;
+  if (!brand) {
+    // Old bookmarks keep their sub-page and query string; unknown brands never select an unrelated brand.
+    const previous = brands?.find((p) => p.id === rememberedId) ?? brands?.[0];
+    if (previous && LEGACY_SECTIONS.has(brandSlug ?? "")) {
+      const path = location.pathname.replace(/^\/(overview|scorecard)(?=\/|$)/, "/overview").replace(/^\/actions(?=\/|$)/, "/results");
+      return <Navigate to={brandPath(previous.slug, path) + location.search + location.hash} replace />;
+    }
+    return <div className="p-8"><EmptyState title="Brand not found">This brand is unavailable or you do not have access. <Link to="/" className="text-primary underline">Back to brands</Link></EmptyState></div>;
+  }
+  return <AppShell key={brand.id} />;
 }

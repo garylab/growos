@@ -1,7 +1,8 @@
+import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { useProjectId } from "@/hooks/useProject";
+import { useBrandId } from "@/hooks/useBrand";
 import { useActiveTab } from "@/hooks/useTabRoute";
 import { BRAND_TABS } from "@/lib/nav";
 import { EmptyState, Loading, Metric, PageHeader } from "@/components/ui/misc";
@@ -66,12 +67,12 @@ const BRAND_TAB_META: Record<string, { title: string; info: string }> = {
 };
 
 export function BrandPage() {
-  const pid = useProjectId();
+  const pid = useBrandId();
   const tab = useActiveTab(BRAND_TABS, "mentions");
-  const { data: summary, isLoading } = useQuery({ queryKey: ["brand-summary", pid], queryFn: () => api.get<Summary>(`/projects/${pid}/brand/summary`), refetchInterval: 15000 });
+  const { data: summary, isLoading } = useQuery({ queryKey: ["brand-summary", pid], queryFn: () => api.get<Summary>(`/brands/${pid}/brand/summary`), refetchInterval: 15000 });
   const [f, setF] = useState({ entity_type: "", intent: "", sentiment: "", provider_key: "" });
   const qs = new URLSearchParams({ limit: "200" }); Object.entries(f).forEach(([k, v]) => v && qs.set(k, v));
-  const { data: mentions } = useQuery({ queryKey: ["mentions", pid, f], queryFn: () => api.get<Mention[]>(`/projects/${pid}/brand/mentions?${qs}`) });
+  const { data: mentions } = useQuery({ queryKey: ["mentions", pid, f], queryFn: () => api.get<Mention[]>(`/brands/${pid}/brand/mentions?${qs}`) });
   const pagedMentions = usePaged(mentions);
   const pagedEntities = usePaged(summary?.entities);
   if (isLoading) return <Loading />;
@@ -86,7 +87,7 @@ export function BrandPage() {
         <Metric label="With customer intent" value={Object.entries(summary?.intents ?? {}).filter(([k]) => k !== "none").reduce((a, [, v]) => a + v, 0)} source={Object.entries(summary?.intents ?? {}).filter(([k]) => k !== "none").map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ")} hint={summary?.definitions.intent} />
         <Metric label="Sources" value={Object.keys(summary?.sources ?? {}).length} source={Object.entries(summary?.sources ?? {}).map(([k, v]) => `${k} ${v}`).join(" · ")} />
       </div>
-        {tab === "mentions" && (<>
+        {tab === "mentions" && (<RowSelection rows={mentions ?? []} rowKey={r => r.id}>
           <div className="flex flex-wrap gap-2 mb-3">
             <Select className="w-48" value={f.entity_type} onChange={(e) => setF({ ...f, entity_type: e.target.value })}><option value="">Brand + competitors</option><option value="brand">Brand only</option><option value="competitor">Competitors only</option></Select>
             <Select className="w-56" value={f.intent} onChange={(e) => setF({ ...f, intent: e.target.value })}><option value="">Any intent</option>{["question", "recommendation_request", "purchase_intent", "complaint"].map((i) => <option key={i} value={i}>{i.replace(/_/g, " ")}</option>)}</Select>
@@ -94,9 +95,9 @@ export function BrandPage() {
             <Select className="w-40" value={f.provider_key} onChange={(e) => setF({ ...f, provider_key: e.target.value })}><option value="">Any source</option>{["hackernews", "bluesky", "rss"].map((i) => <option key={i}>{i}</option>)}</Select>
             <div className="ml-auto"><CsvExportButton filename="brand-mentions.csv" rows={mentions ?? []} columns={MENTION_COLUMNS} /></div>
           </div>
-          {!mentions?.length ? <EmptyState title="No mentions found">Run <b>Brand mentions</b> from <b>Run jobs</b> on the Overview page to check for mentions.</EmptyState> : (
-            <Table><THead><TR><TH>Published</TH><TH>Source</TH><TH>Author</TH><TH>Entity</TH><TH>Mention</TH><TH>Sentiment</TH><TH>Intent</TH><TH>Topics</TH><TH className="text-right">Views</TH><TH className="text-right">Likes</TH><TH className="text-right">Comments</TH><TH className="text-right">Shares</TH></TR></THead>
-              <TBody>{pagedMentions.items.map((m) => <TR key={m.id}>
+          {!mentions?.length ? <EmptyState title="No mentions found">Run <b>Brand mentions</b> from <b>Run</b> in the sidebar to check for mentions.</EmptyState> : (
+            <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Published</TH><TH>Source</TH><TH>Author</TH><TH>Entity</TH><TH>Mention</TH><TH>Sentiment</TH><TH>Intent</TH><TH>Topics</TH><TH className="text-right">Views</TH><TH className="text-right">Likes</TH><TH className="text-right">Comments</TH><TH className="text-right">Shares</TH></TR></THead>
+              <TBody>{pagedMentions.items.map((m) => <TR key={m.id}><TD><SelectRow row={m} /></TD>
                 <TD className="text-xs whitespace-nowrap"><TimeAgo value={m.published_at} /></TD>
                 <TD className="text-xs whitespace-nowrap">{m.source_name ?? m.provider_key}</TD>
                 <TD className="text-xs whitespace-nowrap">{m.engagement.author_url ? <a className="text-primary hover:underline" href={String(m.engagement.author_url)} target="_blank" rel="noreferrer">{m.author ?? "View profile"}</a> : (m.author ?? "—")}</TD>
@@ -109,10 +110,10 @@ export function BrandPage() {
               </TR>)}</TBody></Table>
           )}
           <Pagination state={pagedMentions} label="mentions" />
-        </>)}
+        </RowSelection>)}
         {tab === "by-entity" && (<>
-          <section><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle info="Sentiment is lexicon-based and coarse. Use it as a triage signal, then read the sources.">Mentions by entity</CardTitle><CsvExportButton filename="mentions-by-entity.csv" rows={summary?.entities ?? []} columns={ENTITY_COLUMNS} /></CardHeader>
-            <CardContent><Table><THead><TR><TH>Entity</TH><TH>Type</TH><TH>Total</TH><TH>Positive</TH><TH>Neutral</TH><TH>Negative</TH></TR></THead><TBody>{pagedEntities.items.map((e) => <TR key={e.entity_name}><TD className="font-medium">{e.entity_name}</TD><TD className="text-xs">{e.entity_type}</TD><TD>{e.total}</TD><TD className="text-emerald-700 dark:text-emerald-300">{e.positive}</TD><TD>{e.neutral}</TD><TD className="text-red-700 dark:text-red-300">{e.negative}</TD></TR>)}</TBody></Table><Pagination state={pagedEntities} label="entities" /></CardContent></section>
+          <RowSelection rows={summary?.entities ?? []} rowKey={r => r.entity_name}><section><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle info="Sentiment is lexicon-based and coarse. Use it as a triage signal, then read the sources.">Mentions by entity</CardTitle><CsvExportButton filename="mentions-by-entity.csv" rows={summary?.entities ?? []} columns={ENTITY_COLUMNS} /></CardHeader>
+            <CardContent><Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Entity</TH><TH>Type</TH><TH>Total</TH><TH>Positive</TH><TH>Neutral</TH><TH>Negative</TH></TR></THead><TBody>{pagedEntities.items.map((e) => <TR key={e.entity_name}><TD><SelectRow row={e} /></TD><TD className="font-medium">{e.entity_name}</TD><TD className="text-xs">{e.entity_type}</TD><TD>{e.total}</TD><TD className="text-emerald-700 dark:text-emerald-300">{e.positive}</TD><TD>{e.neutral}</TD><TD className="text-red-700 dark:text-red-300">{e.negative}</TD></TR>)}</TBody></Table><Pagination state={pagedEntities} label="entities" /></CardContent></section></RowSelection>
         </>)}
     </div>
   );

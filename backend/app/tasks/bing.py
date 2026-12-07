@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
 
+from app.adapters.search_performance import clamp_search_row
 from app.adapters.search_performance.bing import DAILY, DATASETS, PAGES, QUERIES, last_reported_date
 from app.models import BingSearchObservation, Domain
 from app.services.providers import get_adapter, record_usage
@@ -20,11 +21,8 @@ def sync_bing_webmaster(ctx: TaskContext) -> dict[str, Any]:
     domain = ctx.db.get(Domain, uuid.UUID(ctx.params["domain_id"]))
     if domain is None:
         raise ValueError("Domain not found")
-    site_url = ctx.params.get("site_url") or domain.bing_site_url
-    if not site_url:
-        raise ValueError("This domain has no Bing site URL configured. Run the provider's health check to list "
-                         "the verified sites, then set the matching one under SEO Performance → Settings.")
-    adapter, conn = get_adapter(ctx.db, ctx.project_id, PROVIDER)
+    site_url = ctx.params.get("site_url") or domain.bing_site()
+    adapter, conn = get_adapter(ctx.db, ctx.brand_id, PROVIDER)
 
     # Daily always runs, and runs first: it is the only dataset with real dates, and its last date is what
     # stamps the undated query/page aggregates. Without it they would be stamped "yesterday" — a date Bing never
@@ -45,8 +43,9 @@ def sync_bing_webmaster(ctx: TaskContext) -> dict[str, Any]:
             as_of = last_reported_date(rows)
         totals[dataset] = len(rows)
         if rows:
-            values = [{"project_id": domain.project_id, "domain_id": domain.id, "job_id": ctx.job.id,
-                       "provider_key": PROVIDER, "site_url": site_url, "dataset": dataset, **r} for r in rows]
+            values = [{"brand_id": domain.brand_id, "domain_id": domain.id, "job_id": ctx.job.id,
+                       "provider_key": PROVIDER, "site_url": site_url, "dataset": dataset,
+                       **clamp_search_row(r)} for r in rows]
             # Batch to stay under Postgres' 65535-parameter-per-statement limit on large result sets.
             for i in range(0, len(values), 500):
                 stmt = insert(BingSearchObservation).values(values[i:i + 500])
@@ -55,7 +54,7 @@ def sync_bing_webmaster(ctx: TaskContext) -> dict[str, Any]:
                     "position": stmt.excluded.position, "collected_at": stmt.excluded.collected_at,
                     "job_id": stmt.excluded.job_id})
                 ctx.db.execute(stmt)
-        record_usage(ctx.db, project_id=domain.project_id, provider_key=PROVIDER, operation=dataset,
+        record_usage(ctx.db, brand_id=domain.brand_id, provider_key=PROVIDER, operation=dataset,
                      job_id=ctx.job.id, connection_id=conn.id if conn else None)
         ctx.db.commit()
     ctx.progress(100, "Done")

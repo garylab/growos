@@ -18,6 +18,6 @@ accumulates no data does not fit it.
 
 **If MCP comes back**, the direction worth building is the opposite one: GrowOS *as* an MCP server, so agents can
 read the scorecard, plan and findings. `intelligence/tools.py` already defines 9 validated tools that would be most
-of that work; the missing piece is per-token project scoping.
+of that work; the missing piece is per-token brand scoping.
 
 Restore with: `tar xzf docs/attic/mcp-support-2026-11-04.tgz` from the repository root.

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.adapters.base import ProviderError
-from app.models import BrandMention, Competitor, Project
+from app.models import BrandMention, Competitor, Brand
 from app.services.providers import (build_adapter, build_connectionless_adapter, connection_features,
                                      list_connections_for, record_usage)
 from app.services.text_analysis import DEFAULT_TOPICS, classify_topics, detect_intent, extract_mentions
@@ -19,21 +19,21 @@ CONNECTIONLESS_SOURCES = ("hackernews", "bluesky")
 
 @task("monitor_brand_mentions", "Collect brand and competitor mentions from configured sources")
 def monitor_brand_mentions(ctx: TaskContext) -> dict[str, Any]:
-    project = ctx.db.get(Project, ctx.project_id)
-    if project is None:
+    brand = ctx.db.get(Brand, ctx.brand_id)
+    if brand is None:
         raise ValueError("Brand not found")
-    competitors = ctx.db.scalars(select(Competitor).where(Competitor.project_id == project.id)).all()
+    competitors = ctx.db.scalars(select(Competitor).where(Competitor.brand_id == brand.id)).all()
     comp_lookup = {c.name: c.id for c in competitors}
-    queries = [project.brand_name, *[a for a in (project.brand_aliases or []) if len(a) > 2]] + [c.name for c in competitors]
+    queries = [brand.brand_name, *[a for a in (brand.brand_aliases or []) if len(a) > 2]] + [c.name for c in competitors]
     queries = list(dict.fromkeys(q for q in queries if q))
-    topics = {**DEFAULT_TOPICS, **(project.settings or {}).get("topics", {})}
+    topics = {**DEFAULT_TOPICS, **(brand.settings or {}).get("topics", {})}
 
     sources: list[tuple[str, Any, Any]] = []
     wanted = set(ctx.params.get("provider_keys") or [])
     for key in CONNECTIONLESS_SOURCES:
         if not wanted or key in wanted:
             sources.append((key, build_connectionless_adapter(key), None))
-    for conn in list_connections_for(ctx.db, project.id, "brand"):
+    for conn in list_connections_for(ctx.db, brand.id, "brand"):
         # Any brand provider that declares it finds mentions takes part, so adding a source is registering an
         # adapter rather than also remembering to extend a list here.
         if "mentions" not in connection_features(conn) or (wanted and conn.provider_key not in wanted):
@@ -60,10 +60,10 @@ def monitor_brand_mentions(ctx: TaskContext) -> dict[str, Any]:
         scanned += len(items)
         for it in items:
             text = " ".join(x for x in (it.get("title"), it.get("content")) if x)
-            mentions = extract_mentions(text, (project.brand_name, project.brand_aliases or []),
+            mentions = extract_mentions(text, (brand.brand_name, brand.brand_aliases or []),
                                         [(c.name, c.aliases or []) for c in competitors])
             for m in mentions:
-                row = {"project_id": project.id, "job_id": ctx.job.id, "artifact_id": artifact.id, "provider_key": key,
+                row = {"brand_id": brand.id, "job_id": ctx.job.id, "artifact_id": artifact.id, "provider_key": key,
                        "source_id": it["source_id"][:500], "source_url": it.get("source_url"), "source_name": it.get("source_name"),
                        "title": it.get("title"), "content_excerpt": (m.context_snippet or it.get("content") or "")[:1500],
                        "author": it.get("author"), "published_at": it.get("published_at"), "entity_type": m.entity_type,
@@ -74,7 +74,7 @@ def monitor_brand_mentions(ctx: TaskContext) -> dict[str, Any]:
                 inserted += ctx.db.execute(stmt).rowcount or 0
         # Most sources run one request per tracked query, but not all: TikTok Discover reads the pages it was
         # configured with and ignores the queries entirely, so the adapter's own count wins where it reports one.
-        record_usage(ctx.db, project_id=project.id, provider_key=key, operation="search", job_id=ctx.job.id,
+        record_usage(ctx.db, brand_id=brand.id, provider_key=key, operation="search", job_id=ctx.job.id,
                      connection_id=conn.id if conn else None,
                      units=int(result.meta.get("searches") or len(queries)))
         ctx.db.commit()

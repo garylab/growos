@@ -29,7 +29,7 @@ backend/app
 ├── core/          config (env), db, logging (structlog, redaction), secrets (Fernet), safe_http (SSRF guard), artifacts, ratelimit
 ├── models/        SQLAlchemy 2 entities (see Data model)
 ├── schemas/       Pydantic I/O models
-├── api/routes/    projects, integrations, jobs, seo, geo, brand, opportunities, actions, overview, health
+├── api/routes/    brands, integrations, jobs, seo, geo, brand, opportunities, actions, overview, health
 ├── adapters/      provider adapters (health_check / collect / normalize / estimate_usage / get_capabilities)
 │   ├── crawling/siteone.py
 │   ├── performance/{pagespeed,crux}.py
@@ -58,8 +58,8 @@ backend/worker/main.py   queue consumer threads + APScheduler (schedules, stale-
 | 4. Growth opportunities | `plan_items` (the single checklist: setup / business / fix / routine, with evidence, score breakdown and history) |
 | 5. User actions | `action_records` (linked to the plan item they came from) |
 | 6. Outcome measurements | `outcome_measurements` (Search Console clicks/impressions/CTR/position, GA4 sessions/conversions/revenue, AI mention rate) |
-| Config | `projects`, `domains`, `competitors`, `keywords`, `prompt_definitions`, `provider_connections`, `provider_usage`, `schedules` |
-| Accounts | `users`, `project_members`, `user_sessions` (opaque tokens stored hashed), `oauth_states` |
+| Config | `brands`, `domains`, `competitors`, `keywords`, `prompt_definitions`, `provider_connections`, `provider_usage`, `schedules` |
+| Accounts | `users`, `brand_members`, `user_sessions` (opaque tokens stored hashed), `oauth_states` |
 | Content | `content_drafts` (article / social post / video script, with assets and provenance) |
 | Jobs | `collection_jobs`, `job_logs` |
 
@@ -71,8 +71,7 @@ Google finalizes data late). Nothing is overwritten across runs: crawl runs, AI 
 
 `ProviderAdapter` (`adapters/base.py`) defines `health_check()`, `collect()`, `normalize()`, `estimate_usage()`,
 `get_capabilities()` plus declarative `credential_fields` / `config_fields` used to render the Integrations UI. Adapters are
-registered in `adapters/registry.py`; business logic resolves them through `services/providers.get_adapter()` which looks up a
-project-scoped connection, then a global one, then falls back to connection-less adapters (bundled crawler, public APIs).
+registered in `adapters/registry.py`; business logic resolves them through `services/providers.get_adapter()` using the account connection and its saved configuration for every brand. Every connection is shared across brands. Account administrators select the AI analyst and map each website to its Google properties, Google connections, and Bing site URL in Integrations. Bundled crawlers and public APIs can run without a stored connection.
 A missing provider raises `ProviderNotConfigured` (HTTP 409 / failed job) — never mock data.
 
 ## Background jobs
@@ -81,6 +80,11 @@ A missing provider raises `ProviderNotConfigured` (HTTP 409 / failed job) — ne
 claims with `FOR UPDATE SKIP LOCKED`. Jobs carry status, progress + message, attempts/max_attempts with exponential backoff,
 cancellation flag (checked at every progress update), error, result, execution logs and an idempotency key (active duplicate
 enqueues return the existing job). APScheduler in the worker only enqueues due `schedules` and reaps jobs without heartbeat.
+
+Every job enqueued by one action — a Run jobs click, one scheduler tick for a brand, adding a website — shares a `run_id`
+and a `run_label`, so the Jobs page reads as a CI/CD pipeline list: `GET /brands/{id}/job-runs` rolls each run up (status,
+counts per status, average progress, duration), and `GET /brands/{id}/job-runs/{run_id}` returns its jobs for the stage
+diagram. A job with no `run_id` is a one-job run keyed by its own id.
 
 ## Opportunity engine
 
@@ -93,4 +97,4 @@ rejects evidence whose record ids do not exist.
 ## Frontend
 
 Vite + React 18 + TypeScript, Tailwind + shadcn-style components, React Router, TanStack Query (polling for jobs), Zustand
-(token + selected project, persisted), Recharts. Pages map 1:1 to the main navigation. The API client sends `X-Auth-Token`.
+(token + selected brand, persisted), Recharts. Pages map 1:1 to the main navigation. The API client sends `X-Auth-Token`.

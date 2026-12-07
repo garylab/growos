@@ -207,19 +207,20 @@ def test_an_overview_that_ignores_us_is_distinguishable_from_no_overview_at_all(
     assert "ai_overview_present" not in rank(serp())["serp_features"]
 
 
-def test_the_light_engine_is_the_default_and_google_is_opt_in():
-    a = SerpApiSearchDataAdapter(credentials=KEY)
-    light = with_client(a, serp())
-    a.collect_rank({"keyword": "k"})
-    assert light.calls == ["google_light"]
-    b = SerpApiSearchDataAdapter(credentials=KEY, config={"engine": "google", "ai_overview": True})
-    full = with_client(b, serp(ai_overview={"page_token": "t"}), {"ai_overview": OVERVIEW_BLOCK})
-    result = b.collect_rank({"keyword": "k"})
+def test_the_full_google_engine_is_the_default_and_light_is_opt_in():
+    """Same price, strictly more data: light returns no feature blocks at all, so it cannot be the default."""
+    a = SerpApiSearchDataAdapter(credentials=KEY, config={"ai_overview": True})
+    full = with_client(a, serp(ai_overview={"page_token": "t"}), {"ai_overview": OVERVIEW_BLOCK})
+    result = a.collect_rank({"keyword": "k"})
     assert full.calls == ["google", "google_ai_overview"] and result.meta["searches"] == 2
+    b = SerpApiSearchDataAdapter(credentials=KEY, config={"engine": "google_light"})
+    light = with_client(b, serp())
+    b.collect_rank({"keyword": "k"})
+    assert light.calls == ["google_light"]
 
 
 def test_the_light_engine_never_pays_for_an_overview_it_cannot_receive():
-    a = SerpApiSearchDataAdapter(credentials=KEY, config={"ai_overview": True})
+    a = SerpApiSearchDataAdapter(credentials=KEY, config={"engine": "google_light", "ai_overview": True})
     fake = with_client(a, serp(ai_overview={"page_token": "t"}))
     assert a.collect_rank({"keyword": "k"}).meta["searches"] == 1
     assert fake.calls == ["google_light"]
@@ -335,9 +336,9 @@ def test_extract_demands_html_rather_than_quietly_returning_a_shell():
 class FakeConn:
     """Just enough of a ProviderConnection for the selection logic, which reads four attributes."""
 
-    def __init__(self, provider_key, project_id=None, created_at=0, is_enabled=True):
+    def __init__(self, provider_key, brand_id=None, created_at=0, is_enabled=True):
         self.provider_key = provider_key
-        self.project_id = project_id
+        self.brand_id = brand_id
         self.created_at = created_at
         self.is_enabled = is_enabled
 
@@ -360,16 +361,16 @@ def test_the_first_connection_no_longer_gets_handed_every_job_in_the_category():
     assert connected_provider(db, None) == "serpapi_serp"          # no feature asked: oldest wins, as before
 
 
-def test_a_project_scoped_connection_still_outranks_a_global_one():
+def test_account_dataforseo_serves_all_brands():
     from app.tasks.search_data import connected_provider
-    db = FakeDB([FakeConn("dataforseo_labs", project_id=None, created_at=1),
-                 FakeConn("serpapi_serp", project_id="p", created_at=2)])
-    assert connected_provider(db, "p", "rank_tracking") == "serpapi_serp"
+    db = FakeDB([FakeConn("dataforseo_labs")])
+    for brand_id in ("brand-one", "brand-two"):
+        assert connected_provider(db, brand_id, "keyword_metrics") == "dataforseo_labs"
 
 
 def test_a_disabled_or_foreign_connection_is_not_selected():
     from app.tasks.search_data import connected_provider
-    db = FakeDB([FakeConn("serpapi_serp", is_enabled=False), FakeConn("dataforseo_labs", project_id="other")])
+    db = FakeDB([FakeConn("serpapi_serp", is_enabled=False), FakeConn("dataforseo_labs", brand_id="other")])
     assert connected_provider(db, "p", "rank_tracking") is None
 
 

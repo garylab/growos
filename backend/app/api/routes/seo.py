@@ -7,16 +7,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_domain, get_project
+from app.api.deps import get_domain, get_brand
 from app.core.db import get_db
 from app.intelligence import data as D
+from app.intelligence.search_changes import search_changes, windows
 from app.models import (AuditFinding, Backlink, BacklinkProfileSnapshot, BingSearchObservation, Competitor, CrawlRun, Domain, Keyword, KeywordMetric,
-                        PageSnapshot, PerformanceObservation, Project, RankedKeyword, RankObservation, ReferringDomain,
+                        PageSnapshot, PerformanceObservation, Brand, RankedKeyword, RankObservation, ReferringDomain,
                         SearchObservation)
 from app.services.page_inspect import CODE_TO_INSPECTOR, INSPECTORS, inspect_pages
 from app.services.render import get_renderer
 
-router = APIRouter(prefix="/projects/{project_id}/seo", tags=["seo"])
+router = APIRouter(prefix="/brands/{brand_id}/seo", tags=["seo"])
 
 
 def _run_out(r: CrawlRun) -> dict:
@@ -27,25 +28,25 @@ def _run_out(r: CrawlRun) -> dict:
 
 
 @router.get("/crawls")
-def list_crawls(project: Project = Depends(get_project), domain_id: uuid.UUID | None = None, db: Session = Depends(get_db)):
-    stmt = select(CrawlRun).where(CrawlRun.project_id == project.id).order_by(desc(CrawlRun.started_at)).limit(50)
+def list_crawls(brand: Brand = Depends(get_brand), domain_id: uuid.UUID | None = None, db: Session = Depends(get_db)):
+    stmt = select(CrawlRun).where(CrawlRun.brand_id == brand.id).order_by(desc(CrawlRun.started_at)).limit(50)
     if domain_id:
         stmt = stmt.where(CrawlRun.domain_id == domain_id)
     return [_run_out(r) for r in db.scalars(stmt).all()]
 
 
 @router.get("/crawls/{run_id}")
-def get_crawl(run_id: uuid.UUID, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def get_crawl(run_id: uuid.UUID, brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     run = db.get(CrawlRun, run_id)
-    if run is None or run.project_id != project.id:
+    if run is None or run.brand_id != brand.id:
         raise HTTPException(404, "Crawl not found")
     return _run_out(run)
 
 
 @router.get("/crawls/{run_id}/pages")
-def crawl_pages(run_id: uuid.UUID, project: Project = Depends(get_project), content_type: str = "html",
+def crawl_pages(run_id: uuid.UUID, brand: Brand = Depends(get_brand), content_type: str = "html",
                 q: str | None = None, limit: int = Query(200, le=2000), offset: int = 0, db: Session = Depends(get_db)):
-    stmt = select(PageSnapshot).where(PageSnapshot.crawl_run_id == run_id, PageSnapshot.project_id == project.id)
+    stmt = select(PageSnapshot).where(PageSnapshot.crawl_run_id == run_id, PageSnapshot.brand_id == brand.id)
     if content_type != "all":
         stmt = stmt.where(PageSnapshot.content_type == content_type)
     if q:
@@ -62,9 +63,9 @@ def crawl_pages(run_id: uuid.UUID, project: Project = Depends(get_project), cont
 
 
 @router.get("/crawls/{run_id}/findings")
-def crawl_findings(run_id: uuid.UUID, project: Project = Depends(get_project), severity: str | None = None, code: str | None = None,
+def crawl_findings(run_id: uuid.UUID, brand: Brand = Depends(get_brand), severity: str | None = None, code: str | None = None,
                    url: str | None = None, limit: int = Query(500, le=5000), db: Session = Depends(get_db)):
-    stmt = select(AuditFinding).where(AuditFinding.crawl_run_id == run_id, AuditFinding.project_id == project.id)
+    stmt = select(AuditFinding).where(AuditFinding.crawl_run_id == run_id, AuditFinding.brand_id == brand.id)
     if severity:
         stmt = stmt.where(AuditFinding.severity == severity)
     if code:
@@ -79,10 +80,10 @@ def crawl_findings(run_id: uuid.UUID, project: Project = Depends(get_project), s
 
 
 @router.get("/crawls/{run_id}/compare/{other_run_id}")
-def compare_crawls(run_id: uuid.UUID, other_run_id: uuid.UUID, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def compare_crawls(run_id: uuid.UUID, other_run_id: uuid.UUID, brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     """Change detection between two crawl snapshots (other = older baseline)."""
     a, b = db.get(CrawlRun, run_id), db.get(CrawlRun, other_run_id)
-    if not a or not b or a.project_id != project.id or b.project_id != project.id:
+    if not a or not b or a.brand_id != brand.id or b.brand_id != brand.id:
         raise HTTPException(404, "Crawl not found")
     pa = {p.url: p for p in db.scalars(select(PageSnapshot).where(PageSnapshot.crawl_run_id == a.id, PageSnapshot.content_type == "html")).all()}
     pb = {p.url: p for p in db.scalars(select(PageSnapshot).where(PageSnapshot.crawl_run_id == b.id, PageSnapshot.content_type == "html")).all()}
@@ -104,10 +105,10 @@ def compare_crawls(run_id: uuid.UUID, other_run_id: uuid.UUID, project: Project 
 
 
 @router.get("/crawls/{run_id}/inspectable")
-def inspectable(run_id: uuid.UUID, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def inspectable(run_id: uuid.UUID, brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     """Which findings of this crawl can be explained page by page."""
     codes = {f.code for f in db.scalars(select(AuditFinding).where(AuditFinding.crawl_run_id == run_id,
-                                                                  AuditFinding.project_id == project.id)).all()}
+                                                                  AuditFinding.brand_id == brand.id)).all()}
     return {"codes": {c: {"inspector": CODE_TO_INSPECTOR[c], "label": INSPECTORS[CODE_TO_INSPECTOR[c]]["label"]}
                       for c in codes if c in CODE_TO_INSPECTOR},
             "all_inspectors": {k: v["label"] for k, v in INSPECTORS.items()}}
@@ -115,13 +116,13 @@ def inspectable(run_id: uuid.UUID, project: Project = Depends(get_project), db: 
 
 @router.post("/crawls/{run_id}/inspect")
 def inspect(run_id: uuid.UUID, code: str | None = None, inspector: str | None = None, limit: int = Query(25, ge=1, le=60),
-            project: Project = Depends(get_project), db: Session = Depends(get_db)):
+            brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     """Fetch the crawled HTML pages again and show exactly where a site-level finding occurs.
 
     SiteOne reports these as totals only ("434 pages do not support Brotli"); this returns the pages and the element.
     """
     run = db.get(CrawlRun, run_id)
-    if run is None or run.project_id != project.id:
+    if run is None or run.brand_id != brand.id:
         raise HTTPException(404, "Crawl not found")
     name = inspector or CODE_TO_INSPECTOR.get(code or "")
     if not name or name not in INSPECTORS:
@@ -140,7 +141,7 @@ def inspect(run_id: uuid.UUID, code: str | None = None, inspector: str | None = 
         urls = [p.url for p in pages[:limit]]
     if not urls:
         raise HTTPException(404, "No pages to inspect for this finding")
-    renderer, budget = get_renderer(db, project.id)
+    renderer, budget = get_renderer(db, brand.id)
     result = inspect_pages(urls, name, renderer, budget)
     result["code"] = code
     result["note"] = ("Checked a sample of the most important pages, re-fetched live — results reflect the site right now, "
@@ -155,9 +156,9 @@ def inspect(run_id: uuid.UUID, code: str | None = None, inspector: str | None = 
 
 
 @router.get("/crawls/{run_id}/uncacheable")
-def uncacheable_assets(run_id: uuid.UUID, project: Project = Depends(get_project), limit: int = Query(200, le=1000), db: Session = Depends(get_db)):
+def uncacheable_assets(run_id: uuid.UUID, brand: Brand = Depends(get_brand), limit: int = Query(200, le=1000), db: Session = Depends(get_db)):
     """Static assets the crawl saw without a usable cache lifetime (no refetch needed)."""
-    rows = db.scalars(select(PageSnapshot).where(PageSnapshot.crawl_run_id == run_id, PageSnapshot.project_id == project.id,
+    rows = db.scalars(select(PageSnapshot).where(PageSnapshot.crawl_run_id == run_id, PageSnapshot.brand_id == brand.id,
                                                  PageSnapshot.content_type.in_(("js", "css", "image", "font", "video", "audio")),
                                                  PageSnapshot.status_code == 200).limit(2000)).all()
     bad = [p for p in rows if not (p.cache_lifetime or 0) > 0]
@@ -196,17 +197,17 @@ def performance(domain: Domain = Depends(get_domain), db: Session = Depends(get_
 def search_performance(domain: Domain = Depends(get_domain), days: int = Query(28, ge=7, le=480), db: Session = Depends(get_db)):
     if not D.gsc_available(db, domain.id):
         return {"available": False, "reason": "Search Console not connected or not synced yet", "property": domain.gsc_property}
-    start, end = D.gsc_window(days)
-    prev_start, prev_end = D.gsc_window(days * 2)[0], start
+    start, end, prev_start, prev_end = windows(days)
     totals = D.gsc_totals(db, domain.id, start, end)
     previous = D.gsc_totals(db, domain.id, prev_start, prev_end)
     last_sync = db.scalar(select(func.max(SearchObservation.collected_at)).where(SearchObservation.domain_id == domain.id))
     data_range = db.execute(select(func.min(SearchObservation.date), func.max(SearchObservation.date)).where(SearchObservation.domain_id == domain.id)).one()
     return {"available": True, "property": domain.gsc_property, "last_sync": last_sync,
             "data_range": {"start": data_range[0], "end": data_range[1]},
-            "totals": totals, "previous": previous, "daily": D.gsc_daily(db, domain.id, days),
-            "top_pages": D.gsc_top_pages(db, domain.id, days, 25), "top_queries": D.gsc_top_queries(db, domain.id, days, 50),
-            "query_pages": [{k: v for k, v in r.items() if k != "ids"} for r in D.gsc_query_page_rows(db, domain.id, days, 1, 200)],
+            "changes": search_changes(db, domain, days),
+            "totals": totals, "previous": previous, "daily": D.gsc_daily(db, domain.id, days, window=(start, end)),
+            "top_pages": D.gsc_top_pages(db, domain.id, days, 25, window=(start, end)), "top_queries": D.gsc_top_queries(db, domain.id, days, 50, window=(start, end)),
+            "query_pages": [{k: v for k, v in r.items() if k != "ids"} for r in D.gsc_query_page_rows(db, domain.id, days, 1, 200, window=(start, end))],
             "definitions": {"clicks": "Google Search Console clicks (first-party)", "impressions": "GSC impressions (first-party)",
                             "ctr": "clicks / impressions", "position": "impression-weighted average position"}}
 
@@ -223,7 +224,7 @@ def bing_search_performance(domain: Domain = Depends(get_domain), days: int = Qu
     B = BingSearchObservation
     if not db.scalar(select(func.count()).select_from(B).where(B.domain_id == domain.id)):
         return {"available": False, "reason": "Bing Webmaster Tools not connected or not synced yet",
-                "site_url": domain.bing_site_url}
+                "site_url": domain.bing_site()}
     start, end = D.gsc_window(days)
     daily = [{"date": r[0], "clicks": r[1], "impressions": r[2]} for r in db.execute(
         select(B.date, func.sum(B.clicks), func.sum(B.impressions))
@@ -240,7 +241,7 @@ def bing_search_performance(domain: Domain = Depends(get_domain), days: int = Qu
 
     last_sync = db.scalar(select(func.max(B.collected_at)).where(B.domain_id == domain.id))
     aggregate_as_of = db.scalar(select(func.max(B.date)).where(B.domain_id == domain.id, B.dataset != "rank_traffic"))
-    return {"available": True, "site_url": domain.bing_site_url, "last_sync": last_sync,
+    return {"available": True, "site_url": domain.bing_site(), "last_sync": last_sync,
             "totals": totals, "daily": daily,
             "top_queries": _rows("query_stats", B.query, 50), "top_pages": _rows("page_stats", B.page, 25),
             "aggregate_window": {
@@ -268,7 +269,7 @@ def backlinks(domain: Domain = Depends(get_domain), limit: int = Query(500, le=2
     provider = db.scalar(select(ReferringDomain.provider_key).where(ReferringDomain.domain_id == domain.id)
                          .order_by(desc(ReferringDomain.observed_on)).limit(1))
     if provider is None:
-        return {"available": False, "connected_provider": connected_provider(db, domain.project_id),
+        return {"available": False, "connected_provider": connected_provider(db, domain.brand_id),
                 "reason": "No backlink data yet. Connect a provider under Integrations → Backlinks, then run a sync."}
     days = db.scalars(select(ReferringDomain.observed_on).where(ReferringDomain.domain_id == domain.id,
                                                                 ReferringDomain.provider_key == provider)
@@ -397,24 +398,24 @@ def _latest_day(db: Session, model, *filters):
 
 
 @router.get("/keyword-metrics")
-def keyword_metrics(project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def keyword_metrics(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     """Target keywords with the most recent volume/difficulty/CPC, and the change since the previous snapshot."""
     from app.tasks.search_data import connected_provider
 
-    latest = _latest_day(db, KeywordMetric, KeywordMetric.project_id == project.id)
+    latest = _latest_day(db, KeywordMetric, KeywordMetric.brand_id == brand.id)
     if latest is None:
-        return {"available": False, "connected_provider": connected_provider(db, project.id, "keyword_metrics"),
+        return {"available": False, "connected_provider": connected_provider(db, brand.id, "keyword_metrics"),
                 "reason": "No keyword data yet. Connect a provider that prices keywords under Integrations → "
                           "Keyword & SERP data, then sync."}
-    days = db.scalars(select(KeywordMetric.observed_on).where(KeywordMetric.project_id == project.id)
+    days = db.scalars(select(KeywordMetric.observed_on).where(KeywordMetric.brand_id == brand.id)
                       .group_by(KeywordMetric.observed_on).order_by(desc(KeywordMetric.observed_on)).limit(2)).all()
     previous = {k: v for k, v in db.execute(
         select(KeywordMetric.keyword_id, KeywordMetric.search_volume)
-        .where(KeywordMetric.project_id == project.id, KeywordMetric.observed_on == days[1])).all()} if len(days) > 1 else {}
+        .where(KeywordMetric.brand_id == brand.id, KeywordMetric.observed_on == days[1])).all()} if len(days) > 1 else {}
 
     rows = db.execute(select(Keyword, KeywordMetric)
                       .join(KeywordMetric, KeywordMetric.keyword_id == Keyword.id)
-                      .where(KeywordMetric.project_id == project.id, KeywordMetric.observed_on == latest)
+                      .where(KeywordMetric.brand_id == brand.id, KeywordMetric.observed_on == latest)
                       .order_by(KeywordMetric.search_volume.desc().nullslast())).all()
     provider = rows[0][1].provider_key if rows else None
     volumes = [m.search_volume for _k, m in rows if m.search_volume is not None]
@@ -425,7 +426,7 @@ def keyword_metrics(project: Project = Depends(get_project), db: Session = Depen
                    "avg_difficulty": (sum(m.difficulty for _k, m in rows if m.difficulty is not None)
                                       / max(1, sum(1 for _k, m in rows if m.difficulty is not None))) if rows else None,
                    "unpriced": db.scalar(select(func.count()).select_from(Keyword)
-                                         .where(Keyword.project_id == project.id, Keyword.is_target.is_(True))) - len(rows)},
+                                         .where(Keyword.brand_id == brand.id, Keyword.is_target.is_(True))) - len(rows)},
         "keywords": [{"id": str(k.id), "text": k.text, "importance": k.importance, "country": k.country,
                       "language": k.language, "search_volume": m.search_volume, "difficulty": m.difficulty,
                       "cpc": m.cpc, "competition": m.competition, "intent": m.intent,
@@ -436,17 +437,17 @@ def keyword_metrics(project: Project = Depends(get_project), db: Session = Depen
 
 
 @router.get("/keyword-gap")
-def keyword_gap(project: Project = Depends(get_project), only_gaps: bool = True, exclude_branded: bool = True,
+def keyword_gap(brand: Brand = Depends(get_brand), only_gaps: bool = True, exclude_branded: bool = True,
                 limit: int = Query(500, le=2000), db: Session = Depends(get_db)):
     """Keywords competitors rank for, with your position beside theirs. A gap is where they rank and you do not."""
     from app.tasks.search_data import connected_provider
 
-    latest = _latest_day(db, RankedKeyword, RankedKeyword.project_id == project.id)
+    latest = _latest_day(db, RankedKeyword, RankedKeyword.brand_id == brand.id)
     if latest is None:
-        return {"available": False, "connected_provider": connected_provider(db, project.id, "ranked_keywords"),
+        return {"available": False, "connected_provider": connected_provider(db, brand.id, "ranked_keywords"),
                 "reason": "No ranking data yet. Connect a provider that lists what a domain ranks for, then run "
                           "“Sync ranked keywords”."}
-    rows = db.scalars(select(RankedKeyword).where(RankedKeyword.project_id == project.id,
+    rows = db.scalars(select(RankedKeyword).where(RankedKeyword.brand_id == brand.id,
                                                   RankedKeyword.observed_on == latest)).all()
     own_hosts = sorted({r.host for r in rows if r.is_own})
     comp_hosts = sorted({r.host for r in rows if not r.is_own})
@@ -464,7 +465,7 @@ def keyword_gap(project: Project = Depends(get_project), only_gaps: bool = True,
             theirs.setdefault(r.keyword, {})[r.host] = r.position
 
     # A competitor's own brand name is not an opportunity, so it is flagged rather than silently dropped.
-    brand_terms = {t.lower() for c in db.scalars(select(Competitor).where(Competitor.project_id == project.id)).all()
+    brand_terms = {t.lower() for c in db.scalars(select(Competitor).where(Competitor.brand_id == brand.id)).all()
                    for t in ([c.name] + list(c.aliases or [])) if t and len(t) > 2}
     brand_terms |= {h.split(".")[0] for h in comp_hosts if len(h.split(".")[0]) > 2}
 
@@ -513,7 +514,7 @@ def rankings(domain: Domain = Depends(get_domain), provider_key: str | None = No
         .group_by(RankObservation.provider_key)
         .order_by(desc(func.max(RankObservation.observed_on)), desc(func.count()))).all()]
     if not providers:
-        return {"available": False, "providers": [], "connected_provider": connected_provider(db, domain.project_id, "rank_tracking"),
+        return {"available": False, "providers": [], "connected_provider": connected_provider(db, domain.brand_id, "rank_tracking"),
                 "reason": "No rank checks yet. Connect a provider that checks live SERPs (DataForSEO or SerpApi), "
                           "then run “Check rankings”."}
     chosen = provider_key if provider_key in providers else providers[0]

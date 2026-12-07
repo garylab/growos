@@ -1,10 +1,13 @@
+import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
+import { SearchChanges } from "@/components/SearchChanges";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { useParams, useSearchParams } from "react-router-dom";
+import { BrandLink as Link } from "@/components/BrandLink";
 import { TimeSeriesChart } from "@/components/ui/timeseries-chart";
 import { api, type Domain } from "@/lib/api";
-import { useDomains, useProjectId } from "@/hooks/useProject";
+import { useDomains, useBrandId } from "@/hooks/useBrand";
 import { useActiveTab } from "@/hooks/useTabRoute";
 import { SEO_TABS } from "@/lib/nav";
 import { EmptyState, ErrorBox, InfoHint, Loading, Metric, PageHeader } from "@/components/ui/misc";
@@ -46,7 +49,7 @@ const SEO_TAB_META: Record<string, { title: string; info: string }> = {
 };
 
 export function SeoPage() {
-  const pid = useProjectId();
+  const pid = useBrandId();
   const { data: domains } = useDomains();
   const primaries = useMemo(() => (domains ?? []).filter((d) => d.role === "primary"), [domains]);
   const [domainId, setDomainId] = useState<string>("");
@@ -58,7 +61,7 @@ export function SeoPage() {
   const [rankEngine, setRankEngine] = useState("");
   const rankings = useQuery({
     queryKey: ["rankings", pid, domain?.id, rankEngine],
-    queryFn: () => api.get<Rankings>(`/projects/${pid}/seo/domains/${domain!.id}/rankings${rankEngine ? `?provider_key=${rankEngine}` : ""}`),
+    queryFn: () => api.get<Rankings>(`/brands/${pid}/seo/domains/${domain!.id}/rankings${rankEngine ? `?provider_key=${rankEngine}` : ""}`),
     enabled: tab === "rankings" && !!domain,
     refetchInterval: 30000,
   });
@@ -94,7 +97,7 @@ export function SeoPage() {
 }
 
 function useCrawls(pid: string, domainId: string) {
-  return useQuery({ queryKey: ["crawls", pid, domainId], queryFn: () => api.get<CrawlRun[]>(`/projects/${pid}/seo/crawls?domain_id=${domainId}`), refetchInterval: 15000 });
+  return useQuery({ queryKey: ["crawls", pid, domainId], queryFn: () => api.get<CrawlRun[]>(`/brands/${pid}/seo/crawls?domain_id=${domainId}`), refetchInterval: 15000 });
 }
 
 type PageSortKey = "seo_score" | "status_code" | "findings";
@@ -121,9 +124,9 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
   const [pageFilter, setPageFilter] = useState({ q: "", status: "", minScore: "", maxScore: "", issues: "" });
   const [pageSort, setPageSort] = useState<{ key: PageSortKey; direction: SortDirection }>({ key: "seo_score", direction: "asc" });
   const [issuePage, setIssuePage] = useState<Page | null>(null);
-  const { data: allFindings } = useQuery({ queryKey: ["findings-all", run?.id], queryFn: () => api.get<Finding[]>(`/projects/${pid}/seo/crawls/${run!.id}/findings?limit=5000`), enabled: !!run });
-  const { data: pages } = useQuery({ queryKey: ["pages", run?.id], queryFn: () => api.get<Page[]>(`/projects/${pid}/seo/crawls/${run!.id}/pages?limit=2000`), enabled: !!run });
-  const { data: inspectable } = useQuery({ queryKey: ["inspectable", run?.id], queryFn: () => api.get<Inspectable>(`/projects/${pid}/seo/crawls/${run!.id}/inspectable`), enabled: !!run });
+  const { data: allFindings } = useQuery({ queryKey: ["findings-all", run?.id], queryFn: () => api.get<Finding[]>(`/brands/${pid}/seo/crawls/${run!.id}/findings?limit=5000`), enabled: !!run });
+  const { data: pages } = useQuery({ queryKey: ["pages", run?.id], queryFn: () => api.get<Page[]>(`/brands/${pid}/seo/crawls/${run!.id}/pages?limit=2000`), enabled: !!run });
+  const { data: inspectable } = useQuery({ queryKey: ["inspectable", run?.id], queryFn: () => api.get<Inspectable>(`/brands/${pid}/seo/crawls/${run!.id}/inspectable`), enabled: !!run });
   const [inspecting, setInspecting] = useState<{ code: string; label: string } | null>(null);
   const findings = useMemo(() => (allFindings ?? []).filter((finding) =>
     (!findingFilter.severity || finding.severity === findingFilter.severity)
@@ -195,7 +198,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
     };
   }, [issueTypesOpen]);
   if (isLoading) return <Loading />;
-  if (!run) return <EmptyState title="No completed crawl yet">Use <b>Run jobs</b> on the Overview page to create the first audit.</EmptyState>;
+  if (!run) return <EmptyState title="No completed crawl yet">Use <b>Run</b> in the sidebar to create the first audit.</EmptyState>;
   const cats = run.quality_scores.categories ?? [];
   const byCode: Record<string, { count: number; severity: string }> = {};
   for (const f of allFindings ?? []) {
@@ -222,7 +225,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
         </div>
       </nav>
 
-      {auditView === "findings" && <div>
+      {auditView === "findings" && <RowSelection rows={findings} rowKey={r => r.id}><div>
           <div className="flex flex-wrap gap-2 mb-3">
             <details ref={issueTypesRef} open={issueTypesOpen} onToggle={(event) => setIssueTypesOpen(event.currentTarget.open)} className="group relative">
               <summary className="flex h-9 min-w-48 cursor-pointer list-none items-center justify-between gap-3 rounded-md border bg-white py-1 pl-3 pr-1.5 text-sm shadow-sm dark:bg-slate-900 [&::-webkit-details-marker]:hidden">
@@ -254,13 +257,13 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
             <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-audit-findings.csv`} rows={findings} columns={FINDING_CSV_COLUMNS} /></div>
           </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH>Severity</TH><TH>Issue</TH><TH>URL</TH><TH>Category</TH></TR></THead>
-            <TBody>{pagedFindings.items.map((f) => <TR key={f.id}><TD><StatusBadge status={f.severity} /></TD><TD>{f.message}</TD><TD className="max-w-xs truncate text-xs">{f.url ? <a className="text-primary hover:underline" href={f.url} target="_blank" rel="noreferrer">{f.url.replace(domain.base_url, "/")}</a> : <span className="text-muted-foreground">whole site</span>}</TD><TD className="text-xs text-muted-foreground">{f.category}</TD></TR>)}</TBody>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Severity</TH><TH>Issue</TH><TH>URL</TH><TH>Category</TH></TR></THead>
+            <TBody>{pagedFindings.items.map((f) => <TR key={f.id}><TD><SelectRow row={f} /></TD><TD><StatusBadge status={f.severity} /></TD><TD>{f.message}</TD><TD className="max-w-xs truncate text-xs">{f.url ? <a className="text-primary hover:underline" href={f.url} target="_blank" rel="noreferrer">{f.url.replace(domain.base_url, "/")}</a> : <span className="text-muted-foreground">whole site</span>}</TD><TD className="text-xs text-muted-foreground">{f.category}</TD></TR>)}</TBody>
           </Table>
           <Pagination state={pagedFindings} label="findings" />
-      </div>}
+      </div></RowSelection>}
 
-      {auditView === "pages" && <div>
+      {auditView === "pages" && <RowSelection rows={filteredPages} rowKey={r => r.id}><div>
           <div className="mb-3 flex flex-wrap gap-2">
             <Select className="w-32" value={pageFilter.status} onChange={(e) => setPageFilter({ ...pageFilter, status: e.target.value })}><option value="">All statuses</option>{pageStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</Select>
             <Select className="w-36" value={pageFilter.issues} onChange={(e) => setPageFilter({ ...pageFilter, issues: e.target.value })}><option value="">All issues</option><option value="with">With issues</option><option value="without">Without issues</option></Select>
@@ -275,7 +278,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
             /></div>
           </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH>
               <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "seo_score", direction: pageSort.key === "seo_score" && pageSort.direction === "asc" ? "desc" : "asc" })}>Score {pageSort.key === "seo_score" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
               <TH>URL</TH>
               <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "findings", direction: pageSort.key === "findings" && pageSort.direction === "asc" ? "desc" : "asc" })}>Issues {pageSort.key === "findings" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
@@ -283,10 +286,10 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
               <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "status_code", direction: pageSort.key === "status_code" && pageSort.direction === "asc" ? "desc" : "asc" })}>Status {pageSort.key === "status_code" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
               <TH>Time</TH>
             </TR></THead>
-            <TBody>{pagedPages.items.map((p) => <TR key={p.id}><TD className="tabular-nums font-medium">{p.seo_score ?? "—"}</TD><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.url} target="_blank" rel="noreferrer">{p.path}</a>{p.robots_index === false && <Badge variant="muted" className="ml-1">noindex</Badge>}</TD><TD className="text-xs">{p.findings > 0 ? <button className="font-medium text-primary hover:underline" onClick={() => setIssuePage(p)}>{p.findings}</button> : 0}</TD><TD className="max-w-xs truncate text-xs" title={p.title ?? ""}>{p.title ?? <span className="text-red-600">missing</span>}</TD><TD className="max-w-xs truncate text-xs" title={p.meta_description ?? ""}>{p.meta_description ?? <span className="text-amber-600">missing</span>}</TD><TD className="max-w-[10rem] truncate text-xs">{p.h1 ?? <span className="text-amber-600">missing</span>}</TD><TD className="text-xs">{p.status_code}</TD><TD className="text-xs tabular-nums">{p.response_time_ms} ms</TD></TR>)}</TBody>
+            <TBody>{pagedPages.items.map((p) => <TR key={p.id}><TD><SelectRow row={p} /></TD><TD className="tabular-nums font-medium">{p.seo_score ?? "—"}</TD><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.url} target="_blank" rel="noreferrer">{p.path}</a>{p.robots_index === false && <Badge variant="muted" className="ml-1">noindex</Badge>}</TD><TD className="text-xs">{p.findings > 0 ? <button className="font-medium text-primary hover:underline" onClick={() => setIssuePage(p)}>{p.findings}</button> : 0}</TD><TD className="max-w-xs truncate text-xs" title={p.title ?? ""}>{p.title ?? <span className="text-red-600">missing</span>}</TD><TD className="max-w-xs truncate text-xs" title={p.meta_description ?? ""}>{p.meta_description ?? <span className="text-amber-600">missing</span>}</TD><TD className="max-w-[10rem] truncate text-xs">{p.h1 ?? <span className="text-amber-600">missing</span>}</TD><TD className="text-xs">{p.status_code}</TD><TD className="text-xs tabular-nums">{p.response_time_ms} ms</TD></TR>)}</TBody>
           </Table>
           <Pagination state={pagedPages} label="pages" />
-      </div>}
+      </div></RowSelection>}
 
       <Dialog open={!!inspecting} onOpenChange={(o) => !o && setInspecting(null)}>
         {inspecting && run && <DialogContent className="max-w-4xl" title={inspecting.label} description="Re-fetches the most important pages and shows exactly where the problem is.">
@@ -294,16 +297,16 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
         </DialogContent>}
       </Dialog>
       <Dialog open={!!issuePage} onOpenChange={(open) => !open && setIssuePage(null)}>
-        {issuePage && <DialogContent className="max-w-4xl" title={`Issues for ${issuePage.path}`} description={`${issuePageFindings.length} issue${issuePageFindings.length === 1 ? "" : "s"} found in the latest crawl.`}>
-          <div className="mb-3 flex justify-end"><CsvExportButton filename={`${domain.hostname}-${issuePage.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "page"}-issues.csv`} rows={issuePageFindings} columns={FINDING_CSV_COLUMNS} label="Export issues" /></div>
+        {issuePage && <RowSelection rows={issuePageFindings} rowKey={r => r.id}><DialogContent className="max-w-4xl" title={`Issues for ${issuePage.path}`} description={`${issuePageFindings.length} issue${issuePageFindings.length === 1 ? "" : "s"} found in the latest crawl.`}>
+          <div className="mb-3 flex justify-end"><><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <CsvExportButton filename={`${domain.hostname}-${issuePage.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "page"}-issues.csv`} rows={issuePageFindings} columns={FINDING_CSV_COLUMNS} label="Export issues" /></></div>
           <div className="space-y-3">
-            {issuePageFindings.map((finding) => <div key={finding.id} className="rounded-md border p-3 text-sm">
+            {issuePageFindings.map((finding) => <div key={finding.id} className="rounded-md border p-3 text-sm"><SelectRow row={finding} />
               <div className="flex flex-wrap items-center gap-2"><StatusBadge status={finding.severity} /><span className="font-medium">{finding.message}</span></div>
               <div className="mt-1 text-xs text-muted-foreground">{finding.category} · {finding.code.replace(/^site_/, "").replace(/_/g, " ")}</div>
               {Object.keys(finding.details ?? {}).length > 0 && <pre className="mt-2 overflow-auto whitespace-pre-wrap rounded bg-slate-50 p-2 text-xs dark:bg-slate-800/60">{JSON.stringify(finding.details, null, 2)}</pre>}
             </div>)}
           </div>
-        </DialogContent>}
+        </DialogContent></RowSelection>}
       </Dialog>
     </div>
   );
@@ -313,17 +316,22 @@ function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; 
   const [limit, setLimit] = useState(25);
   const { data, isFetching, error, refetch } = useQuery({
     queryKey: ["inspect", runId, code, limit],
-    queryFn: () => api.post<InspectResult>(`/projects/${pid}/seo/crawls/${runId}/inspect?code=${encodeURIComponent(code)}&limit=${limit}`),
+    queryFn: () => api.post<InspectResult>(`/brands/${pid}/seo/crawls/${runId}/inspect?code=${encodeURIComponent(code)}&limit=${limit}`),
   });
   if (isFetching) return <Loading label="Checking pages live…" />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
   return (
-    <div className="space-y-3">
+    <RowSelection rows={data.issues} rowKey={r => JSON.stringify(r)}><div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span><b>{data.pages_with_issues}</b> of {data.checked} checked page(s) affected · {data.pages_clean} clean</span>
         <Select className="w-40 ml-auto" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[10, 25, 40, 60].map((n) => <option key={n} value={n}>check {n} pages</option>)}</Select>
         <Button size="sm" variant="outline" onClick={() => refetch()}>Re-check</Button>
+        <CsvExportButton filename="inspected-issues.csv" rows={data.issues} columns={[
+          { key: "url", label: "Page", value: i => i.url }, { key: "detail", label: "Issue", value: i => i.detail },
+          { key: "element", label: "Element", value: i => i.element }, { key: "snippet", label: "Snippet", value: i => i.snippet },
+          { key: "fix", label: "Fix", value: i => i.extra?.fix },
+        ]} />
       </div>
       <p className="text-xs text-muted-foreground">{data.note}</p>
       {data.issues.length === 0 ? (
@@ -332,9 +340,9 @@ function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; 
         </div>
       ) : (
         <Table containerClassName="rounded-none border-0">
-          <THead><TR><TH>Page</TH><TH>What is wrong</TH><TH>Where</TH><TH>Fix</TH></TR></THead>
+          <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Page</TH><TH>What is wrong</TH><TH>Where</TH><TH>Fix</TH></TR></THead>
           <TBody>{data.issues.map((i, n) => (
-            <TR key={n}>
+            <TR key={n}><TD><SelectRow row={i} /></TD>
               <TD className="max-w-[14rem] truncate text-xs"><a className="text-primary hover:underline" href={i.url} target="_blank" rel="noreferrer">{i.url.replace(base.replace(/\/$/, ""), "") || "/"}</a></TD>
               <TD className="text-xs">{i.detail}</TD>
               <TD className="text-xs">{i.element && <code className="rounded bg-slate-100 dark:bg-slate-800 px-1">{i.element}</code>} {i.snippet && <span className="text-muted-foreground">“{i.snippet}”</span>}{i.extra?.sequence && <div className="text-muted-foreground">{i.extra.sequence}</div>}</TD>
@@ -343,7 +351,7 @@ function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; 
         </Table>
       )}
       {data.errors.length > 0 && <p className="text-xs text-muted-foreground">{data.errors.length} page(s) could not be fetched: {data.errors.slice(0, 3).map((e) => e.error).join(", ")}</p>}
-    </div>
+    </div></RowSelection>
   );
 }
 
@@ -351,26 +359,17 @@ function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: n
   const [reportFilter, setReportFilter] = useState("");
   const { view } = useParams<{ view?: string }>();
   const searchView = (["top-queries", "top-landing-pages", "query-pages", "bing"] as const).find((item) => item === view) ?? "top-queries";
-  const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ["search", pid, domain.id, days], queryFn: () => api.get<Search>(`/projects/${pid}/seo/domains/${domain.id}/search?days=${days}`) });
-  const { data: bingData } = useQuery({ queryKey: ["bing", pid, domain.id, days], queryFn: () => api.get<BingSearch>(`/projects/${pid}/seo/domains/${domain.id}/search/bing?days=${days}`) });
-  const bingExportRows: BingExportRow[] = [
-    ...(bingData?.top_queries ?? []).map((row) => ({ ...row, type: "Query" })),
-    ...(bingData?.top_pages ?? []).map((row) => ({ ...row, type: "Page" })),
-  ];
+  const { data, isLoading } = useQuery({ queryKey: ["search", pid, domain.id, days], queryFn: () => api.get<Search>(`/brands/${pid}/seo/domains/${domain.id}/search?days=${days}`) });
   const matchReport = (value: string | undefined) => !reportFilter || (value ?? "").toLowerCase().includes(reportFilter.toLowerCase());
   const topQueries = (data?.top_queries ?? []).filter((row) => matchReport(row.query));
   const topPages = (data?.top_pages ?? []).filter((row) => matchReport(row.page));
   const queryPages = (data?.query_pages ?? []).filter((row) => matchReport(`${row.query ?? ""} ${row.page ?? ""}`));
-  const filteredBingExportRows = bingExportRows.filter((row) => matchReport(row.key));
-  const [prop, setProp] = useState(domain.gsc_property ?? "");
-  const save = useMutation({ mutationFn: () => api.patch(`/projects/${pid}/domains/${domain.id}`, { gsc_property: prop }), onSuccess: () => qc.invalidateQueries({ queryKey: ["domains"] }) });
+  const reportRows = searchView === "query-pages" ? queryPages : searchView === "top-landing-pages" ? topPages : topQueries;
   if (isLoading) return <Loading />;
   if (!data?.available) {
     return (
       <div className="space-y-4">
-        <EmptyState title="Search Console data not available">{data?.reason}. <Link className="text-primary underline" to="/integrations">Connect Search Console</Link>, set the property below, then use <b>Run jobs</b> on the Overview page.</EmptyState>
-        <Card><CardContent className="pt-5 flex gap-2 items-end"><div className="flex-1"><div className="text-xs text-muted-foreground mb-1">Search Console property for {domain.hostname}</div><Input value={prop} onChange={(e) => setProp(e.target.value)} placeholder="sc-domain:example.com" /></div><Button onClick={() => save.mutate()} disabled={save.isPending}>Save</Button></CardContent></Card>
+        <EmptyState title="Search Console data not available">{data?.reason}. <Link className="text-primary underline" to="/integrations">Manage the Search Console connection and website property in Integrations</Link>, then use <b>Run</b> in the sidebar.</EmptyState>
         <BingPanel pid={pid} domain={domain} days={days} />
       </div>
     );
@@ -383,6 +382,7 @@ function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: n
         <Metric className={BORDERLESS_METRIC} label="CTR" value={fmtPct(data.totals?.ctr)} change={delta(data.totals?.ctr, data.previous?.ctr)} />
         <Metric className={BORDERLESS_METRIC} label="Avg position" value={fmtNum(data.totals?.position)} change={data.previous?.position ? -(delta(data.totals?.position, data.previous?.position) ?? 0) : null} hint="An upward trend means the position improved (a lower number)." />
       </div>
+      <SearchChanges pid={pid} domainId={domain.id} days={days} />
       <nav aria-label="Search performance reports" className="flex flex-wrap gap-x-6 gap-y-2 border-b">
         {[
           ["top-queries", "Top queries"],
@@ -396,18 +396,20 @@ function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: n
           </Link>
         ))}
       </nav>
+      <RowSelection key={searchView} rows={reportRows} rowKey={r => JSON.stringify([r.query, r.page])}>
       <div className="flex items-center gap-2">
         <SearchBox className="w-[32rem]" placeholder={searchView === "query-pages" ? "Filter queries or pages…" : "Filter current report…"} value={reportFilter} onSearch={setReportFilter} />
         <div className="ml-auto">
           {searchView === "top-queries" && <CsvExportButton filename={`${domain.hostname}-top-queries.csv`} rows={topQueries} columns={rowCsvColumns("query")} />}
           {searchView === "top-landing-pages" && <CsvExportButton filename={`${domain.hostname}-top-landing-pages.csv`} rows={topPages} columns={rowCsvColumns("page")} />}
           {searchView === "query-pages" && <CsvExportButton filename={`${domain.hostname}-query-pages.csv`} rows={queryPages} columns={rowCsvColumns("query", "page")} />}
-          {searchView === "bing" && <CsvExportButton filename={`${domain.hostname}-bing-search-performance.csv`} rows={filteredBingExportRows} columns={BING_EXPORT_CSV_COLUMNS} />}
+
         </div>
       </div>
       {searchView === "top-queries" && <RowTable rows={topQueries} keyField="query" />}
       {searchView === "top-landing-pages" && <RowTable rows={topPages} keyField="page" />}
       {searchView === "query-pages" && <RowTable rows={queryPages} keyField="query" secondary="page" />}
+      </RowSelection>
       {searchView === "bing" && <BingPanel pid={pid} domain={domain} days={days} filter={reportFilter} />}
     </div>
   );
@@ -425,11 +427,12 @@ interface BingSearch {
 
 /** Bing shown next to Google, never added to it — see the note the API returns with the aggregates. */
 function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Domain; days: number; filter?: string }) {
-  const qc = useQueryClient();
-  const { data } = useQuery({ queryKey: ["bing", pid, domain.id, days], queryFn: () => api.get<BingSearch>(`/projects/${pid}/seo/domains/${domain.id}/search/bing?days=${days}`) });
-  const [site, setSite] = useState(domain.bing_site_url ?? "");
-  const save = useMutation({ mutationFn: () => api.patch(`/projects/${pid}/domains/${domain.id}`, { bing_site_url: site }), onSuccess: () => qc.invalidateQueries({ queryKey: ["domains"] }) });
+  const { data } = useQuery({ queryKey: ["bing", pid, domain.id, days], queryFn: () => api.get<BingSearch>(`/brands/${pid}/seo/domains/${domain.id}/search/bing?days=${days}`) });
   if (!data) return null;
+  const rows = [
+    ...(data.top_queries ?? []).map(row => ({ ...row, type: "Query" })),
+    ...(data.top_pages ?? []).map(row => ({ ...row, type: "Page" })),
+  ].filter(row => row.key.toLowerCase().includes(filter.toLowerCase()));
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -438,11 +441,8 @@ function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Do
       </div>
         {!data.available ? (
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">{data.reason}. <Link className="text-primary underline" to="/integrations">Add the Bing Webmaster Tools API key</Link>, set the verified site URL below, then use <b>Run jobs</b> on the Overview page.</p>
-            <div className="flex gap-2 items-end">
-              <div className="flex-1"><div className="text-xs text-muted-foreground mb-1">Bing site URL for {domain.hostname} (exactly as verified in Bing Webmaster Tools)</div><Input value={site} onChange={(e) => setSite(e.target.value)} placeholder="https://example.com" /></div>
-              <Button onClick={() => save.mutate()} disabled={save.isPending}>Save</Button>
-            </div>
+            <p className="text-sm text-muted-foreground">{data.reason}. <Link className="text-primary underline" to="/integrations">Manage the Bing connection and verified site URL in Integrations</Link>, then use <b>Run</b> in the sidebar.</p>
+
           </div>
         ) : (
           <>
@@ -451,10 +451,13 @@ function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Do
               <Metric className={BORDERLESS_METRIC} label="Bing impressions" value={fmtInt(data.totals?.impressions)} source={`last ${days} days`} />
               <Metric className={BORDERLESS_METRIC} label="Bing CTR" value={fmtPct(data.totals?.ctr)} />
             </div>
+            <RowSelection rows={rows} rowKey={r => JSON.stringify([r.type, r.key])}>
+            <CsvExportButton filename={`${domain.hostname}-bing-search-performance.csv`} rows={rows} columns={BING_EXPORT_CSV_COLUMNS} />
             <div className="grid lg:grid-cols-2 gap-4">
-              <BingRows title="Top Bing queries" rows={(data.top_queries ?? []).filter((row) => !filter || row.key.toLowerCase().includes(filter.toLowerCase()))} />
-              <BingRows title="Top Bing pages" rows={(data.top_pages ?? []).filter((row) => !filter || row.key.toLowerCase().includes(filter.toLowerCase()))} />
+              <BingRows title="Top Bing queries" rows={rows.filter(row => row.type === "Query")} />
+              <BingRows title="Top Bing pages" rows={rows.filter(row => row.type === "Page")} />
             </div>
+            </RowSelection>
             {data.aggregate_window && <p className="text-xs text-muted-foreground">{data.aggregate_window.note}{data.aggregate_window.as_of ? ` Stamped ${data.aggregate_window.as_of}.` : ""}</p>}
           </>
         )}
@@ -476,8 +479,8 @@ function BingRows({ title, rows }: { title: string; rows: BingRow[] }) {
     <div>
       <div className="mb-2 text-xs font-medium text-muted-foreground">{title}</div>
       <Table containerClassName="rounded-none border-0">
-        <THead><TR><TH /><TH className="text-right">Clicks</TH><TH className="text-right">Impr.</TH><TH className="text-right">Pos.</TH></TR></THead>
-        <TBody>{paged.items.map((r, i) => <TR key={i}><TD className="max-w-xs truncate text-xs">{r.key}</TD><TD className="text-right tabular-nums">{fmtInt(r.clicks)}</TD><TD className="text-right tabular-nums">{fmtInt(r.impressions)}</TD><TD className="text-right tabular-nums">{fmtNum(r.position)}</TD></TR>)}</TBody>
+        <THead><TR><TH className="w-10"><SelectAllRows rows={rows} /></TH><TH /><TH className="text-right">Clicks</TH><TH className="text-right">Impr.</TH><TH className="text-right">Pos.</TH></TR></THead>
+        <TBody>{paged.items.map((r, i) => <TR key={i}><TD><SelectRow row={r} /></TD><TD className="max-w-xs truncate text-xs">{r.key}</TD><TD className="text-right tabular-nums">{fmtInt(r.clicks)}</TD><TD className="text-right tabular-nums">{fmtInt(r.impressions)}</TD><TD className="text-right tabular-nums">{fmtNum(r.position)}</TD></TR>)}</TBody>
       </Table>
       <Pagination state={paged} label="rows" />
     </div>
@@ -500,8 +503,8 @@ function RowTable({ rows, keyField, secondary }: { rows: Row[]; keyField: "query
   return (
     <div>
         <Table containerClassName="rounded-none border-0">
-          <THead><TR><TH>{keyField}</TH>{secondary && <TH>page</TH>}<TH className="text-right">Clicks</TH><TH className="text-right">Impr.</TH><TH className="text-right">CTR</TH><TH className="text-right">Pos.</TH></TR></THead>
-          <TBody>{paged.items.map((r, i) => <TR key={i}><TD className="max-w-xs truncate text-xs">{r[keyField]}</TD>{secondary && <TD className="max-w-xs truncate text-xs text-muted-foreground">{r.page}</TD>}<TD className="text-right tabular-nums">{fmtInt(r.clicks)}</TD><TD className="text-right tabular-nums">{fmtInt(r.impressions)}</TD><TD className="text-right tabular-nums">{fmtPct(r.ctr)}</TD><TD className="text-right tabular-nums">{fmtNum(r.position)}</TD></TR>)}</TBody>
+          <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>{keyField}</TH>{secondary && <TH>page</TH>}<TH className="text-right">Clicks</TH><TH className="text-right">Impr.</TH><TH className="text-right">CTR</TH><TH className="text-right">Pos.</TH></TR></THead>
+          <TBody>{paged.items.map((r, i) => <TR key={i}><TD><SelectRow row={r} /></TD><TD className="max-w-xs truncate text-xs">{r[keyField]}</TD>{secondary && <TD className="max-w-xs truncate text-xs text-muted-foreground">{r.page}</TD>}<TD className="text-right tabular-nums">{fmtInt(r.clicks)}</TD><TD className="text-right tabular-nums">{fmtInt(r.impressions)}</TD><TD className="text-right tabular-nums">{fmtPct(r.ctr)}</TD><TD className="text-right tabular-nums">{fmtNum(r.position)}</TD></TR>)}</TBody>
         </Table>
       <Pagination state={paged} label={keyField === "query" ? "queries" : "pages"} />
     </div>
@@ -509,7 +512,7 @@ function RowTable({ rows, keyField, secondary }: { rows: Row[]; keyField: "query
 }
 
 function PerformanceTab({ pid, domain }: { pid: string; domain: Domain }) {
-  const { data, isLoading } = useQuery({ queryKey: ["perf", pid, domain.id], queryFn: () => api.get<Perf[]>(`/projects/${pid}/seo/domains/${domain.id}/performance`) });
+  const { data, isLoading } = useQuery({ queryKey: ["perf", pid, domain.id], queryFn: () => api.get<Perf[]>(`/brands/${pid}/seo/domains/${domain.id}/performance`) });
   const [filter, setFilter] = useState({ q: "", type: "", strategy: "" });
   const filtered = useMemo(() => (data ?? []).filter((row) =>
     (!filter.q || row.url.toLowerCase().includes(filter.q.toLowerCase()))
@@ -533,9 +536,9 @@ function PerformanceTab({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "measured", label: "Measured", value: (row) => row.observed_at },
   ];
   if (isLoading) return <Loading />;
-  if (!data?.length) return <EmptyState title="No performance measurements yet">Use <b>Run jobs</b> on the Overview page to create the first measurement.</EmptyState>;
+  if (!data?.length) return <EmptyState title="No performance measurements yet">Use <b>Run</b> in the sidebar to create the first measurement.</EmptyState>;
   return (
-    <div>
+    <RowSelection rows={filtered} rowKey={r => r.id}><div>
     <div className="mb-3 flex flex-wrap gap-2">
       <Select className="w-36" value={filter.type} onChange={(e) => setFilter({ ...filter, type: e.target.value })}><option value="">All types</option>{types.map((type) => <option key={type}>{type}</option>)}</Select>
       <Select className="w-44" value={filter.strategy} onChange={(e) => setFilter({ ...filter, strategy: e.target.value })}><option value="">All strategies</option>{strategies.map((strategy) => <option key={strategy}>{strategy}</option>)}</Select>
@@ -543,11 +546,11 @@ function PerformanceTab({ pid, domain }: { pid: string; domain: Domain }) {
       <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-page-performance.csv`} rows={filtered} columns={columns} /></div>
     </div>
     <Table containerClassName="rounded-none border-0">
-      <THead><TR><TH>URL</TH><TH>Type</TH><TH>Strategy</TH><TH>Perf</TH><TH>SEO</TH><TH>A11y</TH><TH>LCP</TH><TH>CLS</TH><TH>INP/TBT</TH><TH>Top failing audits</TH><TH>Measured</TH></TR></THead>
-      <TBody>{paged.items.map((o) => <TR key={o.id}><TD className="max-w-xs truncate text-xs">{o.url}</TD><TD><Badge variant={o.measurement_type === "field" ? "info" : "muted"}>{o.measurement_type}</Badge></TD><TD className="text-xs">{o.strategy}</TD><TD className="tabular-nums font-medium">{o.scores.performance ?? o.scores.overall_category ?? "—"}</TD><TD className="tabular-nums">{o.scores.seo ?? "—"}</TD><TD className="tabular-nums">{o.scores.accessibility ?? "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.lcp_ms != null ? `${Math.round(o.metrics.lcp_ms)} ms` : "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.cls ?? "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.inp_ms ?? o.metrics.tbt_ms ?? "—"}</TD><TD className="text-xs max-w-sm">{o.audits.slice(0, 3).map((a) => a.title).join("; ")}</TD><TD className="text-xs whitespace-nowrap"><TimeAgo value={o.observed_at} /></TD></TR>)}</TBody>
+      <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>URL</TH><TH>Type</TH><TH>Strategy</TH><TH>Perf</TH><TH>SEO</TH><TH>A11y</TH><TH>LCP</TH><TH>CLS</TH><TH>INP/TBT</TH><TH>Top failing audits</TH><TH>Measured</TH></TR></THead>
+      <TBody>{paged.items.map((o) => <TR key={o.id}><TD><SelectRow row={o} /></TD><TD className="max-w-xs truncate text-xs">{o.url}</TD><TD><Badge variant={o.measurement_type === "field" ? "info" : "muted"}>{o.measurement_type}</Badge></TD><TD className="text-xs">{o.strategy}</TD><TD className="tabular-nums font-medium">{o.scores.performance ?? o.scores.overall_category ?? "—"}</TD><TD className="tabular-nums">{o.scores.seo ?? "—"}</TD><TD className="tabular-nums">{o.scores.accessibility ?? "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.lcp_ms != null ? `${Math.round(o.metrics.lcp_ms)} ms` : "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.cls ?? "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.inp_ms ?? o.metrics.tbt_ms ?? "—"}</TD><TD className="text-xs max-w-sm">{o.audits.slice(0, 3).map((a) => a.title).join("; ")}</TD><TD className="text-xs whitespace-nowrap"><TimeAgo value={o.observed_at} /></TD></TR>)}</TBody>
     </Table>
     <Pagination state={paged} label="measurements" />
-    </div>
+    </div></RowSelection>
   );
 }
 
@@ -562,7 +565,7 @@ interface Backlinks {
 }
 
 function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
-  const { data, isLoading } = useQuery({ queryKey: ["backlinks", pid, domain.id], queryFn: () => api.get<Backlinks>(`/projects/${pid}/seo/domains/${domain.id}/backlinks`), refetchInterval: 30000 });
+  const { data, isLoading } = useQuery({ queryKey: ["backlinks", pid, domain.id], queryFn: () => api.get<Backlinks>(`/brands/${pid}/seo/domains/${domain.id}/backlinks`), refetchInterval: 30000 });
   const { view: viewParam } = useParams<{ view?: string }>();
   const view = viewParam === "links" ? "links" : "domains";
   const [domainFilter, setDomainFilter] = useState({ q: "", status: "" });
@@ -586,7 +589,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
     return (
       <EmptyState title="No backlink data yet">
         {data?.connected_provider
-          ? <>Connected to <b>{data.connected_provider}</b>. Use <b>Run jobs</b> on the Overview page to fetch referring domains.</>
+          ? <>Connected to <b>{data.connected_provider}</b>. Use <b>Run</b> in the sidebar to fetch referring domains.</>
           : <>Connect a provider under <Link className="text-primary underline" to="/integrations">Integrations → Backlinks</Link> (DataForSEO, Ahrefs, Semrush, or any JSON endpoint), then sync.</>}
       </EmptyState>
     );
@@ -622,7 +625,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
       </nav>
       {view === "links" && <BacklinkLinks pid={pid} domain={domain} />}
       {view === "domains" && (
-      <div>
+      <RowSelection rows={filteredDomains} rowKey={r => r.referring_domain}><div>
         <div className="mb-3 flex flex-wrap gap-2">
           <Select className="w-36" value={domainFilter.status} onChange={(e) => setDomainFilter({ ...domainFilter, status: e.target.value })}><option value="">All domains</option><option value="new">New</option><option value="existing">Existing</option></Select>
           <SearchBox className="w-[32rem]" placeholder="Filter by domain…" value={domainFilter.q} onSearch={(v) => setDomainFilter({ ...domainFilter, q: v })} />
@@ -630,9 +633,9 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
           <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-referring-domains.csv`} rows={filteredDomains} columns={domainColumns} /></div>
         </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH>Domain</TH><TH className="text-right">Links</TH><TH className="text-right">Dofollow</TH><TH className="text-right">Rating</TH><TH>First seen</TH><TH>Last seen</TH></TR></THead>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Domain</TH><TH className="text-right">Links</TH><TH className="text-right">Dofollow</TH><TH className="text-right">Rating</TH><TH>First seen</TH><TH>Last seen</TH></TR></THead>
             <TBody>{paged.items.map((d) => (
-              <TR key={d.referring_domain}>
+              <TR key={d.referring_domain}><TD><SelectRow row={d} /></TD>
                 <TD className="text-xs">
                   <a className="text-primary hover:underline" href={d.example_url ?? `https://${d.referring_domain}`} target="_blank" rel="noreferrer">{d.referring_domain}</a>
                   {d.is_new && <Badge variant="success" className="ml-1">new</Badge>}
@@ -648,7 +651,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
             </TBody>
           </Table>
           <Pagination state={paged} label="domains" />
-      </div>
+      </div></RowSelection>
       )}
     </div>
   );
@@ -670,13 +673,13 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
   if (follow) filters.set("dofollow", follow);
   const { data, isLoading } = useQuery({
     queryKey: ["backlink-links-flat", pid, domain.id, q, follow],
-    queryFn: () => api.get<Links>(`/projects/${pid}/seo/domains/${domain.id}/backlinks/links?${filters}`),
+    queryFn: () => api.get<Links>(`/brands/${pid}/seo/domains/${domain.id}/backlinks/links?${filters}`),
   });
   const paged = usePaged(data?.links);
   if (isLoading) return <Loading />;
   if (!data?.available) {
     return <EmptyState title="No individual links stored yet">
-      Referring domains are a cheaper call than the full link list. Use <b>Run jobs</b> on Overview — if your provider or
+      Referring domains are a cheaper call than the full link list. Use <b>Run</b> in the sidebar — if your provider or
       plan does not return individual links, the job logs say so and the domain view keeps working.
     </EmptyState>;
   }
@@ -693,7 +696,7 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "last_seen", label: "Last seen", value: (row) => row.last_seen },
   ];
   return (
-    <div className="space-y-4">
+    <RowSelection rows={data.links} rowKey={r => JSON.stringify(r)}><div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <Select className="w-44" value={follow} onChange={(e) => setFollow(e.target.value)}>
           <option value="">Follow + nofollow</option><option value="true">Dofollow only</option><option value="false">Nofollow only</option>
@@ -703,9 +706,9 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
         <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-backlinks.csv`} rows={data.links} columns={linkColumns} /></div>
       </div>
       <Table containerClassName="rounded-none border-0">
-        <THead><TR><TH>Linking page</TH><TH>Anchor</TH><TH>Target</TH><TH>Type</TH><TH className="text-right">DR</TH><TH>First seen</TH></TR></THead>
+        <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Linking page</TH><TH>Anchor</TH><TH>Target</TH><TH>Type</TH><TH className="text-right">DR</TH><TH>First seen</TH></TR></THead>
         <TBody>{paged.items.map((l, i) => (
-          <TR key={`${l.url_from}|${l.anchor}|${i}`} className="align-top">
+          <TR key={`${l.url_from}|${l.anchor}|${i}`} className="align-top"><TD><SelectRow row={l} /></TD>
             <TD className="max-w-sm">
               <div className="text-xs font-medium">{l.referring_domain}</div>
               {l.page_title && <div className="truncate text-xs text-muted-foreground" title={l.page_title}>{l.page_title}</div>}
@@ -726,7 +729,7 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
         </TBody>
       </Table>
       <Pagination state={paged} label="links" />
-    </div>
+    </div></RowSelection>
   );
 }
 
@@ -744,7 +747,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
   // One engine at a time: Google and Bing positions describe different result pages, so the API never pools them.
   // The engine picker lives in the page header; this reads the chosen value via the `engine` prop.
   const [filter, setFilter] = useState({ q: "", status: "" });
-  const { data, isLoading } = useQuery({ queryKey: ["rankings", pid, domain.id, engine], queryFn: () => api.get<Rankings>(`/projects/${pid}/seo/domains/${domain.id}/rankings${engine ? `?provider_key=${engine}` : ""}`), refetchInterval: 30000 });
+  const { data, isLoading } = useQuery({ queryKey: ["rankings", pid, domain.id, engine], queryFn: () => api.get<Rankings>(`/brands/${pid}/seo/domains/${domain.id}/rankings${engine ? `?provider_key=${engine}` : ""}`), refetchInterval: 30000 });
   const filtered = useMemo(() => (data?.keywords ?? []).filter((row) => {
     if (engine && row.engine !== engine) return false;
     if (filter.q && !row.text.toLowerCase().includes(filter.q.toLowerCase())) return false;
@@ -792,7 +795,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
           </CardContent>
         </Card>
       )}
-      <div>
+      <RowSelection rows={filtered} rowKey={r => JSON.stringify([r.id,r.engine])}><div>
         <div className="mb-3 flex flex-wrap gap-2">
           <Select className="w-36" value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}><option value="">All statuses</option><option value="ranking">Ranking</option><option value="absent">Absent</option><option value="top10">Top 10</option><option value="new">New</option><option value="lost">Lost</option></Select>
           <SearchBox className="w-[32rem]" placeholder="Filter keywords…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
@@ -800,9 +803,9 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
           <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-rankings.csv`} rows={filtered} columns={columns} /></div>
         </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH>Keyword</TH><TH>Engine</TH><TH className="text-right">Position</TH><TH>Change</TH><TH>Ranking URL</TH><TH>SERP features</TH></TR></THead>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Keyword</TH><TH>Engine</TH><TH className="text-right">Position</TH><TH>Change</TH><TH>Ranking URL</TH><TH>SERP features</TH></TR></THead>
             <TBody>{paged.items.map((k) => (
-              <TR key={`${k.id}-${k.engine}`}>
+              <TR key={`${k.id}-${k.engine}`}><TD><SelectRow row={k} /></TD>
                 <TD className="text-sm">{k.text}</TD>
                 <TD className="text-xs text-muted-foreground">{k.engine}</TD>
                 <TD className="text-right tabular-nums">{k.position ?? <span className="text-xs text-muted-foreground">absent</span>}</TD>
@@ -818,7 +821,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
             </TBody>
           </Table>
           <Pagination state={paged} label="keywords" />
-      </div>
+      </div></RowSelection>
     </div>
   );
 }
@@ -843,17 +846,17 @@ function HistoryTab({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "critical", label: "Critical findings", value: (run) => run.findings_count.critical ?? 0 },
     { key: "warnings", label: "Warnings", value: (run) => run.findings_count.warning ?? 0 },
   ];
-  const { data: cmp } = useQuery({ queryKey: ["compare", ra, rb], queryFn: () => api.get<{ pages_added: string[]; pages_removed: string[]; pages_changed: { url: string; changes: Record<string, { before: unknown; after: unknown }> }[]; findings_new: { code: string; url: string }[]; findings_resolved: { code: string; url: string }[]; score_delta: { overall: number } }>(`/projects/${pid}/seo/crawls/${ra}/compare/${rb}`), enabled: !!ra && !!rb && ra !== rb });
+  const { data: cmp } = useQuery({ queryKey: ["compare", ra, rb], queryFn: () => api.get<{ pages_added: string[]; pages_removed: string[]; pages_changed: { url: string; changes: Record<string, { before: unknown; after: unknown }> }[]; findings_new: { code: string; url: string }[]; findings_resolved: { code: string; url: string }[]; score_delta: { overall: number } }>(`/brands/${pid}/seo/crawls/${ra}/compare/${rb}`), enabled: !!ra && !!rb && ra !== rb });
   return (
-    <div className="space-y-4">
+    <RowSelection rows={filteredRuns} rowKey={r => r.id}><div className="space-y-4">
       <div className="flex flex-wrap gap-2">
         <Input type="number" min={0} max={10} className="w-32" placeholder="Min score" value={filter.minScore} onChange={(e) => setFilter({ ...filter, minScore: e.target.value })} />
         <SearchBox className="w-[32rem]" placeholder="Filter by crawl date…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
         <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-crawl-history.csv`} rows={filteredRuns} columns={columns} /></div>
       </div>
       <Table containerClassName="rounded-none border-0">
-        <THead><TR><TH>Crawl</TH><TH>URLs</TH><TH>HTML</TH><TH>Overall</TH><TH>Critical</TH><TH>Warnings</TH></TR></THead>
-        <TBody>{pagedRuns.items.map((r) => <TR key={r.id}><TD className="text-xs"><TimeAgo value={r.finished_at} /></TD><TD>{r.total_urls}</TD><TD>{r.html_pages}</TD><TD>{r.quality_scores.overall?.score}</TD><TD>{r.findings_count.critical ?? 0}</TD><TD>{r.findings_count.warning ?? 0}</TD></TR>)}</TBody>
+        <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Crawl</TH><TH>URLs</TH><TH>HTML</TH><TH>Overall</TH><TH>Critical</TH><TH>Warnings</TH></TR></THead>
+        <TBody>{pagedRuns.items.map((r) => <TR key={r.id}><TD><SelectRow row={r} /></TD><TD className="text-xs"><TimeAgo value={r.finished_at} /></TD><TD>{r.total_urls}</TD><TD>{r.html_pages}</TD><TD>{r.quality_scores.overall?.score}</TD><TD>{r.findings_count.critical ?? 0}</TD><TD>{r.findings_count.warning ?? 0}</TD></TR>)}</TBody>
       </Table>
       <Pagination state={pagedRuns} label="crawls" />
       {finished.length >= 2 && (
@@ -879,6 +882,6 @@ function HistoryTab({ pid, domain }: { pid: string; domain: Domain }) {
           </CardContent>
         </Card>
       )}
-    </div>
+    </div></RowSelection>
   );
 }

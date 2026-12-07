@@ -1,4 +1,4 @@
-"""Weekly digest: one notification per project member summarising what changed and what to do next.
+"""Weekly digest: one notification per brand member summarising what changed and what to do next.
 
 Pull is how tools get forgotten; this pushes. Everything here reads existing normalized data — no new collection.
 """
@@ -12,12 +12,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
-from app.models import BrandMention, CompetitorObservation, PlanItem, Project
-from app.services.notify import notify_project
+from app.models import BrandMention, CompetitorObservation, PlanItem, Brand
+from app.services.notify import notify_brand
 
 
-def build_digest(db: Session, project: Project) -> dict[str, Any]:
-    pid = project.id
+def build_digest(db: Session, brand: Brand) -> dict[str, Any]:
+    pid = brand.id
     now = datetime.now(UTC)
     week_ago = now - timedelta(days=7)
     domains = D.primary_domains(db, pid)
@@ -39,15 +39,15 @@ def build_digest(db: Session, project: Project) -> dict[str, Any]:
     geo = D.visibility_summary(db, pid, runs[0]) if runs else None
     geo_prev = D.visibility_summary(db, pid, runs[1]) if len(runs) > 1 else None
 
-    items = db.scalars(select(PlanItem).where(PlanItem.project_id == pid)).all()
+    items = db.scalars(select(PlanItem).where(PlanItem.brand_id == pid)).all()
     open_fix = [i for i in items if i.section in ("fix", "setup", "business") and i.status in ("todo", "in_progress")]
     due_routines = [i for i in items if i.section == "routine" and i.status != "skipped"
                     and (i.next_due_at is None or i.next_due_at <= now)]
     top = sorted(open_fix, key=lambda i: -i.priority)[:3]
     new_mentions = db.scalar(select(func.count()).select_from(BrandMention)
-                             .where(BrandMention.project_id == pid, BrandMention.collected_at >= week_ago)) or 0
+                             .where(BrandMention.brand_id == pid, BrandMention.collected_at >= week_ago)) or 0
     comp_changes = db.scalar(select(func.count()).select_from(CompetitorObservation)
-                             .where(CompetitorObservation.project_id == pid, CompetitorObservation.changed.is_(True),
+                             .where(CompetitorObservation.brand_id == pid, CompetitorObservation.changed.is_(True),
                                     CompetitorObservation.observed_at >= week_ago)) or 0
     return {
         "search": search, "geo": geo, "geo_prev": geo_prev,
@@ -65,8 +65,8 @@ def _fmt_delta(now: int, prev: int) -> str:
     return f"{now:,} ({arrow}{abs(pct)}% WoW)"
 
 
-def digest_text(project: Project, d: dict[str, Any]) -> str:
-    lines = [f"Weekly growth summary for {getattr(project, 'brand_name', project.name)}", ""]
+def digest_text(brand: Brand, d: dict[str, Any]) -> str:
+    lines = [f"Weekly growth summary for {getattr(brand, 'brand_name', brand.name)}", ""]
     if d["search"]:
         s = d["search"]
         lines += [f"Search clicks: {_fmt_delta(s['clicks'], s['clicks_prev'])}",
@@ -87,16 +87,16 @@ def digest_text(project: Project, d: dict[str, Any]) -> str:
 
 
 def send_weekly_digests(db: Session) -> dict[str, int]:
-    projects = db.scalars(select(Project)).all()
+    brands = db.scalars(select(Brand)).all()
     sent = 0
-    for p in projects:
+    for p in brands:
         if (p.settings or {}).get("digest_enabled") is False:
             continue
         d = build_digest(db, p)
         body = digest_text(p, d)
-        made = notify_project(db, p.id, kind="digest", severity="info", title=f"Weekly summary — {p.name}",
+        made = notify_brand(db, p.id, kind="digest", severity="info", title=f"Weekly summary — {p.name}",
                               body=body, link="/", data=d,
                               dedupe_key=f"digest:{p.id}:{datetime.now(UTC):%Y-W%V}")
         sent += made
     db.commit()
-    return {"projects": len(projects), "notifications": sent}
+    return {"brands": len(brands), "notifications": sent}

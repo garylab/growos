@@ -10,19 +10,19 @@ from sqlalchemy import desc, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_domain, get_project
+from app.api.deps import get_editable_domain, get_editable_brand, get_domain, get_brand
 from app.core.db import get_db
-from app.models import ActionRecord, AnalyticsEvent, Domain, OutcomeMeasurement, PlanItem, Project
+from app.models import ActionRecord, AnalyticsEvent, Domain, OutcomeMeasurement, PlanItem, Brand
 from app.models.growth import ACTION_STATUSES
 from app.schemas.growth import ActionIn, ActionOut, ActionUpdate, OutcomeOut
 from app.services.outcomes import measure_action
 
 # This router is the "Results" feature in the UI (menu item "Results", route /results). The model is named
 # ActionRecord and the API path is /actions for historical reasons; the two names refer to the same thing.
-router = APIRouter(prefix="/projects/{project_id}", tags=["actions"])
+router = APIRouter(prefix="/brands/{brand_id}", tags=["actions"])
 
 
-def _plan_items_for(db: Session, project_id, actions: list[ActionRecord]) -> dict:
+def _plan_items_for(db: Session, brand_id, actions: list[ActionRecord]) -> dict:
     """Resolve each action's current plan item, by id and — if the id was orphaned by a plan regeneration — by the
     stored plan_item_key. Returns {action_id: PlanItem}. This keeps a tracked result pointing at the live plan item
     even after the playbook rebuilds the plan, and lets the result read its target pages/keywords from one source."""
@@ -35,7 +35,7 @@ def _plan_items_for(db: Session, project_id, actions: list[ActionRecord]) -> dic
         conds.append(PlanItem.id.in_(ids))
     if keys:
         conds.append(PlanItem.key.in_(keys))
-    items = db.scalars(select(PlanItem).where(PlanItem.project_id == project_id, or_(*conds))).all()
+    items = db.scalars(select(PlanItem).where(PlanItem.brand_id == brand_id, or_(*conds))).all()
     by_id = {i.id: i for i in items}
     by_key = {i.key: i for i in items}
     out = {}
@@ -47,12 +47,12 @@ def _plan_items_for(db: Session, project_id, actions: list[ActionRecord]) -> dic
 
 
 @router.get("/actions", response_model=list[ActionOut])
-def list_actions(project: Project = Depends(get_project), status: str | None = None, db: Session = Depends(get_db)):
-    stmt = select(ActionRecord).where(ActionRecord.project_id == project.id).order_by(desc(ActionRecord.created_at))
+def list_actions(brand: Brand = Depends(get_brand), status: str | None = None, db: Session = Depends(get_db)):
+    stmt = select(ActionRecord).where(ActionRecord.brand_id == brand.id).order_by(desc(ActionRecord.created_at))
     if status:
         stmt = stmt.where(ActionRecord.status == status)
     actions = list(db.scalars(stmt).all())
-    plan = _plan_items_for(db, project.id, actions)
+    plan = _plan_items_for(db, brand.id, actions)
     # A linked result reads its target pages/keywords from the live plan item (single source of truth), so they
     # cannot drift from the plan; the stored snapshot is only the fallback for manual or orphaned results.
     out = []
@@ -68,13 +68,13 @@ def list_actions(project: Project = Depends(get_project), status: str | None = N
 
 
 @router.get("/actions/linked")
-def linked_plan_items(project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def linked_plan_items(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     """Which checklist items already have a tracked result, so the plan can show it. Resolves by plan_item_id, and
     by plan_item_key when a regeneration orphaned the id, so the 'measuring' badge survives a plan rebuild."""
     actions = list(db.scalars(select(ActionRecord).where(
-        ActionRecord.project_id == project.id,
+        ActionRecord.brand_id == brand.id,
         or_(ActionRecord.plan_item_id.isnot(None), ActionRecord.plan_item_key.isnot(None)))).all())
-    plan = _plan_items_for(db, project.id, actions)
+    plan = _plan_items_for(db, brand.id, actions)
     out = {}
     for a in actions:
         pi = plan.get(a.id)
@@ -84,13 +84,13 @@ def linked_plan_items(project: Project = Depends(get_project), db: Session = Dep
 
 
 @router.post("/actions", response_model=ActionOut, status_code=201)
-def create_action(body: ActionIn, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def create_action(body: ActionIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
     if body.status not in ACTION_STATUSES:
         raise HTTPException(400, f"status must be one of {ACTION_STATUSES}")
-    a = ActionRecord(project_id=project.id, **body.model_dump())
+    a = ActionRecord(brand_id=brand.id, **body.model_dump())
     if a.plan_item_id:  # record the stable key so the link survives plan regeneration
         pi = db.get(PlanItem, a.plan_item_id)
-        if pi is not None and pi.project_id == project.id:
+        if pi is not None and pi.brand_id == brand.id:
             a.plan_item_key = pi.key
     if a.status == "in_progress":
         a.started_at = datetime.now(UTC)
@@ -101,9 +101,9 @@ def create_action(body: ActionIn, project: Project = Depends(get_project), db: S
 
 
 @router.patch("/actions/{action_id}", response_model=ActionOut)
-def update_action(action_id: uuid.UUID, body: ActionUpdate, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
     a = db.get(ActionRecord, action_id)
-    if a is None or a.project_id != project.id:
+    if a is None or a.brand_id != brand.id:
         raise HTTPException(404, "Action not found")
     data = body.model_dump(exclude_unset=True)
     if "status" in data:
@@ -121,33 +121,33 @@ def update_action(action_id: uuid.UUID, body: ActionUpdate, project: Project = D
 
 
 @router.delete("/actions/{action_id}", status_code=204)
-def delete_action(action_id: uuid.UUID, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def delete_action(action_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
     a = db.get(ActionRecord, action_id)
-    if a is None or a.project_id != project.id:
+    if a is None or a.brand_id != brand.id:
         raise HTTPException(404, "Action not found")
     db.delete(a)
     db.commit()
 
 
 @router.post("/actions/{action_id}/measure", response_model=list[OutcomeOut])
-def measure(action_id: uuid.UUID, window_days: int = Query(28, ge=7, le=90), project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def measure(action_id: uuid.UUID, window_days: int = Query(28, ge=7, le=90), brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
     a = db.get(ActionRecord, action_id)
-    if a is None or a.project_id != project.id:
+    if a is None or a.brand_id != brand.id:
         raise HTTPException(404, "Action not found")
     # Measure against the live plan item's targets when linked, and refresh the stored snapshot so it stays current.
-    pi = _plan_items_for(db, project.id, [a]).get(a.id)
+    pi = _plan_items_for(db, brand.id, [a]).get(a.id)
     if pi is not None:
         a.target_urls, a.target_keywords = pi.target_urls, pi.target_keywords
     return measure_action(db, a, window_days)
 
 
 @router.get("/actions/{action_id}/outcomes", response_model=list[OutcomeOut])
-def outcomes(action_id: uuid.UUID, project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def outcomes(action_id: uuid.UUID, brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     return db.scalars(select(OutcomeMeasurement).where(OutcomeMeasurement.action_id == action_id).order_by(desc(OutcomeMeasurement.measured_at))).all()
 
 
 @router.post("/domains/{domain_id}/analytics/import")
-async def import_analytics(domain: Domain = Depends(get_domain), file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def import_analytics(domain: Domain = Depends(get_editable_domain), file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Import daily landing-page analytics as CSV with columns: date, landing_page, sessions, conversions[, users, revenue, source, medium]."""
     raw = (await file.read()).decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))
@@ -158,7 +158,7 @@ async def import_analytics(domain: Domain = Depends(get_domain), file: UploadFil
     for r in reader:
         r = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
         try:
-            rows.append({"project_id": domain.project_id, "domain_id": domain.id, "provider_key": "csv_import",
+            rows.append({"brand_id": domain.brand_id, "domain_id": domain.id, "provider_key": "csv_import",
                          "date": date.fromisoformat(r["date"][:10]), "landing_page": r["landing_page"][:2000],
                          "source": r.get("source", "")[:120], "medium": r.get("medium", "")[:120],
                          "sessions": int(float(r.get("sessions") or 0)), "users": int(float(r.get("users") or 0)),

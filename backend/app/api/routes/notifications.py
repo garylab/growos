@@ -15,7 +15,7 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 
 def _out(n: Notification) -> dict:
-    return {"id": str(n.id), "project_id": str(n.project_id) if n.project_id else None, "kind": n.kind,
+    return {"id": str(n.id), "brand_id": str(n.brand_id) if n.brand_id else None, "kind": n.kind,
             "severity": n.severity, "title": n.title, "body": n.body, "link": n.link, "data": n.data,
             "created_at": n.created_at, "read_at": n.read_at}
 

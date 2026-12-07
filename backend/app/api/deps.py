@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import hash_token
-from app.models import Domain, Project, ProjectMember, User, UserSession
+from app.models import Domain, Brand, BrandMember, User, UserSession
 
 
 @dataclass
@@ -63,47 +63,61 @@ def require_admin(principal: Principal = Depends(get_principal)) -> Principal:
     return principal
 
 
-def member_role(db: Session, project_id: uuid.UUID, user_id: uuid.UUID) -> str | None:
-    return db.scalar(select(ProjectMember.role).where(ProjectMember.project_id == project_id,
-                                                      ProjectMember.user_id == user_id))
+def member_role(db: Session, brand_id: uuid.UUID, user_id: uuid.UUID) -> str | None:
+    return db.scalar(select(BrandMember.role).where(BrandMember.brand_id == brand_id,
+                                                      BrandMember.user_id == user_id))
 
 
-def visible_projects(db: Session, principal: Principal) -> list[Project]:
-    stmt = select(Project).order_by(Project.created_at)
+def visible_brands(db: Session, principal: Principal) -> list[Brand]:
+    stmt = select(Brand).order_by(Brand.created_at)
     if principal.is_admin:
         return list(db.scalars(stmt).all())
-    ids = db.scalars(select(ProjectMember.project_id).where(ProjectMember.user_id == principal.id)).all()
-    return list(db.scalars(stmt.where(Project.id.in_(ids))).all()) if ids else []
+    ids = db.scalars(select(BrandMember.brand_id).where(BrandMember.user_id == principal.id)).all()
+    return list(db.scalars(stmt.where(Brand.id.in_(ids))).all()) if ids else []
 
 
-def get_project(project_id: uuid.UUID, db: Session = Depends(get_db),
-                principal: Principal = Depends(get_principal)) -> Project:
-    project = db.get(Project, project_id)
-    if project is None:
+def get_brand(brand_id: uuid.UUID, db: Session = Depends(get_db),
+                principal: Principal = Depends(get_principal)) -> Brand:
+    brand = db.get(Brand, brand_id)
+    if brand is None:
         raise HTTPException(404, "Brand not found")
-    if principal.is_admin or (principal.id and member_role(db, project.id, principal.id)):
-        return project
+    if principal.is_admin or (principal.id and member_role(db, brand.id, principal.id)):
+        return brand
     raise HTTPException(403, "You are not a member of this brand")
 
 
-def get_editable_project(project_id: uuid.UUID, db: Session = Depends(get_db),
-                         principal: Principal = Depends(get_principal)) -> Project:
-    """Same as get_project but blocks viewers from making changes."""
-    project = get_project(project_id, db, principal)
+def get_editable_brand(brand_id: uuid.UUID, db: Session = Depends(get_db),
+                         principal: Principal = Depends(get_principal)) -> Brand:
+    """Same as get_brand but blocks viewers from making changes."""
+    brand = get_brand(brand_id, db, principal)
     if not principal.is_admin:
-        role = member_role(db, project.id, principal.id) if principal.id else None
+        role = member_role(db, brand.id, principal.id) if principal.id else None
         if role == "viewer":
             raise HTTPException(403, "Your role for this brand is read-only")
-    return project
+    return brand
 
 
-def get_domain(project_id: uuid.UUID, domain_id: uuid.UUID, db: Session = Depends(get_db),
+def get_domain(brand_id: uuid.UUID, domain_id: uuid.UUID, db: Session = Depends(get_db),
                principal: Principal = Depends(get_principal)) -> Domain:
-    get_project(project_id, db, principal)
+    get_brand(brand_id, db, principal)
     domain = db.get(Domain, domain_id)
-    if domain is None or domain.project_id != project_id:
+    if domain is None or domain.brand_id != brand_id:
         raise HTTPException(404, "Domain not found")
     return domain
+
+
+def get_editable_domain(brand_id: uuid.UUID, domain_id: uuid.UUID, db: Session = Depends(get_db),
+                        principal: Principal = Depends(get_principal)) -> Domain:
+    get_editable_brand(brand_id, db, principal)
+    return get_domain(brand_id, domain_id, db, principal)
+
+
+def get_admin_brand(brand_id: uuid.UUID, db: Session = Depends(get_db),
+                      principal: Principal = Depends(get_principal)) -> Brand:
+    brand = get_brand(brand_id, db, principal)
+    if not principal.is_admin and member_role(db, brand.id, principal.id) != "owner":
+        raise HTTPException(403, "Brand administrator access required")
+    return brand
 
 
 def client_ip(request: Request) -> str:

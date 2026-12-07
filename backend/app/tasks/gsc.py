@@ -7,9 +7,10 @@ from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert
 
+from app.adapters.search_performance import clamp_search_row
 from app.adapters.search_performance.gsc import default_window
 from app.models import Domain, SearchObservation
-from app.services.providers import get_adapter, record_usage
+from app.services.providers import website_adapter, record_usage
 from app.tasks.context import TaskContext
 from app.tasks.registry import task
 
@@ -20,8 +21,8 @@ def sync_search_console(ctx: TaskContext) -> dict[str, Any]:
     if domain is None:
         raise ValueError("Domain not found")
     if not domain.gsc_property:
-        raise ValueError("This domain has no Search Console property configured (set it under SEO Performance → Settings)")
-    adapter, conn = get_adapter(ctx.db, ctx.project_id, "google_search_console")
+        raise ValueError("This domain has no Search Console property configured (pick one under Integrations → Website data sources)")
+    adapter, conn = website_adapter(ctx.db, "google_search_console", domain.gsc_connection_id)
     days = int(ctx.params.get("days", 28))
     if ctx.params.get("start_date") and ctx.params.get("end_date"):
         start, end = date.fromisoformat(ctx.params["start_date"]), date.fromisoformat(ctx.params["end_date"])
@@ -47,8 +48,9 @@ def sync_search_console(ctx: TaskContext) -> dict[str, Any]:
             ctx.save_artifact("google_search_console", "searchanalytics", result.raw, meta=result.meta)
             rows = adapter.normalize(result)
             if rows:
-                values = [{"project_id": domain.project_id, "domain_id": domain.id, "job_id": ctx.job.id,
-                           "provider_key": "google_search_console", "property_uri": domain.gsc_property, **r} for r in rows]
+                values = [{"brand_id": domain.brand_id, "domain_id": domain.id, "job_id": ctx.job.id,
+                           "provider_key": "google_search_console", "property_uri": domain.gsc_property,
+                           **clamp_search_row(r)} for r in rows]
                 # Postgres binds at most 65535 parameters per statement; at 15 columns a single week of
                 # query+page data overruns that, so insert in batches well under the limit.
                 for i in range(0, len(values), 500):
@@ -58,7 +60,7 @@ def sync_search_console(ctx: TaskContext) -> dict[str, Any]:
                         "position": stmt.excluded.position, "collected_at": stmt.excluded.collected_at, "job_id": stmt.excluded.job_id})
                     ctx.db.execute(stmt)
                 total += len(rows)
-            record_usage(ctx.db, project_id=domain.project_id, provider_key="google_search_console", operation="searchanalytics.query",
+            record_usage(ctx.db, brand_id=domain.brand_id, provider_key="google_search_console", operation="searchanalytics.query",
                          job_id=ctx.job.id, connection_id=conn.id if conn else None)
             ctx.db.commit()
     return {"rows": total, "start_date": start.isoformat(), "end_date": end.isoformat(), "property": domain.gsc_property}

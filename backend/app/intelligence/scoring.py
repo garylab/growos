@@ -5,7 +5,7 @@ priority = impact (0..100) × confidence (0..1) × effort_factor(effort)
 - impact: estimated business impact, computed by each rule from evidence (e.g. potential extra clicks).
 - confidence: how certain we are the opportunity is real. First-party data (GSC) → high; repeated AI samples →
   depends on sample size; heuristics → lower.
-- effort: 1 (trivial change) … 5 (major project). effort_factor discounts hard work.
+- effort: 1 (trivial change) … 5 (major brand). effort_factor discounts hard work.
 Every opportunity stores the inputs so the score can be audited in the UI.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 EFFORT_FACTOR = {1: 1.0, 2: 0.9, 3: 0.75, 4: 0.6, 5: 0.45}
-EFFORT_LABELS = {1: "trivial (< 1 hour)", 2: "small (hours)", 3: "medium (days)", 4: "large (weeks)", 5: "major project"}
+EFFORT_LABELS = {1: "trivial (< 1 hour)", 2: "small (hours)", 3: "medium (days)", 4: "large (weeks)", 5: "major brand"}
 
 
 @dataclass

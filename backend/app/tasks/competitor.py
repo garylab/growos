@@ -29,7 +29,7 @@ def extract_text(html: str, url: str | None = None) -> tuple[str | None, str]:
 
 @task("watch_competitor_pages", "Fetch watched pages and detect content/pricing changes")
 def watch_competitor_pages(ctx: TaskContext) -> dict[str, Any]:
-    domains = ctx.db.scalars(select(Domain).where(Domain.project_id == ctx.project_id, Domain.is_active.is_(True))).all()
+    domains = ctx.db.scalars(select(Domain).where(Domain.brand_id == ctx.brand_id, Domain.is_active.is_(True))).all()
     targets = [(d, u) for d in domains for u in (d.watch_urls or [])]
     if ctx.params.get("include_home"):
         targets += [(d, d.base_url) for d in domains if d.role == "competitor"]
@@ -45,10 +45,10 @@ def watch_competitor_pages(ctx: TaskContext) -> dict[str, Any]:
         content_hash = hashlib.sha256(text.encode()).hexdigest()
         artifact = ctx.save_artifact("safe_fetch", "watched_page", resp.content, content_type=resp.headers.get("content-type", "text/html"),
                                      meta={"url": url, "status": resp.status_code, "final_url": resp.final_url}, ext="html")
-        prev = ctx.db.scalar(select(CompetitorObservation).where(CompetitorObservation.project_id == ctx.project_id,
+        prev = ctx.db.scalar(select(CompetitorObservation).where(CompetitorObservation.brand_id == ctx.brand_id,
                                                                  CompetitorObservation.url == url)
                              .order_by(CompetitorObservation.observed_at.desc()).limit(1))
-        obs = CompetitorObservation(project_id=ctx.project_id, competitor_id=domain.competitor_id, domain_id=domain.id,
+        obs = CompetitorObservation(brand_id=ctx.brand_id, competitor_id=domain.competitor_id, domain_id=domain.id,
                                     job_id=ctx.job.id, artifact_id=artifact.id, url=url, status_code=resp.status_code,
                                     content_hash=content_hash, title=title, text_length=len(text),
                                     previous_observation_id=prev.id if prev else None)

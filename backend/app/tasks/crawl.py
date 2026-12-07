@@ -20,9 +20,9 @@ def crawl_domain(ctx: TaskContext) -> dict[str, Any]:
     domain = ctx.db.get(Domain, uuid.UUID(ctx.params["domain_id"]))
     if domain is None:
         raise ValueError("Domain not found")
-    adapter, conn = get_adapter(ctx.db, ctx.project_id, "siteone")
+    adapter, conn = get_adapter(ctx.db, ctx.brand_id, "siteone")
     request = {"url": domain.base_url, **{k: v for k, v in ctx.params.items() if k in ("max_urls", "max_depth", "max_reqs_per_sec", "workers", "timeout", "ignore_robots_txt")}}
-    run = CrawlRun(project_id=domain.project_id, domain_id=domain.id, job_id=ctx.job.id, provider_key="siteone",
+    run = CrawlRun(brand_id=domain.brand_id, domain_id=domain.id, job_id=ctx.job.id, provider_key="siteone",
                    config={k: v for k, v in request.items()}, started_at=datetime.now(UTC))
     ctx.db.add(run)
     ctx.db.commit()
@@ -43,7 +43,7 @@ def crawl_domain(ctx: TaskContext) -> dict[str, Any]:
 
     page_ids: dict[str, uuid.UUID] = {}
     for p in normalized.pages:
-        snap = PageSnapshot(crawl_run_id=run.id, project_id=domain.project_id, domain_id=domain.id, url=p.url, path=p.path,
+        snap = PageSnapshot(crawl_run_id=run.id, brand_id=domain.brand_id, domain_id=domain.id, url=p.url, path=p.path,
                             status_code=p.status_code, content_type=p.content_type, response_time_ms=p.response_time_ms,
                             size_bytes=p.size_bytes, title=p.title, meta_description=p.meta_description, h1=p.h1,
                             indexing=p.indexing, robots_index=p.robots_index, denied_by_robots_txt=p.denied_by_robots_txt,
@@ -56,7 +56,7 @@ def crawl_domain(ctx: TaskContext) -> dict[str, Any]:
     counts: Counter[str] = Counter()
     for f in normalized.findings:
         counts[f.severity] += 1
-        ctx.db.add(AuditFinding(crawl_run_id=run.id, project_id=domain.project_id, domain_id=domain.id,
+        ctx.db.add(AuditFinding(crawl_run_id=run.id, brand_id=domain.brand_id, domain_id=domain.id,
                                 page_snapshot_id=page_ids.get(f.url or ""), url=f.url, code=f.code, category=f.category,
                                 severity=f.severity, message=f.message, details=f.details))
     run.artifact_id = artifact.id
@@ -79,7 +79,7 @@ def crawl_domain(ctx: TaskContext) -> dict[str, Any]:
     run.stats = {**(run.stats or {}), "ai_crawlers": ai_crawlers}
     ctx.db.commit()
 
-    record_usage(ctx.db, project_id=domain.project_id, provider_key="siteone", operation="crawl", job_id=ctx.job.id,
+    record_usage(ctx.db, brand_id=domain.brand_id, provider_key="siteone", operation="crawl", job_id=ctx.job.id,
                  units=normalized.total_urls, unit_type="urls", connection_id=conn.id if conn else None)
     ctx.db.commit()
     ctx.progress(100, "Done")
@@ -116,7 +116,7 @@ def _collect_signals(ctx: TaskContext, domain: Domain, run_id: uuid.UUID) -> int
             targets.append(p)
     # Client-rendered pages arrive as empty shells, so the signals below would all read as missing. If an Extract
     # connection exists, those pages (and only those) are re-fetched through it, up to its own page ceiling.
-    renderer, budget = get_renderer(ctx.db, ctx.project_id)
+    renderer, budget = get_renderer(ctx.db, ctx.brand_id)
     checked = 0
     rendered = 0
     for p in targets[:SIGNAL_PAGE_LIMIT]:
@@ -141,7 +141,7 @@ def _collect_signals(ctx: TaskContext, domain: Domain, run_id: uuid.UUID) -> int
                 p.robots_index = False
         ctx.db.commit()
     if rendered:
-        record_usage(ctx.db, project_id=ctx.project_id, provider_key=RENDER_PROVIDER, operation="render",
+        record_usage(ctx.db, brand_id=ctx.brand_id, provider_key=RENDER_PROVIDER, operation="render",
                      job_id=ctx.job.id, units=rendered)
         ctx.db.commit()
     return checked

@@ -1,61 +1,9 @@
-import { ArrowDown, ArrowRight, ChartNoAxesCombined, Database, ListChecks, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowRight } from "lucide-react";
 import { InfoHint } from "@/components/ui/info-hint";
+import { jobDetails as details, jobStages as stages, stageOf } from "@/lib/job-stages";
 import { cn } from "@/lib/utils";
 
 export interface CatalogItem { task_type: string; label: string; cost: "free" | "paid"; scope: string; default: boolean }
-
-// These are product workflow stages, not queue dependencies. Availability and cost classification come from
-// the catalog; a new task is still shown even before it receives a description here.
-const stages = [
-  { key: "collect", title: "Collect data", icon: Database },
-  { key: "discover", title: "Discover", icon: Sparkles },
-  { key: "measure", title: "Measure visibility", icon: ChartNoAxesCombined },
-  { key: "plan", title: "Plan & track", icon: ListChecks },
-] as const;
-type Stage = typeof stages[number]["key"];
-interface JobDetail { stage: Stage; title: string; description: string; payment?: string }
-const details: Record<string, JobDetail> = {
-  crawl_domain: { stage: "collect", title: "Website crawl & SEO audit", description: "Find pages and technical SEO issues." },
-  measure_performance: { stage: "collect", title: "Page speed", description: "Measure performance with Lighthouse / PageSpeed." },
-  sync_search_console: { stage: "collect", title: "Google Search Console", description: "Import search clicks, impressions and queries." },
-  sync_bing_webmaster: { stage: "collect", title: "Bing Webmaster Tools", description: "Import search performance from Bing." },
-  sync_analytics: { stage: "collect", title: "Website analytics", description: "Import traffic and conversions from GA4." },
-  suggest_keywords: {
-    stage: "discover", title: "Suggest keywords", description: "Find search terms from your website and search data.",
-    payment: "May use AI input and output tokens to read your website and suggest more keywords when saved Search Console and crawl data are insufficient. Using the saved data itself costs no provider credits.",
-  },
-  suggest_competitors: {
-    stage: "discover", title: "Suggest competitors", description: "Find competitors from citations and your website.",
-    payment: "May use AI input and output tokens to identify competitors from your website when saved AI citations do not provide enough suggestions. Reusing saved citations costs no provider credits.",
-  },
-  suggest_prompts: {
-    stage: "discover", title: "Suggest AI prompts", description: "Turn target keywords into buyer questions.",
-    payment: "Uses search-provider credits to fetch People Also Ask questions for your target keywords. May also use AI input and output tokens to generate additional prompts from your website. Sampling the answers is a separate job.",
-  },
-  run_ai_visibility: {
-    stage: "measure", title: "AI visibility sampling", description: "Check brand mentions and citations in AI answers.",
-    payment: "Uses AI tokens for model API answers, or search-provider credits for supported AI search surfaces. Usage grows with active prompts, samples per prompt and the providers sampled; grounding or search calls may add charges.",
-  },
-  sync_rankings: {
-    stage: "measure", title: "Keyword rankings", description: "Check search positions for your target keywords.",
-    payment: "Uses search-provider credits to fetch results for each target keyword across connected ranking providers. Extra result pages or AI Overview requests may consume additional searches.",
-  },
-  sync_keyword_metrics: {
-    stage: "measure", title: "Keyword metrics", description: "Refresh search volume, difficulty and CPC.",
-    payment: "Uses keyword-data provider credits or API quota to look up metrics such as search volume, difficulty and cost per click for your target keywords. CPC is a reported metric; this job does not buy ads.",
-  },
-  sync_backlinks: {
-    stage: "measure", title: "Backlinks", description: "Refresh referring domains and incoming links.",
-    payment: "Uses backlink-provider credits or API quota to retrieve referring domains for each primary website. Providers that support individual backlink details receive an additional request for those links.",
-  },
-  monitor_brand_mentions: {
-    stage: "measure", title: "Brand mentions", description: "Find mentions of your brand and competitors.",
-    payment: "Connected paid sources may charge credits or usage fees to search for brand names, aliases and competitors. Public sources such as Hacker News and Bluesky do not themselves consume paid provider credits.",
-  },
-  build_growth_plan: { stage: "plan", title: "Rebuild growth plan", description: "Prioritize actions using the latest saved data." },
-  measure_outcomes: { stage: "plan", title: "Re-measure action results", description: "Compare action results against first-party data." },
-  snapshot_scorecard: { stage: "plan", title: "Scorecard snapshot", description: "Save today’s scores to track progress over time." },
-};
 
 interface WorkflowStageProps {
   stage: typeof stages[number]; index: number; jobs: CatalogItem[];
@@ -116,7 +64,7 @@ export function JobWorkflow({ items, checked, onChange, disabled }: {
   return <div role="region" aria-label="Job workflow" className="p-1">
     <ol className="grid gap-10 lg:grid-cols-4 lg:gap-8">
       {stages.map((stage, index) => <WorkflowStage key={stage.key} stage={stage} index={index}
-        jobs={items.filter((job) => (details[job.task_type]?.stage ?? "collect") === stage.key)}
+        jobs={items.filter((job) => stageOf(job.task_type) === stage.key)}
         checked={checked} onChange={onChange} disabled={disabled} />)}
     </ol>
   </div>;

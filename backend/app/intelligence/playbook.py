@@ -4,7 +4,7 @@ Three sections:
 - setup:   things to connect/define before the platform can help (Search Console, competitors, prompts …)
 - fix:     one-time website/content fixes with the affected pages listed (verified as resolved by the next crawl)
 - routine: recurring habits (weekly article, video, community, backlinks, monthly competitor review …) with concrete
-           placeholders (topics, outlines, targets) derived from the project's own data.
+           placeholders (topics, outlines, targets) derived from the brand's own data.
 Every item explains why it matters and what to do. Items are upserted by key so user status survives regeneration.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
 from app.intelligence.scoring import EFFORT_FACTOR, clamp, expected_ctr, priority_score
-from app.models import (ActionRecord, AIAnswerObservation, BrandMention, CollectionJob, PageSnapshot, PlanItem, Project,
+from app.models import (ActionRecord, AIAnswerObservation, BrandMention, CollectionJob, PageSnapshot, PlanItem, Brand,
                         PromptDefinition, SearchObservation)
 from app.services.providers import list_connections_for
 
@@ -76,9 +76,9 @@ def _seo_title_placeholder(query: str, brand: str) -> str:
 
 
 # =====================================================================================  SETUP
-def setup_items(db: Session, project: Project) -> list[Draft]:
+def setup_items(db: Session, brand: Brand) -> list[Draft]:
     out = []
-    domains = D.primary_domains(db, project.id)
+    domains = D.primary_domains(db, brand.id)
     if not domains:
         out.append(Draft("setup:website", "setup", "setup", "Add your website", "Nothing can be measured without the site to track.",
                          ["Settings → Websites → add your main domain"], impact=100, effort=1))
@@ -98,11 +98,11 @@ def setup_items(db: Session, project: Project) -> list[Draft]:
                          "Knowing which pages bring sessions but no sign-ups shows where sales are lost.",
                          ["Integrations → Google Analytics 4 → Connect with Google", "Actions & Results → Website analytics → set the property → Sync GA4"],
                          impact=70, effort=1))
-    if not D.competitors(db, project.id):
+    if not D.competitors(db, brand.id):
         out.append(Draft("setup:competitors", "setup", "setup", "Add 3-5 competitors",
                          "Competitor names are needed to see who AI assistants and communities recommend instead of you.",
                          ["Competitors → Add competitor (name, aliases, website, pricing page URL to watch)"], impact=80, effort=1))
-    if len(D.target_keywords(db, project.id)) < 5:
+    if len(D.target_keywords(db, brand.id)) < 5:
         sugg = []
         for d in domains:
             sugg += [q["query"] for q in D.gsc_top_queries(db, d.id, 90, 15)]
@@ -110,16 +110,16 @@ def setup_items(db: Session, project: Project) -> list[Draft]:
                          "Target keywords drive the content gap analysis and progress tracking.",
                          ["Settings → Target keywords → add the phrases customers use when they look for what you sell"],
                          impact=70, effort=1, suggestions={"keywords": list(dict.fromkeys(sugg))[:15]}))
-    prompts = db.scalars(select(PromptDefinition).where(PromptDefinition.project_id == project.id, PromptDefinition.is_active.is_(True))).all()
+    prompts = db.scalars(select(PromptDefinition).where(PromptDefinition.brand_id == brand.id, PromptDefinition.is_active.is_(True))).all()
     if len(prompts) < 5:
-        base = [k.text for k in D.target_keywords(db, project.id)][:5] or [project.name]
-        sugg = [f"What is the best tool for {k}?" for k in base[:3]] + [f"{project.brand_name} alternatives", f"Is {project.brand_name} worth it?",
-                                                                       f"How do I {base[0]}?" if base else f"How do I get started with {project.brand_name}?"]
+        base = [k.text for k in D.target_keywords(db, brand.id)][:5] or [brand.name]
+        sugg = [f"What is the best tool for {k}?" for k in base[:3]] + [f"{brand.brand_name} alternatives", f"Is {brand.brand_name} worth it?",
+                                                                       f"How do I {base[0]}?" if base else f"How do I get started with {brand.brand_name}?"]
         out.append(Draft("setup:prompts", "setup", "ai_visibility", "Add 10+ prompts customers ask AI assistants",
                          "AI answers are a growing acquisition channel; prompts are how we measure whether you appear in them.",
                          ["GEO AI Visibility → Add prompts (intent: commercial/comparison), 3 samples per run"],
                          impact=75, effort=1, suggestions={"prompts": sugg}))
-    if not list_connections_for(db, project.id, "ai"):
+    if not list_connections_for(db, brand.id, "ai"):
         out.append(Draft("setup:ai_provider", "setup", "ai_visibility", "Connect an AI provider (OpenAI or Gemini)",
                          "Needed to run AI visibility prompts and the AI analyst.", ["Integrations → OpenAI / Gemini → add API key"], impact=75, effort=1))
     return out
@@ -165,10 +165,10 @@ SITE_RULES = {
 }
 
 
-def fix_items(db: Session, project: Project) -> list[Draft]:
+def fix_items(db: Session, brand: Brand) -> list[Draft]:
     out = []
-    comps = [c.name for c in D.competitors(db, project.id)]
-    for domain in D.primary_domains(db, project.id):
+    comps = [c.name for c in D.competitors(db, brand.id)]
+    for domain in D.primary_domains(db, brand.id):
         run = D.latest_crawl_run(db, domain.id)
         if not run:
             continue
@@ -242,7 +242,7 @@ def fix_items(db: Session, project: Project) -> list[Draft]:
             for r in rows:
                 if 0 < r["position"] <= 10 and r["ctr"] < expected_ctr(r["position"]) * 0.5:
                     low.append({"query": r["query"], "page": r["page"], "impressions": r["impressions"], "clicks": r["clicks"], "ctr": round(r["ctr"], 4), "position": round(r["position"], 1),
-                                "title_placeholder": _seo_title_placeholder(r["query"], project.brand_name)})
+                                "title_placeholder": _seo_title_placeholder(r["query"], brand.brand_name)})
             if low:
                 out.append(Draft(f"fix:{domain.id}:low_ctr", "fix", "content", f"Rewrite titles & descriptions for {len(low)} search(es) with low click-through",
                                  "These pages already rank on page 1 but people choose other results; a better snippet is the cheapest traffic gain.",
@@ -254,13 +254,13 @@ def fix_items(db: Session, project: Project) -> list[Draft]:
                                  "Rankings at positions 8-20 are the easiest to improve: Google already considers the page relevant.",
                                  ["Add the query to the title/H1 and expand the section answering it", "Add 2-3 internal links from related pages", "Refresh the publish date"],
                                  impact=65, effort=3, suggestions={"queries": sorted(striking, key=lambda r: -r["impressions"])[:25]}, source="gsc:striking"))
-        out += _coverage_rules(db, project, domain)
-        out += _opportunity_rules(db, project, domain)
+        out += _coverage_rules(db, brand, domain)
+        out += _opportunity_rules(db, brand, domain)
 
     # AI visibility: prompts where the brand is absent
-    runs = D.latest_runs(db, project.id, 1)
+    runs = D.latest_runs(db, brand.id, 1)
     if runs:
-        absent = [r for r in D.visibility_by_prompt(db, project.id, runs[0]) if r["brand_mention_rate"] == 0]
+        absent = [r for r in D.visibility_by_prompt(db, brand.id, runs[0]) if r["brand_mention_rate"] == 0]
         if absent:
             seen = {}
             for r in absent:
@@ -272,27 +272,27 @@ def fix_items(db: Session, project: Project) -> list[Draft]:
                              "When someone asks ChatGPT/Gemini these questions, competitors get recommended and you do not.",
                              ["Publish a page that answers each prompt directly (clear facts, comparison table, FAQ)", "Get the page cited on sites AI already trusts (see Backlinks routine)",
                               "Re-run AI visibility in 4-6 weeks"], impact=75, effort=4,
-                             suggestions={"prompts": [{**v, "outline": _outline(v["prompt"], project.brand_name, list(v["competitors"]))} for v in list(seen.values())[:15]]},
+                             suggestions={"prompts": [{**v, "outline": _outline(v["prompt"], brand.brand_name, list(v["competitors"]))} for v in list(seen.values())[:15]]},
                              source="geo:absent"))
     return out
 
 
 # =====================================================================================  ROUTINE
-def _topic_pool(db: Session, project: Project) -> list[dict[str, Any]]:
+def _topic_pool(db: Session, brand: Brand) -> list[dict[str, Any]]:
     pool: list[dict[str, Any]] = []
-    comps = [c.name for c in D.competitors(db, project.id)]
-    for d in D.primary_domains(db, project.id):
+    comps = [c.name for c in D.competitors(db, brand.id)]
+    for d in D.primary_domains(db, brand.id):
         if D.gsc_available(db, d.id):
             for r in D.gsc_query_page_rows(db, d.id, 90, 20, 300):
                 if 8 <= r["position"] <= 30:
                     pool.append({"topic": r["query"], "source": "Search Console", "reason": f"ranks #{r['position']:.0f} with {r['impressions']} impressions in 90 days — a better page can reach page 1",
                                  "score": r["impressions"] / max(1, r["position"]), "page": r["page"]})
-    runs = D.latest_runs(db, project.id, 1)
+    runs = D.latest_runs(db, brand.id, 1)
     if runs:
-        for r in D.visibility_by_prompt(db, project.id, runs[0]):
+        for r in D.visibility_by_prompt(db, brand.id, runs[0]):
             if r["brand_mention_rate"] < 0.5:
                 pool.append({"topic": r["prompt"], "source": "AI visibility", "reason": f"{r['provider']} mentions you in only {r['brand_mention_rate']:.0%} of answers", "score": 50 * (1 - r["brand_mention_rate"])})
-    for kw in D.target_keywords(db, project.id):
+    for kw in D.target_keywords(db, brand.id):
         pool.append({"topic": kw.text, "source": "Target keyword", "reason": f"importance {kw.importance}/5", "score": 8 * kw.importance})
     # de-duplicate by topic text
     seen, out = set(), []
@@ -302,8 +302,8 @@ def _topic_pool(db: Session, project: Project) -> list[dict[str, Any]]:
             seen.add(k)
             out.append(t)
     for t in out:
-        t["outline"] = _outline(t["topic"], project.brand_name, comps)
-        t["video_script"] = _outline(t["topic"], project.brand_name, comps, "video")
+        t["outline"] = _outline(t["topic"], brand.brand_name, comps)
+        t["video_script"] = _outline(t["topic"], brand.brand_name, comps, "video")
     return out
 
 
@@ -311,7 +311,7 @@ def _topic_pool(db: Session, project: Project) -> list[dict[str, Any]]:
 STAGING_PATTERNS = ("dev", "staging", "stage", "test", "preview", "uat", "demo", "beta", "tmp", "old", "www2")
 
 
-def _coverage_rules(db: Session, project: Project, domain) -> list[Draft]:
+def _coverage_rules(db: Session, brand: Brand, domain) -> list[Draft]:
     """Indexing, subdomain leaks, crawl coverage, hreflang, cannibalization, comparison pages and tracking."""
     out: list[Draft] = []
     run = D.latest_crawl_run(db, domain.id)
@@ -366,18 +366,21 @@ def _coverage_rules(db: Session, project: Project, domain) -> list[Draft]:
                          source="gsc:indexing_gap"))
 
     # --- 2. staging / other hosts showing up in search
-    leaks = [h for h in D.gsc_hosts(db, domain.id, 90)
+    leaks = [h for h in D.gsc_hosts(db, domain.id, latest_only=True)
              if h["host"].removeprefix("www.") != host and (h["host"].endswith("." + host) or host in h["host"])
              and any(h["host"].split(".")[0].startswith(p) for p in STAGING_PATTERNS)]
     if leaks:
         out.append(Draft(f"fix:{domain.id}:staging_leak", "fix", "website",
-                         f"Remove {len(leaks)} non-production site(s) from Google: {', '.join(h['host'] for h in leaks[:3])}",
+                         f"Stop Google search visibility for {len(leaks)} non-production site(s): {', '.join(h['host'] for h in leaks[:3])}",
                          "Staging or preview copies of your site compete with the real one, split your authority and can show "
                          "unfinished content to customers.",
                          ["Block them: HTTP auth, or robots.txt Disallow plus an X-Robots-Tag: noindex header",
                           "Remove the indexed URLs in Search Console → Removals",
                           "If a subdomain is a real product (app, help), keep it but give it its own canonical strategy"],
-                         impact=75, effort=2, suggestions={"hosts": leaks}, source="gsc:staging"))
+                         impact=75, effort=2, suggestions={"hosts": leaks, "date": leaks[0]["date"],
+                             "note": "Based only on the latest imported day of Search Console page data. "
+                                     "No impressions on that day closes this task; it does not prove removal from Google's index."},
+                         source="gsc:staging"))
 
     # --- 3. pages Google knows that your own site never links to
     unseen = [] if crawl_capped else [r for r in gsc_pages if r["page"].rstrip("/") not in crawled
@@ -428,7 +431,7 @@ def _coverage_rules(db: Session, project: Project, domain) -> list[Draft]:
     pairs: dict[str, set[str]] = defaultdict(set)
     for r in D.gsc_query_page_rows(db, domain.id, 90, 20, 1000):
         pairs[r["query"]].add(r["page"])
-    cannibal = [{"query": q, "pages": sorted(ps)} for q, ps in pairs.items() if len(ps) > 1 and not _is_brand_query(q, project)]
+    cannibal = [{"query": q, "pages": sorted(ps)} for q, ps in pairs.items() if len(ps) > 1 and not _is_brand_query(q, brand)]
     if len(cannibal) >= 3:
         out.append(Draft(f"fix:{domain.id}:cannibalization", "fix", "content",
                          f"{len(cannibal)} search(es) where several of your pages compete with each other",
@@ -440,7 +443,7 @@ def _coverage_rules(db: Session, project: Project, domain) -> list[Draft]:
                          impact=55, effort=3, suggestions={"queries": cannibal[:20]}, source="gsc:cannibalization"))
 
     # --- 6. branded search defense
-    brand_rows = [r for r in D.gsc_top_queries(db, domain.id, 28, 100) if _is_brand_query(r["query"], project)]
+    brand_rows = [r for r in D.gsc_top_queries(db, domain.id, 28, 100) if _is_brand_query(r["query"], brand)]
     if brand_rows:
         worst = max(brand_rows, key=lambda r: r["position"])
         if worst["position"] > 3 or worst["ctr"] < 0.25:
@@ -455,7 +458,7 @@ def _coverage_rules(db: Session, project: Project, domain) -> list[Draft]:
                              impact=80, effort=2, suggestions={"queries": brand_rows[:5]}, source="gsc:branded"))
 
     # --- 7. comparison pages per competitor
-    comps = D.competitors(db, project.id)
+    comps = D.competitors(db, brand.id)
     if comps:
         blobs = [((p.title or "") + " " + p.path).lower() for p in pages]
         missing = [c.name for c in comps if not any(c.name.lower() in b for b in blobs)]
@@ -470,8 +473,8 @@ def _coverage_rules(db: Session, project: Project, domain) -> list[Draft]:
                               "Also write a single “alternatives to <your biggest competitor>” page",
                               "Link them from your pricing page and mention them where you answer the AI prompts"],
                              impact=75, effort=4,
-                             suggestions={"pages_to_write": [{"title": f"{project.brand_name} vs {n}", "url_suggestion": f"/compare/{_slugify(project.brand_name)}-vs-{_slugify(n)}",
-                                                              "outline": [f"Who {n} is for and who {project.brand_name} is for",
+                             suggestions={"pages_to_write": [{"title": f"{brand.brand_name} vs {n}", "url_suggestion": f"/compare/{_slugify(brand.brand_name)}-vs-{_slugify(n)}",
+                                                              "outline": [f"Who {n} is for and who {brand.brand_name} is for",
                                                                           "Feature-by-feature table", "Pricing side by side",
                                                                           "When to choose each (be honest — it builds trust and gets quoted)",
                                                                           "FAQ and migration notes"]} for n in targets[:8]]
@@ -570,8 +573,8 @@ def _ai_crawler_rules(domain, run) -> list[Draft]:
                   source="robots:ai_crawlers")]
 
 
-def _is_brand_query(query: str, project: Project) -> bool:
-    terms = [project.brand_name, *(project.brand_aliases or [])]
+def _is_brand_query(query: str, brand: Brand) -> bool:
+    terms = [brand.brand_name, *(brand.brand_aliases or [])]
     q = query.lower()
     return any(t and t.lower() in q for t in terms)
 
@@ -582,13 +585,13 @@ def _slugify(v: str) -> str:
 
 
 
-def _opportunity_rules(db: Session, project: Project, domain) -> list[Draft]:
+def _opportunity_rules(db: Session, brand: Brand, domain) -> list[Draft]:
     """Detections that previously lived in the separate opportunity engine."""
     out: list[Draft] = []
     run = D.latest_crawl_run(db, domain.id)
 
     # --- target keywords with no page and no impressions
-    keywords = D.target_keywords(db, project.id)
+    keywords = D.target_keywords(db, brand.id)
     if keywords:
         has_gsc = D.gsc_available(db, domain.id)
         seen = {r["query"].lower() for r in D.gsc_query_page_rows(db, domain.id, 90, 1, 5000)} if has_gsc else set()
@@ -615,9 +618,9 @@ def _opportunity_rules(db: Session, project: Project, domain) -> list[Draft]:
                              target_keywords=[g["keyword"] for g in gaps[:20]], source="content:keyword_gap"))
 
     # --- AI cites other sites instead of yours
-    runs = D.latest_runs(db, project.id, 1)
+    runs = D.latest_runs(db, brand.id, 1)
     if runs:
-        rows = D.visibility_by_prompt(db, project.id, runs[0])
+        rows = D.visibility_by_prompt(db, brand.id, runs[0])
         weak = [r for r in rows if r["grounded_samples"] and r["brand_mention_rate"] > 0
                 and r["own_domain_cited_rate"] < 0.3 and r["top_cited_domains"]]
         if weak:
@@ -643,9 +646,9 @@ def _opportunity_rules(db: Session, project: Project, domain) -> list[Draft]:
                              source="geo:third_party_citations"))
 
         # --- a competitor gaining share of voice between runs
-        two = D.latest_runs(db, project.id, 2)
+        two = D.latest_runs(db, brand.id, 2)
         if len(two) == 2:
-            now, before = D.visibility_summary(db, project.id, two[0]), D.visibility_summary(db, project.id, two[1])
+            now, before = D.visibility_summary(db, brand.id, two[0]), D.visibility_summary(db, brand.id, two[1])
             gaining = [{"competitor": n, "now": rate, "before": before["competitors"].get(n, 0.0),
                         "gain": round(rate - before["competitors"].get(n, 0.0), 3)}
                        for n, rate in now["competitors"].items() if rate - before["competitors"].get(n, 0.0) >= 0.15]
@@ -763,27 +766,27 @@ LISTING_TARGETS = [
 ]
 
 
-def _known_listings(db: Session, project: Project, sig: dict[str, Any]) -> set[str]:
+def _known_listings(db: Session, brand: Brand, sig: dict[str, Any]) -> set[str]:
     """Directory domains we can already see the brand on: linked from the site, cited by AI, or seen in mentions."""
     found: set[str] = set()
     for link in sig.get("social_links") or []:
         host = (urlsplit(link).hostname or "").lower().removeprefix("www.")
         found.add(host)
-    runs = D.latest_runs(db, project.id, 1)
+    runs = D.latest_runs(db, brand.id, 1)
     if runs:
         for o in db.scalars(select(AIAnswerObservation).where(AIAnswerObservation.run_id == runs[0], AIAnswerObservation.error.is_(None))).all():
             for c in o.citations or []:
                 if c.get("domain"):
                     found.add(c["domain"].lower().removeprefix("www."))
-    for m in D.recent_mentions(db, project.id, 180, 500):
+    for m in D.recent_mentions(db, brand.id, 180, 500):
         if m.source_url:
             found.add((urlsplit(m.source_url).hostname or "").lower().removeprefix("www."))
     return {f for f in found if f}
 
-def business_items(db: Session, project: Project) -> list[Draft]:
+def business_items(db: Session, brand: Brand) -> list[Draft]:
     """Trust and customer-journey basics. Detected where possible; a guided self-check where judgement is needed."""
     out: list[Draft] = []
-    domains = D.primary_domains(db, project.id)
+    domains = D.primary_domains(db, brand.id)
     if not domains:
         return out
     domain = domains[0]
@@ -832,7 +835,7 @@ def business_items(db: Session, project: Project) -> list[Draft]:
         any_email = {e for p in checked for e in (p.signals or {}).get("emails", [])}
         if free and not own:
             out.append(Draft("business:email_domain", "business", "business", f"Use an email on your own domain, not {sorted(free)[0].split('@')[-1]}",
-                             "A free-provider address signals 'side project' to buyers, hurts email deliverability, and blocks verification on "
+                             "A free-provider address signals 'side brand' to buyers, hurts email deliverability, and blocks verification on "
                              "directories, ad platforms and marketplaces that AI assistants read.",
                              [f"Set up e.g. hello@{domain.hostname.removeprefix('www.')} (Google Workspace, Zoho or your host's mail)",
                               "Publish it on the contact page and in the footer",
@@ -871,7 +874,7 @@ def business_items(db: Session, project: Project) -> list[Draft]:
                              impact=20, effort=1, suggestions={"page": (home.url if home else domain.base_url)}, source="business:favicon"))
 
         # --- Tier 2: be present where buyers compare and where AI looks for evidence
-        known = _known_listings(db, project, sig)
+        known = _known_listings(db, brand, sig)
         todo = [t for t in LISTING_TARGETS if t["domain"] not in known]
         if todo:
             out.append(Draft("business:listings", "business", "business", f"Claim your profile on {len(todo)} site(s) where buyers compare options",
@@ -910,10 +913,10 @@ def business_items(db: Session, project: Project) -> list[Draft]:
     return out
 
 
-def routine_items(db: Session, project: Project) -> list[Draft]:
+def routine_items(db: Session, brand: Brand) -> list[Draft]:
     out = []
-    pool = _topic_pool(db, project)
-    comps = D.competitors(db, project.id)
+    pool = _topic_pool(db, brand)
+    comps = D.competitors(db, brand.id)
     comp_names = [c.name for c in comps]
     # Weekly article
     out.append(Draft("routine:article", "routine", "content", "Publish one article that answers a real customer question",
@@ -932,9 +935,9 @@ def routine_items(db: Session, project: Project) -> list[Draft]:
                      suggestions={"topics": [{"topic": t["topic"], "source": t["source"], "reason": t["reason"], "script": t["video_script"]} for t in pool[:6]]}, source="routine"))
     # Weekly community
     since = datetime.now(UTC) - timedelta(days=14)
-    mentions = db.scalars(select(BrandMention).where(BrandMention.project_id == project.id, BrandMention.collected_at >= since,
+    mentions = db.scalars(select(BrandMention).where(BrandMention.brand_id == brand.id, BrandMention.collected_at >= since,
                                                      BrandMention.intent != "none").order_by(desc(BrandMention.published_at)).limit(15)).all()
-    queries = [project.brand_name, *comp_names[:3]] + [t["topic"] for t in pool[:3]]
+    queries = [brand.brand_name, *comp_names[:3]] + [t["topic"] for t in pool[:3]]
     out.append(Draft("routine:community", "routine", "community", "Join 3 conversations where people ask for what you offer",
                      "Helpful answers in communities bring buyers directly and create the mentions AI assistants learn from.",
                      ["Open the threads below (or search the suggested phrases on Reddit, Hacker News, Quora, LinkedIn)", "Answer the question genuinely first; mention your product only where it fits",
@@ -943,8 +946,8 @@ def routine_items(db: Session, project: Project) -> list[Draft]:
                                   "search_phrases": [f"{q} recommendations" for q in queries[:4]] + [f"alternatives to {c}" for c in comp_names[:3]]}, source="routine"))
     # Weekly backlinks / mentions
     targets: dict[str, dict[str, Any]] = {}
-    own = {d.hostname.removeprefix("www.") for d in D.primary_domains(db, project.id)}
-    runs = D.latest_runs(db, project.id, 1)
+    own = {d.hostname.removeprefix("www.") for d in D.primary_domains(db, brand.id)}
+    runs = D.latest_runs(db, brand.id, 1)
     if runs:
         obs = db.scalars(select(AIAnswerObservation).where(AIAnswerObservation.run_id == runs[0], AIAnswerObservation.error.is_(None))).all()
         for o in obs:
@@ -961,12 +964,12 @@ def routine_items(db: Session, project: Project) -> list[Draft]:
                      ["Pick a target below", "Offer something useful: data, a guest article, a listing, a quote", "Use the outreach template; log the result here"],
                      impact=70, effort=3, cadence="weekly",
                      suggestions={"ai_cited_domains": sorted(targets.values(), key=lambda t: -t["cited"])[:15], "generic_targets": generic,
-                                  "outreach_template": f"Hi <name>, I read your <article> on <topic>. We built {project.brand_name} for <audience>; here is <data/insight> your readers may find useful: <link>. Happy to contribute a short section or an example if helpful."},
+                                  "outreach_template": f"Hi <name>, I read your <article> on <topic>. We built {brand.brand_name} for <audience>; here is <data/insight> your readers may find useful: <link>. Happy to contribute a short section or an example if helpful."},
                      source="routine"))
     # Monthly competitor review
-    changes = D.recent_competitor_changes(db, project.id, 30)
+    changes = D.recent_competitor_changes(db, brand.id, 30)
     comp_lookup = {c.id: c.name for c in comps}
-    vis = D.visibility_summary(db, project.id, runs[0]) if runs else None
+    vis = D.visibility_summary(db, brand.id, runs[0]) if runs else None
     out.append(Draft("routine:competitors", "routine", "competitors", "Review competitor moves and your share of voice",
                      "Pricing/feature changes and AI share-of-voice shifts tell you where to sharpen your positioning.",
                      ["Read the detected page changes below", "Compare AI mention rates (yours vs theirs) and note who is gaining", "Decide one positioning or pricing response"],
@@ -976,7 +979,7 @@ def routine_items(db: Session, project: Project) -> list[Draft]:
                                   "watched_pages_hint": "Add competitor pricing/feature URLs under Competitors to detect changes." if not changes else None}, source="routine"))
     # Monthly refresh declining pages
     declining = []
-    for d in D.primary_domains(db, project.id):
+    for d in D.primary_domains(db, brand.id):
         if not D.gsc_available(db, d.id):
             continue
         s, e = D.gsc_window(28)
@@ -1009,13 +1012,13 @@ def routine_items(db: Session, project: Project) -> list[Draft]:
                      impact=70, effort=1, cadence="monthly",
                      suggestions={"where": [t for t in LISTING_TARGETS if t["domain"] in ("g2.com", "trustpilot.com", "capterra.com", "producthunt.com")]
                                             + [{"domain": "google.com/maps", "name": "Google Business Profile", "for": "any business", "why": "shows next to your name in Google"}],
-                                  "template": f"Hi <name>, glad {project.brand_name} is working for you. Would you mind leaving a short review here: <link>? "
+                                  "template": f"Hi <name>, glad {brand.brand_name} is working for you. Would you mind leaving a short review here: <link>? "
                                               "Two sentences about what changed for you is plenty — it genuinely helps other people decide."},
                      source="routine"))
 
     # Daily: respond to new mentions
     day_ago = datetime.now(UTC) - timedelta(days=1)
-    new_mentions = db.scalar(select(func.count()).select_from(BrandMention).where(BrandMention.project_id == project.id, BrandMention.collected_at >= day_ago)) or 0
+    new_mentions = db.scalar(select(func.count()).select_from(BrandMention).where(BrandMention.brand_id == brand.id, BrandMention.collected_at >= day_ago)) or 0
     out.append(Draft("routine:respond", "routine", "community", "Respond to new mentions of your brand",
                      "A fast, friendly reply turns a question into a customer and a complaint into a save.",
                      ["Brand Monitoring → filter brand mentions by newest", "Reply where a human answer adds value"],
@@ -1024,8 +1027,9 @@ def routine_items(db: Session, project: Project) -> list[Draft]:
 
 
 # =====================================================================================  sync
-def build_drafts(db: Session, project: Project) -> list[Draft]:
-    return setup_items(db, project) + business_items(db, project) + fix_items(db, project) + routine_items(db, project)
+def build_drafts(db: Session, brand: Brand) -> list[Draft]:
+    from app.intelligence.strategy import strategy_items
+    return setup_items(db, brand) + business_items(db, brand) + strategy_items(db, brand) + fix_items(db, brand) + routine_items(db, brand)
 
 
 def complete_actions_for_item(db: Session, item: PlanItem, now: datetime | None = None) -> int:
@@ -1044,16 +1048,16 @@ def complete_actions_for_item(db: Session, item: PlanItem, now: datetime | None 
     return len(acts)
 
 
-def _next_seq(db: Session, project_id: uuid.UUID) -> int:
-    """Next per-project display number. Monotonic and never reused, so a task's NO is stable for the project's life."""
-    return (db.scalar(select(func.max(PlanItem.seq)).where(PlanItem.project_id == project_id)) or 0) + 1
+def _next_seq(db: Session, brand_id: uuid.UUID) -> int:
+    """Next per-brand display number. Monotonic and never reused, so a task's NO is stable for the brand's life."""
+    return (db.scalar(select(func.max(PlanItem.seq)).where(PlanItem.brand_id == brand_id)) or 0) + 1
 
 
-def sync_plan(db: Session, project: Project) -> dict[str, Any]:
-    drafts = build_drafts(db, project)
+def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
+    drafts = build_drafts(db, brand)
     now = datetime.now(UTC)
-    existing = {p.key: p for p in db.scalars(select(PlanItem).where(PlanItem.project_id == project.id)).all()}
-    next_seq = _next_seq(db, project.id)
+    existing = {p.key: p for p in db.scalars(select(PlanItem).where(PlanItem.brand_id == brand.id)).all()}
+    next_seq = _next_seq(db, brand.id)
     created = updated = resolved = 0
     seen_keys = set()
     for d in drafts:
@@ -1062,7 +1066,7 @@ def sync_plan(db: Session, project: Project) -> dict[str, Any]:
         breakdown["source"] = d.source
         item = existing.get(d.key)
         if item is None:
-            item = PlanItem(project_id=project.id, key=d.key, seq=next_seq, section=d.section, cadence=d.cadence, category=d.category,
+            item = PlanItem(brand_id=brand.id, key=d.key, seq=next_seq, section=d.section, cadence=d.cadence, category=d.category,
                             title=d.title, why=d.why, steps=d.steps, suggestions=d.suggestions, evidence=d.evidence,
                             impact=d.impact, confidence=d.confidence, effort=d.effort, priority=prio,
                             score_breakdown=breakdown, origin=d.origin, target_urls=d.target_urls[:50],
@@ -1073,6 +1077,9 @@ def sync_plan(db: Session, project: Project) -> dict[str, Any]:
             next_seq += 1
             created += 1
         else:
+            # Keep the expert's personalized initiative when the rule checklist is refreshed.
+            if item.section == "strategy" and item.origin == "ai":
+                continue
             if abs((item.priority or 0) - prio) >= 0.05:
                 item.history = [*(item.history or []), {"at": now.isoformat(), "event": "rescored",
                                                         "from": item.priority, "to": prio}][-50:]
@@ -1095,14 +1102,14 @@ def sync_plan(db: Session, project: Project) -> dict[str, Any]:
     return {"created": created, "updated": updated, "auto_resolved": resolved, "total": len(drafts)}
 
 
-def sync_one(db: Session, project_id: uuid.UUID, draft: Draft) -> PlanItem:
+def sync_one(db: Session, brand_id: uuid.UUID, draft: Draft) -> PlanItem:
     """Upsert a single draft — used by the AI analyst so its findings land in the same checklist."""
     now = datetime.now(UTC)
     prio, breakdown = priority_score(draft.impact, draft.confidence, draft.effort)
     breakdown["source"] = draft.source
-    item = db.scalar(select(PlanItem).where(PlanItem.project_id == project_id, PlanItem.key == draft.key[:300]))
+    item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.key == draft.key[:300]))
     if item is None:
-        item = PlanItem(project_id=project_id, key=draft.key[:300], seq=_next_seq(db, project_id), section=draft.section, cadence=draft.cadence,
+        item = PlanItem(brand_id=brand_id, key=draft.key[:300], seq=_next_seq(db, brand_id), section=draft.section, cadence=draft.cadence,
                         category=draft.category, title=draft.title, why=draft.why, steps=draft.steps,
                         suggestions=draft.suggestions, evidence=draft.evidence, impact=draft.impact,
                         confidence=draft.confidence, effort=draft.effort, priority=prio, score_breakdown=breakdown,
@@ -1111,6 +1118,9 @@ def sync_one(db: Session, project_id: uuid.UUID, draft: Draft) -> PlanItem:
                         history=[{"at": now.isoformat(), "event": "created", "actor": draft.origin}])
         db.add(item)
     else:
+        if draft.section == "strategy":
+            item.section, item.category, item.origin, item.source = draft.section, draft.category, draft.origin, draft.source
+            item.target_urls, item.target_keywords = draft.target_urls[:50], draft.target_keywords[:50]
         item.title, item.why, item.steps = draft.title, draft.why, draft.steps
         item.suggestions, item.evidence = draft.suggestions, draft.evidence
         item.impact, item.confidence, item.effort = draft.impact, draft.confidence, draft.effort
@@ -1151,16 +1161,17 @@ def undo_complete(item: PlanItem) -> bool:
     return True
 
 
-def plan_summary(db: Session, project_id: uuid.UUID) -> dict[str, Any]:
-    items = db.scalars(select(PlanItem).where(PlanItem.project_id == project_id)).all()
+def plan_summary(db: Session, brand_id: uuid.UUID) -> dict[str, Any]:
+    items = db.scalars(select(PlanItem).where(PlanItem.brand_id == brand_id)).all()
     now = datetime.now(UTC)
     open_fix = [i for i in items if i.section in ("fix", "setup", "business") and i.status in ("todo", "in_progress")]
     due = [i for i in items if i.section == "routine" and i.status != "skipped" and (i.next_due_at is None or i.next_due_at <= now)]
-    last_job = db.scalar(select(CollectionJob).where(CollectionJob.project_id == project_id, CollectionJob.task_type == "build_growth_plan",
+    last_job = db.scalar(select(CollectionJob).where(CollectionJob.brand_id == brand_id, CollectionJob.task_type == "build_growth_plan",
                                                      CollectionJob.status == "succeeded").order_by(desc(CollectionJob.finished_at)).limit(1))
     return {"open_fixes": len(open_fix), "setup_open": sum(1 for i in open_fix if i.section == "setup"),
             "business_open": sum(1 for i in open_fix if i.section == "business"),
             "fix_open": sum(1 for i in open_fix if i.section == "fix"),
+            "strategy_open": sum(1 for i in items if i.section == "strategy" and i.status in ("todo", "in_progress")),
             "routines_total": sum(1 for i in items if i.section == "routine" and i.status != "skipped"), "routines_due": len(due),
             "done_total": sum(1 for i in items if i.status == "done") + sum(len(i.completions or []) for i in items),
             "last_generated_at": last_job.finished_at if last_job else None, "total": len(items)}

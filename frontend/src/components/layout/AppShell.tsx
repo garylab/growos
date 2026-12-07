@@ -1,15 +1,18 @@
 import { Fragment, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChevronDown, Home, LogOut, Menu, Moon, Sun, X } from "lucide-react";
-import { NAV, firstTab, sectionTab, tabHref, type NavItem } from "@/lib/nav";
+import { ENTRY_NAV, NAV, firstTab, sectionTab, tabHref, type NavItem } from "@/lib/nav";
 import { api } from "@/lib/api";
-import { useProjects } from "@/hooks/useProject";
+import { samePageUnder, useBrandId, useBrandPath, useBrands } from "@/hooks/useBrand";
 import { useAppStore } from "@/store/app";
+import { ADMIN_PAGES, useBrandAccess } from "@/hooks/useBrandAccess";
+import { BrandChat } from "../BrandChat";
 import { RunJobsButton } from "@/components/run-jobs";
 import { cn } from "@/lib/utils";
 import { Select } from "../ui/input";
 import { NotificationBell } from "../NotificationBell";
 import { UserMenu } from "../UserMenu";
+import { ErrorBoundary } from "../ui/misc";
 
 const ROW = "flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-800";
 const ACTIVE = "bg-slate-100 dark:bg-slate-800 font-medium text-primary";
@@ -61,15 +64,20 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate: () => void 
   );
 }
 
-export function AppShell() {
-  const { data: projects } = useProjects();
-  const projectId = useAppStore((s) => s.projectId);
-  const setProjectId = useAppStore((s) => s.setProjectId);
+export function AppShell({ entry = false }: { entry?: boolean }) {
+  const location = useLocation();
+  const { data: brands } = useBrands();
+  const brandId = useBrandId();
+  const currentBrand = brands?.find(b => b.id === brandId);
+  const scopedPath = useBrandPath();
   const setToken = useAppStore((s) => s.setToken);
   const signOut = async () => { try { await api.post("/auth/logout"); } catch { /* session may already be gone */ } setToken(null); };
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
   const navigate = useNavigate();
+  const { canEdit, canManage } = useBrandAccess();
+  const user = useAppStore((s) => s.user);
+  const accountAdmin = !user || user.role === "admin";
   const [navOpen, setNavOpen] = useState(false);
 
   // The shell owns the viewport and only the main column scrolls. Previously the document scrolled with the
@@ -90,19 +98,22 @@ export function AppShell() {
         <div className="flex items-start gap-2 px-3 py-4">
           <Link to="/" title="Home" aria-label="Back to brands" onClick={() => setNavOpen(false)} className="rounded-md py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Home className="h-5 w-5" /></Link>
           <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
-          <div className="ml-auto">
+          {!entry && canEdit && <div className="ml-auto">
             <RunJobsButton />
-          </div>
+          </div>}
           <button className="ml-auto py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><X className="h-5 w-5" /></button>
         </div>
-        <div className="px-3 pt-3 pb-5 border-b">
-          <Select className="w-full" value={projectId ?? ""} onChange={(e) => { if (e.target.value === "__new") navigate("/setup"); else setProjectId(e.target.value); }}>
-            {projects?.map((p) => <option key={p.id} value={p.id}>{p.brand_name || p.name}</option>)}
-            <option value="__new">+ New brand…</option>
+        {!entry && <div className="px-3 pt-3 pb-5 border-b">
+          <Select aria-label="Current brand" className="w-full" value={brandId} onChange={(e) => {
+            if (e.target.value === "__new") navigate("/setup");
+            else { const brand = brands?.find((p) => p.id === e.target.value); if (brand) navigate(samePageUnder(brand.slug, location)); }
+          }}>
+            {brands?.map((p) => <option key={p.id} value={p.id}>{p.brand_name || p.name}</option>)}
+            {canEdit && <option value="__new">+ New brand…</option>}
           </Select>
-        </div>
+        </div>}
         <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-          {NAV.map((item) => (
+          {(entry ? ENTRY_NAV.filter((item) => accountAdmin || !item.adminOnly) : NAV.filter((item) => canManage || !ADMIN_PAGES.has(item.to)).map((item) => ({ ...item, to: scopedPath(item.to) }))).map((item) => (
             <Fragment key={item.to}>
               {item.dividerBefore && <hr className="!my-2 border-t" />}
               <NavEntry item={item} onNavigate={() => setNavOpen(false)} />
@@ -121,15 +132,20 @@ export function AppShell() {
             area, so it stays put without needing to be sticky. */}
         <header className="lg:hidden z-20 flex shrink-0 items-center gap-3 border-b bg-white dark:bg-slate-900 px-4 py-3">
           <button aria-label="Open menu" className="text-muted-foreground hover:text-foreground" onClick={() => setNavOpen(true)}><Menu className="h-5 w-5" /></button>
-          <span className="font-bold tracking-tight">GrowOS</span>
+          <Link to="/" title="Home" aria-label="Back to brands" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><Home className="h-5 w-5" /></Link>
+          <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
           <div className="ml-auto"><NotificationBell align="right" /></div>
         </header>
         <main className="flex-1 min-w-0 overflow-y-auto">
           <div className="w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
-            <Outlet />
+            {/* Keyed by URL so the boundary resets when you navigate away from a page that crashed. */}
+            <ErrorBoundary key={location.pathname + location.search}>
+              <Outlet />
+            </ErrorBoundary>
           </div>
         </main>
       </div>
+      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} />}
     </div>
   );
 }

@@ -6,19 +6,21 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, PasswordInput } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { ErrorBox, Loading, PageHeader } from "@/components/ui/misc";
+import { EmptyState, ErrorBox, Loading, PageHeader } from "@/components/ui/misc";
 import { TimeAgo } from "@/components/ui/time";
 
 interface Me { id: string; email: string; name: string | null; role: string; is_active: boolean; last_login_at: string | null; must_change_password: boolean; created_at: string }
 
 export function ProfilePage() {
-  const { data: me, isLoading, error } = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/auth/me") });
+  const user = useAppStore((s) => s.user);
+  const { data: me, isLoading, error } = useQuery({ queryKey: ["me", user?.id], queryFn: () => api.get<Me>("/auth/me"), enabled: !!user });
+  if (!user) return <div><PageHeader title="Account" /><EmptyState title="System access">Sign in with a personal account to manage your profile and password.</EmptyState></div>;
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!me) return null;
   return (
     <div>
-      <PageHeader title="Your profile" info="Your account on this installation. Only an administrator can change your role, email or access to brands." />
+      <PageHeader title="Account" info="Your profile on this installation. Only an administrator can change your role, email or access to brands." />
       <div className="grid gap-4 lg:grid-cols-2">
         <AccountCard me={me} />
         <NameCard me={me} />

@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -20,7 +20,7 @@ class CollectionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_jobs_claim", "status", "scheduled_at", "priority"),
     )
 
-    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     task_type: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     idempotency_key: Mapped[str | None] = mapped_column(String(300), unique=True)
@@ -39,6 +39,11 @@ class CollectionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     error: Mapped[str | None] = mapped_column(Text)
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     triggered_by: Mapped[str] = mapped_column(String(40), default="user", nullable=False)  # user|schedule|system
+    # Pipeline grouping: every job enqueued by one action (a Run jobs click, a scheduler tick, adding a website)
+    # shares a run_id, so the Jobs page can list runs instead of hundreds of loose jobs. NULL means a standalone
+    # job, which the API treats as a one-job run keyed by its own id.
+    run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    run_label: Mapped[str | None] = mapped_column(String(120))
 
 
 class JobLog(Base):
@@ -55,7 +60,7 @@ class RawArtifact(UUIDPrimaryKeyMixin, Base):
     """Reference to a raw payload stored on disk (crawler JSON, API responses, fetched HTML)."""
     __tablename__ = "raw_artifacts"
 
-    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_jobs.id", ondelete="SET NULL"))
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False)
     kind: Mapped[str] = mapped_column(String(60), nullable=False)
@@ -71,7 +76,7 @@ class Schedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Recurring job definition. The worker's scheduler enqueues a job when next_run_at is due."""
     __tablename__ = "schedules"
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     task_type: Mapped[str] = mapped_column(String(80), nullable=False)
     params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False)

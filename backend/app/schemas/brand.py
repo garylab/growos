@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.schemas.common import ORMModel
 
 
-class ProjectIn(BaseModel):
+class BrandIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     brand_name: str = Field(min_length=1, max_length=200)
     brand_aliases: list[str] = Field(default_factory=list)
@@ -19,7 +19,7 @@ class ProjectIn(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
 
 
-class ProjectUpdate(BaseModel):
+class BrandUpdate(BaseModel):
     name: str | None = None
     brand_name: str | None = None
     brand_aliases: list[str] | None = None
@@ -29,11 +29,12 @@ class ProjectUpdate(BaseModel):
     settings: dict[str, Any] | None = None
 
 
-class ProjectOut(ORMModel):
+class BrandOut(ORMModel):
     id: uuid.UUID
     name: str
     slug: str
     brand_name: str
+    logo_version: str | None = None
     brand_aliases: list[str]
     description: str | None
     default_language: str
@@ -44,12 +45,11 @@ class ProjectOut(ORMModel):
 
 
 class DomainIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    use_favicon: bool = False
     url: str = Field(min_length=4, max_length=500)
     role: str = "primary"
     competitor_id: uuid.UUID | None = None
-    gsc_property: str | None = None
-    ga4_property: str | None = None
-    bing_site_url: str | None = None
     watch_urls: list[str] = Field(default_factory=list)
 
     @field_validator("role")
@@ -61,9 +61,7 @@ class DomainIn(BaseModel):
 
 
 class DomainUpdate(BaseModel):
-    gsc_property: str | None = None
-    ga4_property: str | None = None
-    bing_site_url: str | None = None
+    model_config = {"extra": "forbid"}
     watch_urls: list[str] | None = None
     is_active: bool | None = None
     competitor_id: uuid.UUID | None = None
@@ -71,7 +69,7 @@ class DomainUpdate(BaseModel):
 
 class DomainOut(ORMModel):
     id: uuid.UUID
-    project_id: uuid.UUID
+    brand_id: uuid.UUID
     hostname: str
     base_url: str
     role: str
@@ -101,10 +99,11 @@ class CompetitorUpdate(BaseModel):
 
 class CompetitorOut(ORMModel):
     id: uuid.UUID
-    project_id: uuid.UUID
+    brand_id: uuid.UUID
     name: str
     aliases: list[str]
     notes: str | None
+    source: str
     created_at: datetime
 
 

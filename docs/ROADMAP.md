@@ -5,7 +5,7 @@
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Architecture, directory structure, data model, integration plan | ✅ docs/ARCHITECTURE.md |
-| 1 | Frontend + backend foundation, PostgreSQL schema & migrations, projects/domains, provider configuration, job system, Compose deployment, overview | ✅ |
+| 1 | Frontend + backend foundation, PostgreSQL schema & migrations, brands/domains, provider configuration, job system, Compose deployment, overview | ✅ |
 | 2 | SEO: SiteOne crawl & audit, Lighthouse (PSI) + CrUX, Google Search Console, historical snapshots & change detection | ✅ (GSC/PSI need user keys) |
 | 3 | GEO: OpenAI + Gemini (+ Perplexity, OpenAI-compatible, Ollama), prompt management, repeated sampling, mentions, citations, run comparison | ✅ (needs user keys) |
 | 4 | Growth opportunity engine: 12 evidence rules, transparent scoring, status + history, AI analyst with tool calling | ✅ |
@@ -77,12 +77,12 @@ outcome measurement (`ga_sessions`, `ga_conversions`, `ga_conversion_rate`, `ga_
 * **Accounts**: `users` with PBKDF2-SHA256 passwords (stdlib, no extra dependency), opaque session tokens stored as
   hashes and revocable, first admin bootstrapped from `ADMIN_EMAIL`/`ADMIN_PASSWORD`. `APP_AUTH_TOKEN` remains a
   system principal for scripts.
-* **Membership**: `project_members` with owner/editor/viewer. Admins see every project, members only theirs, viewers
-  cannot mutate. Enforced in `get_project` / `get_editable_project`, so every project-scoped route inherits it.
-* **Assignment**: checklist items carry `assignee_id` and `due_date`; admins and project owners assign anyone,
+* **Membership**: `brand_members` with owner/editor/viewer. Admins see every brand, members only theirs, viewers
+  cannot mutate. Enforced in `get_brand` / `get_editable_brand`, so every brand-scoped route inherits it.
+* **Assignment**: checklist items carry `assignee_id` and `due_date`; admins and brand owners assign anyone,
   everyone else can only claim items for themselves. Assignment survives plan regeneration.
 * **Content studio**: `app/services/content_studio.py` turns a checklist topic into an article, social post or short
-  video script using the project's AI provider, grounded in its Search Console query, competitors and AI-prompt data.
+  video script using the brand's AI provider, grounded in its Search Console query, competitors and AI-prompt data.
   Video output includes beats, a shot list and SRT captions. Rendering an actual MP4 is **not** bundled: ffmpeg pulls
   193 packages into the image, so the drafts document the open-source render path (ffmpeg/MoviePy + Piper or Coqui TTS)
   instead.
@@ -108,7 +108,7 @@ when GA4 has key events (otherwise a stated assumption), and labels the valuatio
 ## One checklist (2026-11-03)
 
 The rule engine existed twice: `rules.py` → `growth_opportunities` and `playbook.py` → `plan_items`, detecting the same
-things (low CTR, striking distance, broken links) with separate thresholds. On a real project every opportunity was a
+things (low CTR, striking distance, broken links) with separate thresholds. On a real brand every opportunity was a
 duplicate of a plan item. They are now merged onto `plan_items`:
 
 * `rules.py`, `engine.py`, the opportunity routes/task and the `growth_opportunities` / `opportunity_history` tables are gone.
@@ -125,14 +125,14 @@ duplicate of a plan item. They are now merged onto `plan_items`:
 
 The product no longer depends on someone clicking buttons:
 
-* **Default schedules** are seeded when a project is created and when its first primary domain is added
+* **Default schedules** are seeded when a brand is created and when its first primary domain is added
   (`app/services/onboarding.py`): Search Console + analytics daily, crawl + Lighthouse + competitor watch + AI
   visibility + plan rebuild weekly, mentions daily. First runs are staggered.
 * **Instant first value**: adding a primary domain enqueues a crawl immediately (no external setup needed).
-* **Notifications** (`notifications` table): weekly digest per project (Mondays 08:00 UTC) and failure alerts for
+* **Notifications** (`notifications` table): weekly digest per brand (Mondays 08:00 UTC) and failure alerts for
   autonomous jobs, shown in-app via a bell and emailed when SMTP is configured. Email sending is queued and retried
   by the worker; with no SMTP it degrades to in-app only.
-* **Cost guardrail**: a per-project monthly AI-token budget (`app/services/usage.py`), enforced before every AI task
+* **Cost guardrail**: a per-brand monthly AI-token budget (`app/services/usage.py`), enforced before every AI task
   and surfaced with a usage breakdown under Settings. 0 means unlimited.
 * **Backups**: `scripts/backup.sh` dumps the database, the artifacts volume and `.env`, with retention; cron-ready.
 

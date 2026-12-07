@@ -83,7 +83,7 @@ class Settings(BaseSettings):
     smtp_from: str = Field(default="", alias="SMTP_FROM")
     smtp_starttls: bool = Field(default=True, alias="SMTP_STARTTLS")
 
-    # Cost guardrail: default monthly AI token budget per project (0 = unlimited). Overridable per project.
+    # Cost guardrail: default monthly AI token budget per brand (0 = unlimited). Overridable per brand.
     default_monthly_token_budget: int = Field(default=0, alias="DEFAULT_MONTHLY_TOKEN_BUDGET")
 
     @property

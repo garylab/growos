@@ -18,7 +18,7 @@ export interface Revenue {
 export function RevenueModelCard({ pid }: { pid: string }) {
   const { data, isLoading } = useQuery({
     queryKey: ["scorecard", pid],
-    queryFn: () => api.get<{ revenue: Revenue; economics: Record<string, any> }>(`/projects/${pid}/scorecard`),
+    queryFn: () => api.get<{ revenue: Revenue; economics: Record<string, any> }>(`/brands/${pid}/scorecard`),
     enabled: !!pid,
   });
   if (isLoading) return <Loading label="Loading revenue model…" />;
@@ -30,7 +30,7 @@ export function RevenueModelCard({ pid }: { pid: string }) {
 export function RevenueSummary({ revenue: r }: { revenue: Revenue }) {
   const money = (v: number | null | undefined) => (v == null ? "—" : `${r.currency} ${fmtInt(v)}`);
   if (!r.inputs.average_order_value) {
-    return <p className="text-xs text-muted-foreground">Set an average order value under Settings to project revenue.</p>;
+    return <p className="text-xs text-muted-foreground">Set an average order value under Settings to brand revenue.</p>;
   }
   return (
     <div className="grid grid-cols-3 gap-2">
@@ -52,7 +52,7 @@ function RevenueForm({ pid, revenue: r, economics }: { pid: string; revenue: Rev
     revenue_multiple_high: economics.revenue_multiple_high ?? 6,
   });
   const save = useMutation({
-    mutationFn: () => api.put(`/projects/${pid}/scorecard/economics`, {
+    mutationFn: () => api.put(`/brands/${pid}/scorecard/economics`, {
       currency: form.currency,
       average_order_value: form.average_order_value === "" ? null : Number(form.average_order_value),
       assumed_conversion_rate: Number(form.assumed_conversion_rate),

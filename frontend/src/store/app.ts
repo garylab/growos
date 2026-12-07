@@ -6,12 +6,16 @@ export interface CurrentUser { id: string; email: string; name: string | null; r
 interface AppState {
   token: string | null;
   user: CurrentUser | null;
-  projectId: string | null;
+  brandId: string | null;
   theme: "light" | "dark";
+  chatOpen: boolean;
+  activeChats: Record<string, string | null>;
+  setActiveChat: (scope: string, id: string | null) => void;
+  setChatOpen: (open: boolean) => void;
   setTheme: (t: "light" | "dark") => void;
   setToken: (t: string | null) => void;
   setUser: (u: CurrentUser | null) => void;
-  setProjectId: (id: string | null) => void;
+  setBrandId: (id: string | null) => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -19,12 +23,16 @@ export const useAppStore = create<AppState>()(
     (set) => ({
       token: null,
       user: null,
-      projectId: null,
+      brandId: null,
       theme: typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      chatOpen: false,
+      activeChats: {},
+      setActiveChat: (scope, id) => set(s => ({ activeChats: { ...s.activeChats, [scope]: id } })),
+      setChatOpen: (chatOpen) => set({ chatOpen }),
       setTheme: (theme) => set({ theme }),
       setToken: (token) => set({ token, ...(token ? {} : { user: null }) }),
       setUser: (user) => set({ user }),
-      setProjectId: (projectId) => set({ projectId }),
+      setBrandId: (brandId) => set({ brandId }),
     }),
     { name: "growos-app" },
   ),

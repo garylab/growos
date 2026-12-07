@@ -13,8 +13,10 @@ export const TBody = (p: React.HTMLAttributes<HTMLTableSectionElement>) => <tbod
 export const TR = ({ className, ...p }: React.HTMLAttributes<HTMLTableRowElement>) => (
   <tr className={cn("border-b transition-colors hover:bg-slate-50/60 dark:hover:bg-slate-800/60", className)} {...p} />
 );
-export const TH = ({ className, ...p }: React.ThHTMLAttributes<HTMLTableCellElement>) => (
-  <th className={cn("h-9 px-3 text-left align-middle text-xs font-medium text-muted-foreground", className)} {...p} />
+// scope="col" by default: it names the column for screen readers, and it keeps Chrome from treating a plain
+// table as a layout table, which would drop the table, row and columnheader roles from the accessibility tree.
+export const TH = ({ className, scope = "col", ...p }: React.ThHTMLAttributes<HTMLTableCellElement>) => (
+  <th scope={scope} className={cn("h-9 px-3 text-left align-middle text-xs font-medium text-muted-foreground", className)} {...p} />
 );
 export const TD = ({ className, ...p }: React.TdHTMLAttributes<HTMLTableCellElement>) => (
   <td className={cn("px-3 py-2 align-middle", className)} {...p} />

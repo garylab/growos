@@ -9,24 +9,24 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 USER_ROLES = ("admin", "member")          # stored on users.role
-MEMBER_ROLES = ("owner", "editor", "viewer")  # stored on project_members.role
-# The one role vocabulary the UI shows. "admin" is account-wide (every project, manages accounts);
-# the other three are per project. The two stored columns above are an implementation detail.
+MEMBER_ROLES = ("owner", "editor", "viewer")  # stored on brand_members.role
+# The one role vocabulary the UI shows. "admin" is account-wide (every brand, manages accounts);
+# the other three are per brand. The two stored columns above are an implementation detail.
 ROLES = ("admin", *MEMBER_ROLES)
 
 
 def split_role(role: str) -> tuple[str, str | None]:
-    """Map a unified role onto the two stored columns: (users.role, project_members.role or None)."""
+    """Map a unified role onto the two stored columns: (users.role, brand_members.role or None)."""
     return ("admin", None) if role == "admin" else ("member", role)
 
 
-def unified_role(user_role: str, project_role: str | None) -> str:
-    """The single role to show for a person. Account-wide admin outranks any per-project role."""
-    return "admin" if user_role == "admin" else (project_role or "viewer")
+def unified_role(user_role: str, brand_role: str | None) -> str:
+    """The single role to show for a person. Account-wide admin outranks any per-brand role."""
+    return "admin" if user_role == "admin" else (brand_role or "viewer")
 
 
 class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
-    """A person who can sign in. Admins manage users and project membership."""
+    """A person who can sign in. Admins manage users and brand membership."""
     __tablename__ = "users"
 
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
@@ -44,12 +44,12 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         return self.role == "admin"
 
 
-class ProjectMember(UUIDPrimaryKeyMixin, Base):
-    """Which users can see and work on a project."""
-    __tablename__ = "project_members"
-    __table_args__ = (UniqueConstraint("project_id", "user_id", name="uq_project_member"),)
+class BrandMember(UUIDPrimaryKeyMixin, Base):
+    """Which users can see and work on a brand."""
+    __tablename__ = "brand_members"
+    __table_args__ = (UniqueConstraint("brand_id", "user_id", name="uq_brand_member"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     role: Mapped[str] = mapped_column(String(20), default="editor", nullable=False)  # owner | editor | viewer
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

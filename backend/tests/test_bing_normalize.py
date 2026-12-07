@@ -68,3 +68,15 @@ def test_declared_capabilities_do_not_claim_country_or_device():
     features = BingWebmasterAdapter.declared_features()
     assert "query" in features and "page" in features and "impressions" in features
     assert "country" not in features and "device" not in features
+
+
+# ------------------------------------------------------------------ which site the sync asks about
+from app.models import Domain
+
+
+def test_bing_site_defaults_to_the_website_url():
+    """Bing verifies whole origins and returns them exactly as base_url stores them, so no setting is needed."""
+    d = Domain(hostname="example.com", base_url="https://example.com/")
+    assert d.bing_site() == "https://example.com/"
+    d.bing_site_url = "http://www.example.com/"
+    assert d.bing_site() == "http://www.example.com/"

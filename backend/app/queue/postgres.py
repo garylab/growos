@@ -15,20 +15,27 @@ ACTIVE_STATUSES = ("queued", "running")
 
 
 class PostgresTaskQueue(TaskQueue):
-    def enqueue(self, db: Session, *, task_type: str, params: dict[str, Any], project_id: uuid.UUID | None,
+    def enqueue(self, db: Session, *, task_type: str, params: dict[str, Any], brand_id: uuid.UUID | None,
                 idempotency_key: str | None = None, priority: int = 100, max_attempts: int = 3,
-                scheduled_at: datetime | None = None, triggered_by: str = "user") -> CollectionJob:
+                scheduled_at: datetime | None = None, triggered_by: str = "user",
+                run_id: uuid.UUID | None = None, run_label: str | None = None) -> CollectionJob:
         if idempotency_key:
             existing = db.scalar(select(CollectionJob).where(CollectionJob.idempotency_key == idempotency_key))
             if existing is not None:
                 if existing.status in ACTIVE_STATUSES:
+                    # Already queued or running: adopt it into the caller's run so the pipeline shows the
+                    # job the user just asked for rather than silently dropping a box from the graph.
+                    if run_id is not None and existing.run_id is None:
+                        existing.run_id, existing.run_label = run_id, run_label
+                        db.flush()
                     return existing
                 # Terminal job with the same key: release the key so it stays in history and a new run can start.
                 existing.idempotency_key = f"{idempotency_key}#{existing.id.hex[:8]}"
                 db.flush()
-        job = CollectionJob(project_id=project_id, task_type=task_type, params=params,
+        job = CollectionJob(brand_id=brand_id, task_type=task_type, params=params,
                             idempotency_key=idempotency_key, priority=priority, max_attempts=max_attempts,
-                            scheduled_at=scheduled_at or datetime.now(UTC), triggered_by=triggered_by)
+                            scheduled_at=scheduled_at or datetime.now(UTC), triggered_by=triggered_by,
+                            run_id=run_id, run_label=run_label)
         db.add(job)
         db.flush()
         self.log(db, job.id, f"Job queued ({task_type})")

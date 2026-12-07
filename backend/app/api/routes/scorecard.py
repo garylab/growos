@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_editable_project, get_project
+from app.api.deps import get_editable_brand, get_brand
 from app.core.db import get_db
 from app.intelligence.scorecard import DEFAULT_ECONOMICS, build_scorecard
-from app.models import Project
+from app.models import Brand
 
-router = APIRouter(prefix="/projects/{project_id}/scorecard", tags=["scorecard"])
+router = APIRouter(prefix="/brands/{brand_id}/scorecard", tags=["scorecard"])
 
 
 class EconomicsIn(BaseModel):
@@ -25,14 +25,14 @@ class EconomicsIn(BaseModel):
 
 
 @router.get("")
-def scorecard(project: Project = Depends(get_project), db: Session = Depends(get_db)) -> dict[str, Any]:
-    return build_scorecard(db, project)
+def scorecard(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)) -> dict[str, Any]:
+    return build_scorecard(db, brand)
 
 
 @router.put("/economics")
-def set_economics(body: EconomicsIn, project: Project = Depends(get_editable_project), db: Session = Depends(get_db)):
-    econ = {**DEFAULT_ECONOMICS, **((project.settings or {}).get("economics") or {}),
+def set_economics(body: EconomicsIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+    econ = {**DEFAULT_ECONOMICS, **((brand.settings or {}).get("economics") or {}),
             **{k: v for k, v in body.model_dump().items() if v is not None}}
-    project.settings = {**(project.settings or {}), "economics": econ}
+    brand.settings = {**(brand.settings or {}), "economics": econ}
     db.commit()
     return econ

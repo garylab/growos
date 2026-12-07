@@ -7,6 +7,7 @@ import socket
 import threading
 import time
 import traceback
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -99,9 +100,13 @@ def enqueue_due_schedules() -> None:
     with Session() as db:
         now = datetime.now(UTC)
         due = db.scalars(select(Schedule).where(Schedule.is_enabled.is_(True), Schedule.next_run_at <= now)).all()
+        # Everything a brand's scheduler fires in one tick is one pipeline, the same way a manual run is.
+        runs: dict[uuid.UUID, uuid.UUID] = {}
         for s in due:
-            queue.enqueue(db, task_type=s.task_type, params=s.params, project_id=s.project_id,
-                          idempotency_key=f"schedule:{s.id}:{now:%Y%m%d%H%M}", triggered_by="schedule")
+            run_id = runs.setdefault(s.brand_id, uuid.uuid4())
+            queue.enqueue(db, task_type=s.task_type, params=s.params, brand_id=s.brand_id,
+                          idempotency_key=f"schedule:{s.id}:{now:%Y%m%d%H%M}", triggered_by="schedule",
+                          run_id=run_id, run_label="Scheduled run")
             s.last_enqueued_at = now
             s.next_run_at = now + timedelta(minutes=s.interval_minutes)
             log.info("schedule.enqueued", schedule_id=str(s.id), task_type=s.task_type)
@@ -109,14 +114,14 @@ def enqueue_due_schedules() -> None:
 
 
 def _notify_job_failure(db, job, exc) -> None:
-    if job.project_id is None or job.triggered_by == "user":
+    if job.brand_id is None or job.triggered_by == "user":
         return  # user-triggered failures are visible in the UI already; alert on autonomous ones
     try:
-        from app.services.notify import notify_project
-        notify_project(db, job.project_id, kind="job_failed", severity="warning",
+        from app.services.notify import notify_brand
+        notify_brand(db, job.brand_id, kind="job_failed", severity="warning",
                        title=f"Scheduled task failed: {job.task_type}",
                        body=f"{type(exc).__name__}: {exc}"[:500], link="/settings",
-                       dedupe_key=f"job_failed:{job.project_id}:{job.task_type}:{job.scheduled_at:%Y-%m-%d}")
+                       dedupe_key=f"job_failed:{job.brand_id}:{job.task_type}:{job.scheduled_at:%Y-%m-%d}")
         db.commit()
     except Exception as e:  # noqa: BLE001
         log.warning("notify.job_failure_failed", error=str(e))

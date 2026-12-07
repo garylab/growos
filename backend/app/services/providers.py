@@ -25,7 +25,7 @@ GOOGLE_PROVIDERS = ("google_search_console", "google_analytics_4")
 # provider key -> {credential field: env var}. Useful when the same key serves several providers, when secrets are
 # managed outside the app (.env, a secrets mount, CI), or simply to avoid pasting a key into a browser.
 #
-# The environment is a *fallback*: a value stored on the connection always wins, so one project can override the
+# The environment is a *fallback*: a value stored on the connection always wins, so one brand can override the
 # deployment-wide key. Connections are still required — they carry the per-connection config (which AI surface,
 # which SERP engine, which render device) and are what the collection tasks enumerate — but with the key in the
 # environment, creating one is just naming it and saving.
@@ -66,6 +66,12 @@ def google_client_credentials(stored: dict[str, Any] | None = None) -> dict[str,
             "client_secret": stored.get("client_secret") or s.google_oauth_client_secret}
 
 
+# Reserved legacy settings key. New connections always use the account configuration.
+OVERRIDES_KEY = "provider_overrides"
+# Legacy brand settings key. The account analyst now applies to every brand.
+ANALYST_KEY = "analyst_connection_id"
+
+
 def build_adapter(conn: ProviderConnection) -> ProviderAdapter:
     cls = get_adapter_class(conn.provider_key)
     creds = decrypt_credentials(conn.credentials_encrypted)
@@ -102,23 +108,23 @@ def connection_features(conn: ProviderConnection) -> set[str]:
         return set(cls.declared_features())
 
 
-def find_connection(db: Session, project_id: uuid.UUID | None, provider_key: str, enabled_only: bool = True) -> ProviderConnection | None:
-    """Project-scoped connection first, then a global one (project_id NULL)."""
+def find_connection(db: Session, brand_id: uuid.UUID | None, provider_key: str, enabled_only: bool = True) -> ProviderConnection | None:
+    """Brand-scoped connection first, then a global one (brand_id NULL)."""
     stmt = select(ProviderConnection).where(ProviderConnection.provider_key == provider_key)
     if enabled_only:
         stmt = stmt.where(ProviderConnection.is_enabled.is_(True))
-    conns = db.scalars(stmt).all()
+    conns = db.scalars(stmt.order_by(ProviderConnection.created_at, ProviderConnection.id)).all()
     for c in conns:
-        if project_id and c.project_id == project_id:
+        if brand_id and c.brand_id == brand_id:
             return c
     for c in conns:
-        if c.project_id is None:
+        if c.brand_id is None:
             return c
     return None
 
 
-def get_adapter(db: Session, project_id: uuid.UUID | None, provider_key: str) -> tuple[ProviderAdapter, ProviderConnection | None]:
-    conn = find_connection(db, project_id, provider_key)
+def get_adapter(db: Session, brand_id: uuid.UUID | None, provider_key: str) -> tuple[ProviderAdapter, ProviderConnection | None]:
+    conn = find_connection(db, brand_id, provider_key)
     if conn is not None:
         return build_adapter(conn), conn
     cls = get_adapter_class(provider_key)
@@ -127,20 +133,29 @@ def get_adapter(db: Session, project_id: uuid.UUID | None, provider_key: str) ->
     raise ProviderNotConfigured(f"Provider '{cls.display_name}' is not configured. Add it under Integrations.")
 
 
-def list_connections_for(db: Session, project_id: uuid.UUID | None, category: str) -> list[ProviderConnection]:
+def website_adapter(db: Session, provider_key: str, connection_id: uuid.UUID | None):
+    if connection_id is None:
+        return get_adapter(db, None, provider_key)
+    conn = db.get(ProviderConnection, connection_id)
+    if conn is None or conn.provider_key != provider_key or not conn.is_enabled:
+        raise ProviderNotConfigured("Choose an enabled connection under Integrations → Website data sources.")
+    return build_adapter(conn), conn
+
+
+def list_connections_for(db: Session, brand_id: uuid.UUID | None, category: str) -> list[ProviderConnection]:
     stmt = select(ProviderConnection).where(ProviderConnection.category == category, ProviderConnection.is_enabled.is_(True))
-    conns = db.scalars(stmt).all()
-    return [c for c in conns if c.project_id is None or c.project_id == project_id]
+    conns = db.scalars(stmt.order_by(ProviderConnection.created_at, ProviderConnection.id)).all()
+    return [c for c in conns if c.brand_id is None or c.brand_id == brand_id]
 
 
-def upsert_credentials(conn: ProviderConnection, new_values: dict[str, Any]) -> None:
+def upsert_credentials(conn: ProviderConnection, new_values: dict[str, Any]) -> bool:
     """Merge new credential values with stored ones; empty strings leave existing values untouched."""
     current = decrypt_credentials(conn.credentials_encrypted)
-    for k, v in new_values.items():
-        if v is None or v == "":
-            continue
-        current[k] = v
-    conn.credentials_encrypted = encrypt_credentials(current) if current else None
+    merged = {**current, **{k: v for k, v in new_values.items() if v is not None and v != ""}}
+    if merged == current:
+        return False
+    conn.credentials_encrypted = encrypt_credentials(merged)
+    return True
 
 
 def credential_preview(conn: ProviderConnection) -> dict[str, str]:
@@ -181,10 +196,10 @@ def run_health_check(db: Session, conn: ProviderConnection) -> dict[str, Any]:
     return payload
 
 
-def record_usage(db: Session, *, project_id: uuid.UUID | None, provider_key: str, operation: str,
+def record_usage(db: Session, *, brand_id: uuid.UUID | None, provider_key: str, operation: str,
                  connection_id: uuid.UUID | None = None, job_id: uuid.UUID | None = None, units: float = 1,
                  unit_type: str = "requests", tokens_in: int = 0, tokens_out: int = 0, details: dict[str, Any] | None = None) -> None:
-    db.add(ProviderUsage(project_id=project_id, connection_id=connection_id, provider_key=provider_key, operation=operation,
+    db.add(ProviderUsage(brand_id=brand_id, connection_id=connection_id, provider_key=provider_key, operation=operation,
                          units=units, unit_type=unit_type, tokens_in=tokens_in, tokens_out=tokens_out, job_id=job_id,
                          details=details or {}))
 

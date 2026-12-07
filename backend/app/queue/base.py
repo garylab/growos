@@ -14,9 +14,10 @@ from app.models import CollectionJob
 
 class TaskQueue(ABC):
     @abstractmethod
-    def enqueue(self, db: Session, *, task_type: str, params: dict[str, Any], project_id: uuid.UUID | None,
+    def enqueue(self, db: Session, *, task_type: str, params: dict[str, Any], brand_id: uuid.UUID | None,
                 idempotency_key: str | None = None, priority: int = 100, max_attempts: int = 3,
-                scheduled_at: datetime | None = None, triggered_by: str = "user") -> CollectionJob: ...
+                scheduled_at: datetime | None = None, triggered_by: str = "user",
+                run_id: uuid.UUID | None = None, run_label: str | None = None) -> CollectionJob: ...
 
     @abstractmethod
     def claim(self, db: Session, worker_id: str, task_types: list[str] | None = None) -> CollectionJob | None: ...

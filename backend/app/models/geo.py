@@ -14,7 +14,7 @@ from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 class PromptDefinition(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "prompt_definitions"
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     intent: Mapped[str] = mapped_column(String(40), default="informational", nullable=False)  # informational|commercial|comparison|navigational|transactional
     topic: Mapped[str | None] = mapped_column(String(120))
@@ -28,9 +28,9 @@ class PromptDefinition(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class AIAnswerObservation(UUIDPrimaryKeyMixin, Base):
     """One sampled answer from one AI provider for one prompt. Never overwritten."""
     __tablename__ = "ai_answer_observations"
-    __table_args__ = (Index("ix_ai_obs_project_run", "project_id", "run_id"),)
+    __table_args__ = (Index("ix_ai_obs_brand_run", "brand_id", "run_id"),)
 
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     prompt_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("prompt_definitions.id", ondelete="CASCADE"), index=True)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("collection_jobs.id", ondelete="SET NULL"))
     artifact_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("raw_artifacts.id", ondelete="SET NULL"))
@@ -63,7 +63,7 @@ class AIAnswerMention(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "ai_answer_mentions"
 
     observation_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ai_answer_observations.id", ondelete="CASCADE"), index=True)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     entity_type: Mapped[str] = mapped_column(String(20), nullable=False)  # brand|competitor
     entity_name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     competitor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("competitors.id", ondelete="CASCADE"))

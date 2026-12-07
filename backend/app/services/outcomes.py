@@ -24,7 +24,7 @@ def measure_action(db: Session, action: ActionRecord, window_days: int = 28) -> 
     if cmp_end < cmp_start:
         return out
     # Search Console for target urls/keywords
-    domains = D.primary_domains(db, action.project_id)
+    domains = D.primary_domains(db, action.brand_id)
     for metric in ("clicks", "impressions", "ctr", "position"):
         b = _gsc_metric(db, domains, action, metric, base_start, base_end)
         c = _gsc_metric(db, domains, action, metric, cmp_start, cmp_end)
@@ -93,7 +93,7 @@ def _analytics_metric(db: Session, domains, action: ActionRecord, metric: str, s
 
 
 def _ai_rate(db: Session, action: ActionRecord, start: date, end: date) -> float | None:
-    filters = [AIAnswerObservation.project_id == action.project_id, AIAnswerObservation.error.is_(None),
+    filters = [AIAnswerObservation.brand_id == action.brand_id, AIAnswerObservation.error.is_(None),
                AIAnswerObservation.observed_at >= datetime.combine(start, datetime.min.time(), tzinfo=UTC),
                AIAnswerObservation.observed_at <= datetime.combine(end, datetime.max.time(), tzinfo=UTC)]
     if action.target_prompt_ids:
@@ -107,7 +107,7 @@ def _measurement(action: ActionRecord, key: str, source: str, mtype: str, b: flo
                  bs: date, be: date, cs: date, ce: date, details: dict[str, Any]) -> OutcomeMeasurement:
     delta = (c - b) if (b is not None and c is not None) else None
     pct = (delta / b * 100) if (delta is not None and b) else None
-    return OutcomeMeasurement(action_id=action.id, project_id=action.project_id, metric_key=key, source=source, measurement_type=mtype,
+    return OutcomeMeasurement(action_id=action.id, brand_id=action.brand_id, metric_key=key, source=source, measurement_type=mtype,
                               baseline_period={"start": bs.isoformat(), "end": be.isoformat()},
                               comparison_period={"start": cs.isoformat(), "end": ce.isoformat()},
                               baseline_value=b, current_value=c, delta=delta, delta_pct=round(pct, 2) if pct is not None else None, details=details)

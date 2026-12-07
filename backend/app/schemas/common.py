@@ -13,7 +13,7 @@ class ORMModel(BaseModel):
 
 class JobOut(ORMModel):
     id: uuid.UUID
-    project_id: uuid.UUID | None
+    brand_id: uuid.UUID | None
     task_type: str
     params: dict[str, Any]
     status: str
@@ -32,6 +32,24 @@ class JobOut(ORMModel):
     result: dict[str, Any] | None
     triggered_by: str
     created_at: datetime
+    run_id: uuid.UUID | None = None
+    run_label: str | None = None
+
+
+class JobRunOut(BaseModel):
+    """One pipeline: the jobs enqueued together by a single action, rolled up for the Jobs list."""
+    run_id: uuid.UUID
+    label: str
+    status: str
+    triggered_by: str
+    total: int
+    counts: dict[str, int]
+    progress: int
+    task_types: list[str]
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_seconds: float | None
 
 
 class JobLogOut(ORMModel):
@@ -57,7 +75,7 @@ class ScheduleIn(BaseModel):
 
 class ScheduleOut(ORMModel):
     id: uuid.UUID
-    project_id: uuid.UUID
+    brand_id: uuid.UUID
     task_type: str
     params: dict[str, Any]
     interval_minutes: int

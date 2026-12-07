@@ -7,16 +7,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import Principal, get_editable_project, get_principal, get_project
+from app.api.deps import Principal, get_editable_brand, get_principal, get_brand
 from app.core.db import get_db
-from app.models import ContentDraft, Project
+from app.models import ContentDraft, Brand
 from app.models.content import CHANNELS, CONTENT_KINDS, CONTENT_STATUSES
 from app.queue import get_queue
 from app.schemas.common import JobOut
 from app.services.content_studio import GENERATOR_PROVIDERS
 from app.services.providers import list_connections_for
 
-router = APIRouter(prefix="/projects/{project_id}/content", tags=["content"])
+router = APIRouter(prefix="/brands/{brand_id}/content", tags=["content"])
 
 
 class GenerateIn(BaseModel):
@@ -43,9 +43,9 @@ def _out(d: ContentDraft) -> dict:
 
 
 @router.get("/writers")
-def writers(project: Project = Depends(get_project), db: Session = Depends(get_db)):
+def writers(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     """AI providers available for writing. Ollama means fully local, open-source generation."""
-    conns = [c for c in list_connections_for(db, project.id, "ai") if c.provider_key in GENERATOR_PROVIDERS]
+    conns = [c for c in list_connections_for(db, brand.id, "ai") if c.provider_key in GENERATOR_PROVIDERS]
     return {"writers": [{"provider_key": c.provider_key, "display_name": c.display_name, "status": c.status,
                          "model": (c.config or {}).get("analysis_model") or (c.config or {}).get("model"),
                          "local": c.provider_key == "ollama"} for c in conns],
@@ -53,10 +53,10 @@ def writers(project: Project = Depends(get_project), db: Session = Depends(get_d
 
 
 @router.get("")
-def list_drafts(project: Project = Depends(get_project), plan_item_id: uuid.UUID | None = None,
+def list_drafts(brand: Brand = Depends(get_brand), plan_item_id: uuid.UUID | None = None,
                 kind: str | None = None, status: str | None = None, limit: int = Query(100, le=500),
                 db: Session = Depends(get_db)):
-    stmt = select(ContentDraft).where(ContentDraft.project_id == project.id).order_by(desc(ContentDraft.created_at)).limit(limit)
+    stmt = select(ContentDraft).where(ContentDraft.brand_id == brand.id).order_by(desc(ContentDraft.created_at)).limit(limit)
     if plan_item_id:
         stmt = stmt.where(ContentDraft.plan_item_id == plan_item_id)
     if kind:
@@ -67,25 +67,25 @@ def list_drafts(project: Project = Depends(get_project), plan_item_id: uuid.UUID
 
 
 @router.post("/generate", response_model=JobOut, status_code=202)
-def generate_draft(body: GenerateIn, project: Project = Depends(get_editable_project), db: Session = Depends(get_db),
+def generate_draft(body: GenerateIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
                    principal: Principal = Depends(get_principal)):
     if body.kind not in CONTENT_KINDS:
         raise HTTPException(400, f"kind must be one of {CONTENT_KINDS}")
     if body.channel not in CHANNELS:
         raise HTTPException(400, f"channel must be one of {CHANNELS}")
     params = {**body.model_dump(mode="json"), "created_by": str(principal.id) if principal.id else None}
-    job = get_queue().enqueue(db, task_type="generate_content", params=params, project_id=project.id,
-                              priority=30, max_attempts=1)
+    job = get_queue().enqueue(db, task_type="generate_content", params=params, brand_id=brand.id,
+                              priority=30, max_attempts=1, run_label="Write content")
     db.commit()
     db.refresh(job)
     return job
 
 
 @router.patch("/{draft_id}")
-def update_draft(draft_id: uuid.UUID, body: DraftUpdate, project: Project = Depends(get_editable_project),
+def update_draft(draft_id: uuid.UUID, body: DraftUpdate, brand: Brand = Depends(get_editable_brand),
                  db: Session = Depends(get_db)):
     d = db.get(ContentDraft, draft_id)
-    if d is None or d.project_id != project.id:
+    if d is None or d.brand_id != brand.id:
         raise HTTPException(404, "Draft not found")
     data = body.model_dump(exclude_unset=True)
     if "status" in data and data["status"] not in CONTENT_STATUSES:
@@ -101,9 +101,9 @@ def update_draft(draft_id: uuid.UUID, body: DraftUpdate, project: Project = Depe
 
 
 @router.delete("/{draft_id}", status_code=204)
-def delete_draft(draft_id: uuid.UUID, project: Project = Depends(get_editable_project), db: Session = Depends(get_db)):
+def delete_draft(draft_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
     d = db.get(ContentDraft, draft_id)
-    if d is None or d.project_id != project.id:
+    if d is None or d.brand_id != brand.id:
         raise HTTPException(404, "Draft not found")
     db.delete(d)
     db.commit()

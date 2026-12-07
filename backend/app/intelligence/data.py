@@ -13,8 +13,8 @@ from app.models import (AIAnswerMention, AIAnswerObservation, AnalyticsEvent, Au
                         PromptDefinition, SearchObservation)
 
 
-def primary_domains(db: Session, project_id: uuid.UUID) -> list[Domain]:
-    return db.scalars(select(Domain).where(Domain.project_id == project_id, Domain.role == "primary", Domain.is_active.is_(True))).all()
+def primary_domains(db: Session, brand_id: uuid.UUID) -> list[Domain]:
+    return db.scalars(select(Domain).where(Domain.brand_id == brand_id, Domain.role == "primary", Domain.is_active.is_(True))).all()
 
 
 def latest_crawl_run(db: Session, domain_id: uuid.UUID) -> CrawlRun | None:
@@ -35,9 +35,9 @@ def gsc_available(db: Session, domain_id: uuid.UUID) -> bool:
     return db.scalar(select(func.count()).select_from(SearchObservation).where(SearchObservation.domain_id == domain_id)) > 0
 
 
-def gsc_query_page_rows(db: Session, domain_id: uuid.UUID, days: int = 28, min_impressions: int = 1, limit: int = 2000) -> list[dict[str, Any]]:
+def gsc_query_page_rows(db: Session, domain_id: uuid.UUID, days: int = 28, min_impressions: int = 1, limit: int = 2000, window: tuple[date, date] | None = None) -> list[dict[str, Any]]:
     """Aggregated query × page rows over a window (first-party)."""
-    start, end = gsc_window(days)
+    start, end = window or gsc_window(days)
     q = (select(SearchObservation.query, SearchObservation.page, func.sum(SearchObservation.clicks).label("clicks"),
                 func.sum(SearchObservation.impressions).label("impressions"),
                 (func.sum(SearchObservation.position * SearchObservation.impressions) / func.nullif(func.sum(SearchObservation.impressions), 0)).label("position"),
@@ -66,8 +66,8 @@ def gsc_totals(db: Session, domain_id: uuid.UUID, start: date, end: date) -> dic
             "start": start.isoformat(), "end": end.isoformat()}
 
 
-def gsc_daily(db: Session, domain_id: uuid.UUID, days: int = 90) -> list[dict[str, Any]]:
-    start, end = gsc_window(days)
+def gsc_daily(db: Session, domain_id: uuid.UUID, days: int = 90, window: tuple[date, date] | None = None) -> list[dict[str, Any]]:
+    start, end = window or gsc_window(days)
     q = (select(SearchObservation.date, func.sum(SearchObservation.clicks), func.sum(SearchObservation.impressions),
                 func.sum(SearchObservation.position * SearchObservation.impressions) / func.nullif(func.sum(SearchObservation.impressions), 0))
          .where(SearchObservation.domain_id == domain_id, SearchObservation.date >= start, SearchObservation.date <= end,
@@ -77,8 +77,8 @@ def gsc_daily(db: Session, domain_id: uuid.UUID, days: int = 90) -> list[dict[st
              "ctr": round((int(r[1] or 0) / int(r[2])) if r[2] else 0, 4), "position": round(float(r[3] or 0), 2)} for r in db.execute(q)]
 
 
-def gsc_top_pages(db: Session, domain_id: uuid.UUID, days: int = 28, limit: int = 20) -> list[dict[str, Any]]:
-    start, end = gsc_window(days)
+def gsc_top_pages(db: Session, domain_id: uuid.UUID, days: int = 28, limit: int = 20, window: tuple[date, date] | None = None) -> list[dict[str, Any]]:
+    start, end = window or gsc_window(days)
     q = (select(SearchObservation.page, func.sum(SearchObservation.clicks), func.sum(SearchObservation.impressions),
                 func.sum(SearchObservation.position * SearchObservation.impressions) / func.nullif(func.sum(SearchObservation.impressions), 0))
          .where(SearchObservation.domain_id == domain_id, SearchObservation.date >= start, SearchObservation.date <= end,
@@ -88,8 +88,8 @@ def gsc_top_pages(db: Session, domain_id: uuid.UUID, days: int = 28, limit: int 
              "ctr": round((int(r[1] or 0) / int(r[2])) if r[2] else 0, 4), "position": round(float(r[3] or 0), 2)} for r in db.execute(q)]
 
 
-def gsc_top_queries(db: Session, domain_id: uuid.UUID, days: int = 28, limit: int = 50) -> list[dict[str, Any]]:
-    start, end = gsc_window(days)
+def gsc_top_queries(db: Session, domain_id: uuid.UUID, days: int = 28, limit: int = 50, window: tuple[date, date] | None = None) -> list[dict[str, Any]]:
+    start, end = window or gsc_window(days)
     q = (select(SearchObservation.query, func.sum(SearchObservation.clicks), func.sum(SearchObservation.impressions),
                 func.sum(SearchObservation.position * SearchObservation.impressions) / func.nullif(func.sum(SearchObservation.impressions), 0))
          .where(SearchObservation.domain_id == domain_id, SearchObservation.date >= start, SearchObservation.date <= end,
@@ -100,17 +100,17 @@ def gsc_top_queries(db: Session, domain_id: uuid.UUID, days: int = 28, limit: in
 
 
 # ------------------------------------------------------------------ GEO
-def latest_runs(db: Session, project_id: uuid.UUID, n: int = 2) -> list[uuid.UUID]:
+def latest_runs(db: Session, brand_id: uuid.UUID, n: int = 2) -> list[uuid.UUID]:
     q = (select(AIAnswerObservation.run_id, func.max(AIAnswerObservation.observed_at).label("t"))
-         .where(AIAnswerObservation.project_id == project_id).group_by(AIAnswerObservation.run_id).order_by(desc("t")).limit(n))
+         .where(AIAnswerObservation.brand_id == brand_id).group_by(AIAnswerObservation.run_id).order_by(desc("t")).limit(n))
     return [r[0] for r in db.execute(q)]
 
 
-def visibility_by_prompt(db: Session, project_id: uuid.UUID, run_id: uuid.UUID) -> list[dict[str, Any]]:
+def visibility_by_prompt(db: Session, brand_id: uuid.UUID, run_id: uuid.UUID) -> list[dict[str, Any]]:
     """Per prompt × provider: samples, brand mention rate, avg position, competitor mention rates, citations."""
-    obs = db.scalars(select(AIAnswerObservation).where(AIAnswerObservation.project_id == project_id,
+    obs = db.scalars(select(AIAnswerObservation).where(AIAnswerObservation.brand_id == brand_id,
                                                        AIAnswerObservation.run_id == run_id, AIAnswerObservation.error.is_(None))).all()
-    prompts = {p.id: p for p in db.scalars(select(PromptDefinition).where(PromptDefinition.project_id == project_id)).all()}
+    prompts = {p.id: p for p in db.scalars(select(PromptDefinition).where(PromptDefinition.brand_id == brand_id)).all()}
     obs_ids = [o.id for o in obs]
     mentions = db.scalars(select(AIAnswerMention).where(AIAnswerMention.observation_id.in_(obs_ids))).all() if obs_ids else []
     by_obs: dict[uuid.UUID, list[AIAnswerMention]] = {}
@@ -158,12 +158,12 @@ def visibility_by_prompt(db: Session, project_id: uuid.UUID, run_id: uuid.UUID) 
     return out
 
 
-def visibility_summary(db: Session, project_id: uuid.UUID, run_id: uuid.UUID | None) -> dict[str, Any]:
+def visibility_summary(db: Session, brand_id: uuid.UUID, run_id: uuid.UUID | None) -> dict[str, Any]:
     if run_id is None:
         return {"run_id": None, "samples": 0, "brand_mention_rate": None, "competitors": {}, "providers": []}
-    rows = visibility_by_prompt(db, project_id, run_id)
+    rows = visibility_by_prompt(db, brand_id, run_id)
     n = sum(r["samples"] for r in rows)
-    brand = sum(r["brand_mention_rate"] * r["samples"] for r in rows)
+    brand_total = sum(r["brand_mention_rate"] * r["samples"] for r in rows)
     comps: dict[str, float] = {}
     for r in rows:
         for name, v in r["competitors"].items():
@@ -173,33 +173,42 @@ def visibility_summary(db: Session, project_id: uuid.UUID, run_id: uuid.UUID | N
     observed_at = db.scalar(select(func.max(AIAnswerObservation.observed_at)).where(AIAnswerObservation.run_id == run_id))
     return {"run_id": str(run_id), "observed_at": observed_at.isoformat() if observed_at else None, "samples": n,
             "prompts": len({r["prompt_id"] for r in rows}), "providers": sorted({r["provider"] for r in rows}),
-            "brand_mention_rate": round(brand / n, 3) if n else None,
+            "brand_mention_rate": round(brand_total / n, 3) if n else None,
             "answer_shown_rate": round(shown / n, 3) if n else None,
             "own_domain_cited_rate": round(own_cited / n, 3) if n else None,
             "competitors": {k: round(v / n, 3) for k, v in sorted(comps.items(), key=lambda kv: -kv[1])} if n else {}}
 
 
 # ------------------------------------------------------------------ brand / competitor / analytics
-def recent_mentions(db: Session, project_id: uuid.UUID, days: int = 30, limit: int = 500) -> list[BrandMention]:
+def recent_mentions(db: Session, brand_id: uuid.UUID, days: int = 30, limit: int = 500) -> list[BrandMention]:
     since = datetime.now(UTC) - timedelta(days=days)
-    return db.scalars(select(BrandMention).where(BrandMention.project_id == project_id, BrandMention.collected_at >= since)
+    return db.scalars(select(BrandMention).where(BrandMention.brand_id == brand_id, BrandMention.collected_at >= since)
                       .order_by(desc(BrandMention.published_at)).limit(limit)).all()
 
 
-def recent_competitor_changes(db: Session, project_id: uuid.UUID, days: int = 30) -> list[CompetitorObservation]:
+def recent_competitor_changes(db: Session, brand_id: uuid.UUID, days: int = 30) -> list[CompetitorObservation]:
     since = datetime.now(UTC) - timedelta(days=days)
-    return db.scalars(select(CompetitorObservation).where(CompetitorObservation.project_id == project_id,
+    return db.scalars(select(CompetitorObservation).where(CompetitorObservation.brand_id == brand_id,
                                                           CompetitorObservation.changed.is_(True),
                                                           CompetitorObservation.observed_at >= since)
                       .order_by(desc(CompetitorObservation.observed_at))).all()
 
 
-def gsc_hosts(db: Session, domain_id: uuid.UUID, days: int = 90) -> list[dict[str, Any]]:
+def gsc_hosts(db: Session, domain_id: uuid.UUID, days: int = 90, *, latest_only: bool = False) -> list[dict[str, Any]]:
     """Distinct hosts appearing in Search Console page URLs (catches staging/subdomain leaks)."""
     start, end = gsc_window(days)
+    page_totals = (SearchObservation.domain_id == domain_id, SearchObservation.page != "",
+                   SearchObservation.query == "", SearchObservation.country == "", SearchObservation.device == "")
+    if latest_only:
+        # Use the property's latest imported page-data day, not each host's last appearance.
+        # Otherwise an old staging hit would keep the task open indefinitely.
+        latest = db.scalar(select(func.max(SearchObservation.date)).where(*page_totals))
+        if latest is None:
+            return []
+        start = end = latest
     rows = db.execute(select(SearchObservation.page, func.sum(SearchObservation.clicks), func.sum(SearchObservation.impressions))
-                      .where(SearchObservation.domain_id == domain_id, SearchObservation.date >= start, SearchObservation.date <= end,
-                             SearchObservation.page != "").group_by(SearchObservation.page)).all()
+                      .where(*page_totals, SearchObservation.date >= start, SearchObservation.date <= end)
+                      .group_by(SearchObservation.page).having(func.sum(SearchObservation.impressions) > 0)).all()
     hosts: dict[str, dict[str, Any]] = {}
     for page, clicks, imps in rows:
         from urllib.parse import urlsplit
@@ -207,6 +216,8 @@ def gsc_hosts(db: Session, domain_id: uuid.UUID, days: int = 90) -> list[dict[st
         if not host:
             continue
         h = hosts.setdefault(host, {"host": host, "pages": 0, "clicks": 0, "impressions": 0, "examples": []})
+        if latest_only:
+            h["date"] = end.isoformat()
         h["pages"] += 1
         h["clicks"] += int(clicks or 0)
         h["impressions"] += int(imps or 0)
@@ -336,12 +347,12 @@ def latest_performance(db: Session, domain_id: uuid.UUID) -> list[PerformanceObs
     return db.scalars(q).all()
 
 
-def target_keywords(db: Session, project_id: uuid.UUID) -> list[Keyword]:
-    return db.scalars(select(Keyword).where(Keyword.project_id == project_id, Keyword.is_target.is_(True))).all()
+def target_keywords(db: Session, brand_id: uuid.UUID) -> list[Keyword]:
+    return db.scalars(select(Keyword).where(Keyword.brand_id == brand_id, Keyword.is_target.is_(True))).all()
 
 
-def competitors(db: Session, project_id: uuid.UUID) -> list[Competitor]:
-    return db.scalars(select(Competitor).where(Competitor.project_id == project_id)).all()
+def competitors(db: Session, brand_id: uuid.UUID) -> list[Competitor]:
+    return db.scalars(select(Competitor).where(Competitor.brand_id == brand_id)).all()
 
 
 def html_pages(db: Session, run_id: uuid.UUID) -> list[PageSnapshot]:

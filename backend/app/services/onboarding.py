@@ -1,4 +1,4 @@
-"""Make a new project productive without manual setup: seed sensible recurring schedules."""
+"""Make a new brand productive without manual setup: seed sensible recurring schedules."""
 from __future__ import annotations
 
 import uuid
@@ -19,17 +19,20 @@ DEFAULT_SCHEDULES = [
     ("watch_competitor_pages", 10080, False), # weekly
     ("monitor_brand_mentions", 1440, False),  # daily
     ("run_ai_visibility", 10080, False),      # weekly
+    ("suggest_keywords", 10080, False),       # weekly; the first run bootstraps the keyword list from the website
+    ("suggest_competitors", 10080, False),    # weekly; AI-answer citations name rivals the user has not
+    ("suggest_prompts", 10080, False),        # weekly; People Also Ask keeps the prompt list current
     ("build_growth_plan", 10080, False),      # weekly (after the week's data lands)
     ("snapshot_scorecard", 1440, False),      # daily, so the scorecard trend lines fill in
     ("measure_outcomes", 1440, False),        # daily, so action results refresh as new data lands
 ]
 
 
-def seed_default_schedules(db: Session, project_id: uuid.UUID) -> int:
-    """Create the standard recurring jobs for a project. Idempotent per (task_type, domain)."""
+def seed_default_schedules(db: Session, brand_id: uuid.UUID) -> int:
+    """Create the standard recurring jobs for a brand. Idempotent per (task_type, domain)."""
     existing = {(s.task_type, (s.params or {}).get("domain_id")) for s in
-                db.scalars(select(Schedule).where(Schedule.project_id == project_id)).all()}
-    domains = db.scalars(select(Domain).where(Domain.project_id == project_id, Domain.role == "primary",
+                db.scalars(select(Schedule).where(Schedule.brand_id == brand_id)).all()}
+    domains = db.scalars(select(Domain).where(Domain.brand_id == brand_id, Domain.role == "primary",
                                               Domain.is_active.is_(True))).all()
     now = datetime.now(UTC)
     made = 0
@@ -39,9 +42,9 @@ def seed_default_schedules(db: Session, project_id: uuid.UUID) -> int:
             did = str(d.id) if d else None
             if (task, did) in existing:
                 continue
-            db.add(Schedule(project_id=project_id, task_type=task, params={"domain_id": did} if did else {},
+            db.add(Schedule(brand_id=brand_id, task_type=task, params={"domain_id": did} if did else {},
                             interval_minutes=interval, is_enabled=True,
-                            # Stagger first runs so a new project does not fire everything at once.
+                            # Stagger first runs so a new brand does not fire everything at once.
                             next_run_at=now + timedelta(minutes=2 * (i + 1)),
                             label=f"{task} (auto)"))
             made += 1

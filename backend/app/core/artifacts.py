@@ -17,10 +17,10 @@ def artifacts_root() -> Path:
     return root
 
 
-def store_bytes(project_id: uuid.UUID | str, kind: str, data: bytes, ext: str) -> tuple[str, str, int]:
+def store_bytes(brand_id: uuid.UUID | str, kind: str, data: bytes, ext: str) -> tuple[str, str, int]:
     """Store bytes, return (relative_path, sha256, size)."""
     now = datetime.now(UTC)
-    rel_dir = Path(str(project_id)) / kind / now.strftime("%Y/%m/%d")
+    rel_dir = Path(str(brand_id)) / kind / now.strftime("%Y/%m/%d")
     (artifacts_root() / rel_dir).mkdir(parents=True, exist_ok=True)
     sha = hashlib.sha256(data).hexdigest()
     rel_path = rel_dir / f"{now.strftime('%H%M%S')}-{sha[:12]}.{ext}"
@@ -28,8 +28,8 @@ def store_bytes(project_id: uuid.UUID | str, kind: str, data: bytes, ext: str) -
     return str(rel_path), sha, len(data)
 
 
-def store_json(project_id: uuid.UUID | str, kind: str, payload: Any) -> tuple[str, str, int]:
-    return store_bytes(project_id, kind, json.dumps(payload, ensure_ascii=False, default=str).encode(), "json")
+def store_json(brand_id: uuid.UUID | str, kind: str, payload: Any) -> tuple[str, str, int]:
+    return store_bytes(brand_id, kind, json.dumps(payload, ensure_ascii=False, default=str).encode(), "json")
 
 
 def read_artifact(rel_path: str) -> bytes:

@@ -34,7 +34,7 @@ class ActionUpdate(BaseModel):
 
 class ActionOut(ORMModel):
     id: uuid.UUID
-    project_id: uuid.UUID
+    brand_id: uuid.UUID
     plan_item_id: uuid.UUID | None
     title: str
     description: str | None

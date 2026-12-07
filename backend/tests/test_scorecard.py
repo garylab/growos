@@ -86,7 +86,7 @@ def test_sufficient_coverage_publishes_the_score():
 
 
 def test_zero_is_only_scored_after_data_was_actually_collected():
-    """A project that never ran mention collection must show 'no data', not a score of zero."""
+    """A brand that never ran mention collection must show 'no data', not a score of zero."""
     from app.intelligence.scorecard import brand_influence
 
     class P:

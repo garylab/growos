@@ -16,3 +16,6 @@ tmp/
 
 # Local database dumps — contain encrypted credentials; only restorable with the matching APP_SECRET_KEY.
 backups/
+
+frontend/test-results/
+frontend/playwright-report/

@@ -12,7 +12,7 @@ from app.schemas.common import ORMModel
 class ConnectionIn(BaseModel):
     provider_key: str
     display_name: str | None = None
-    project_id: uuid.UUID | None = None
+    brand_id: uuid.UUID | None = None
     credentials: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any] = Field(default_factory=dict)
 
@@ -22,9 +22,9 @@ class ConnectionUpdate(BaseModel):
     credentials: dict[str, Any] | None = None
     config: dict[str, Any] | None = None
     is_enabled: bool | None = None
-    # None means "all projects". Omitting the field leaves the scope untouched, so the route
+    # None means "all brands". Omitting the field leaves the scope untouched, so the route
     # checks model_fields_set rather than the value to tell the two apart.
-    project_id: uuid.UUID | None = None
+    brand_id: uuid.UUID | None = None
 
 
 class ConnectionTestIn(BaseModel):
@@ -35,7 +35,7 @@ class ConnectionTestIn(BaseModel):
 
 class ConnectionOut(ORMModel):
     id: uuid.UUID
-    project_id: uuid.UUID | None
+    brand_id: uuid.UUID | None
     provider_key: str
     category: str
     display_name: str
