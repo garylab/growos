@@ -21,7 +21,7 @@ from app.core.security import hash_password, hash_token, needs_rehash, new_sessi
 from app.models import GoogleLoginState, Brand, BrandMember, User, UserSession
 from app.models.account import AccountMembership, INITIAL_ACCOUNT
 from app.models.user import MEMBER_ROLES, ROLES, USER_ROLES, split_role, unified_role
-from app.schemas.auth import (LoginIn, MemberIn, MemberOut, PasswordChange, ProfileUpdate, RoleIn, SessionOut,
+from app.schemas.auth import (AccountSettings, LoginIn, MemberIn, MemberOut, PasswordChange, ProfileUpdate, RoleIn, SessionOut,
                               UserCreate, UserOut, UserUpdate)
 
 router = APIRouter(tags=["auth"])
@@ -146,12 +146,33 @@ def accounts(db: Session = Depends(get_db), principal: Principal = Depends(get_p
         return []
     user = principal.user
     def option(owner, role, own):
-        return {"id": owner.personal_account_id, "email": owner.email, "name": owner.name,
+        return {"id": owner.personal_account_id, "email": owner.email, "name": owner.account_display_name,
                 "role": role, "is_own": own, "can_provision_password": user.personal_account_id == INITIAL_ACCOUNT}
     guests = db.execute(select(User, AccountMembership.role).join(
         AccountMembership, AccountMembership.account_id == User.personal_account_id
     ).where(AccountMembership.user_id == user.id, AccountMembership.is_active).order_by(User.email))
     return [option(user, "admin", True), *(option(owner, role, False) for owner, role in guests)]
+
+
+def _account_owner(db: Session, principal: Principal) -> User:
+    owner = db.scalar(select(User).where(User.personal_account_id == principal.account_id))
+    if owner is None:
+        raise HTTPException(404, "Account has no owner yet")
+    return owner
+
+
+@router.get("/account")
+def account_settings(db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    owner = _account_owner(db, principal)
+    return {"display_name": owner.account_display_name or owner.email}
+
+
+@router.patch("/account", response_model=AccountSettings)
+def update_account_settings(body: AccountSettings, db: Session = Depends(get_db), principal: Principal = Depends(require_admin)):
+    owner = _account_owner(db, principal)
+    owner.account_display_name = body.display_name
+    db.commit()
+    return body
 
 
 @router.get("/auth/me", response_model=UserOut)

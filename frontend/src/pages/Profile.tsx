@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { useAppStore, type CurrentUser } from "@/store/app";
+import { useAppStore } from "@/store/app";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, Input, PasswordInput } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { Field, PasswordInput } from "@/components/ui/input";
 import { EmptyState, ErrorBox, Loading, PageHeader } from "@/components/ui/misc";
 import { TimeAgo } from "@/components/ui/time";
 
@@ -14,70 +13,38 @@ interface Me { id: string; email: string; name: string | null; role: string; is_
 export function ProfilePage() {
   const user = useAppStore((s) => s.user);
   const { data: me, isLoading, error } = useQuery({ queryKey: ["me", user?.id], queryFn: () => api.get<Me>("/auth/me"), enabled: !!user });
-  if (!user) return <div><PageHeader title="Account" /><EmptyState title="System access">Sign in with a personal account to manage your profile and password.</EmptyState></div>;
+  if (!user) return <div><PageHeader title="Profile" /><EmptyState title="System access">Sign in with a personal account to manage your profile and password.</EmptyState></div>;
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!me) return null;
   return (
     <div>
-      <PageHeader title="Account" info="Your profile on this installation. Only an administrator can change your role, email or access to brands." />
-      <div className="grid gap-4 lg:grid-cols-2">
-        <AccountCard me={me} />
-        <NameCard me={me} />
+      <PageHeader title="Profile" />
+      <div className="grid max-w-4xl gap-4">
+        <RegistrationCard me={me} />
         <PasswordCard />
       </div>
     </div>
   );
 }
 
-function AccountCard({ me }: { me: Me }) {
+function RegistrationCard({ me }: { me: Me }) {
   return (
     <Card>
-      <CardHeader><CardTitle>Account</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Registration details</CardTitle></CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[8rem_1fr] gap-y-2 text-sm">
+          <dt className="text-muted-foreground">Name</dt>
+          <dd>{me.name || "—"}</dd>
           <dt className="text-muted-foreground">Email</dt>
           <dd className="truncate" title={me.email}>{me.email}</dd>
-          <dt className="text-muted-foreground">Role</dt>
-          <dd><Badge variant={me.role === "admin" ? "info" : "muted"}>{me.role === "admin" ? "admin" : "member"}</Badge></dd>
           <dt className="text-muted-foreground">Status</dt>
           <dd>{me.is_active ? "Active" : <span className="text-red-600 dark:text-red-400">Disabled</span>}</dd>
           <dt className="text-muted-foreground">Last signed in</dt>
           <dd><TimeAgo value={me.last_login_at} fallback="never" /></dd>
-          <dt className="text-muted-foreground">Member since</dt>
-          <dd><TimeAgo value={me.created_at} /></dd>
+          <dt className="text-muted-foreground">Registered</dt>
+          <dd><time dateTime={me.created_at}>{new Date(me.created_at).toLocaleDateString()}</time></dd>
         </dl>
-      </CardContent>
-    </Card>
-  );
-}
-
-function NameCard({ me }: { me: Me }) {
-  const qc = useQueryClient();
-  const setUser = useAppStore((s) => s.setUser);
-  const user = useAppStore((s) => s.user);
-  const [name, setName] = useState(me.name ?? "");
-  useEffect(() => { setName(me.name ?? ""); }, [me.name]);
-  const save = useMutation({
-    mutationFn: () => api.patch<CurrentUser>("/auth/me", { name }),
-    onSuccess: (u) => {
-      if (user) setUser({ ...user, name: u.name });   // the sidebar reads the store
-      qc.invalidateQueries({ queryKey: ["me"] });     // ...this card reads the query
-      qc.invalidateQueries({ queryKey: ["users"] });  // ...and Team lists every account
-    },
-  });
-  return (
-    <Card>
-      <CardHeader><CardTitle info="Shown on assigned checklist items and in the team list. Leave it empty to be shown by email.">Display name</CardTitle></CardHeader>
-      <CardContent>
-        <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder={me.email} /></Field>
-          <ErrorBox error={save.error} />
-          <div className="flex items-center gap-2">
-            <Button type="submit" disabled={save.isPending || name === (me.name ?? "")}>Save</Button>
-            {save.isSuccess && name === (me.name ?? "") && <span className="text-xs text-emerald-600 dark:text-emerald-400">Saved</span>}
-          </div>
-        </form>
       </CardContent>
     </Card>
   );
@@ -98,7 +65,7 @@ function PasswordCard() {
     onError: (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
   });
   return (
-    <Card className="lg:col-span-2">
+    <Card>
       <CardHeader><CardTitle info="Changing your password signs out every device, including this one.">Change password</CardTitle></CardHeader>
       <CardContent>
         <form className="grid gap-3 md:grid-cols-3" onSubmit={(e) => { e.preventDefault(); setError(null); change.mutate(); }}>

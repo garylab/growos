@@ -56,6 +56,11 @@ class UserUpdate(BaseModel):
     must_change_password: bool | None = None
 
 
+class AccountSettings(BaseModel):
+    model_config = {"extra": "forbid", "str_strip_whitespace": True}
+    display_name: str = Field(min_length=1, max_length=200)
+
+
 class ProfileUpdate(BaseModel):
     """What a signed-in person may change about their own account. Role and status are deliberately absent."""
     name: str | None = Field(default=None, max_length=200)

@@ -30,6 +30,8 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "users"
 
     personal_account_id: Mapped[uuid.UUID] = mapped_column(unique=True, default=uuid.uuid4)
+    account_display_name: Mapped[str | None] = mapped_column(String(200),
+        default=lambda context: context.get_current_parameters().get("name"))
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     name: Mapped[str | None] = mapped_column(String(200))
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)

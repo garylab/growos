@@ -67,6 +67,7 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate: () => void 
 
 export function AppShell({ entry = false }: { entry?: boolean }) {
   const location = useLocation();
+  const showAccountSwitcher = entry && ENTRY_NAV.some(item => item.to === (location.pathname.replace(/\/$/, "") || "/"));
   const { data: brands } = useBrands();
   const brandId = useBrandId();
   const currentBrand = brands?.find(b => b.id === brandId);
@@ -101,7 +102,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
           <div className="ml-auto flex items-center gap-1">
             {!entry && canEdit && <RunJobsButton />}
-            {location.pathname === "/" && <AccountSwitcher />}
+            {showAccountSwitcher && <AccountSwitcher />}
             <button className="py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><X className="h-5 w-5" /></button>
           </div>
         </div>
@@ -138,7 +139,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
           <div className="ml-auto flex items-center gap-2">
             <NotificationBell align="right" />
-            {location.pathname === "/" && <AccountSwitcher />}
+            {showAccountSwitcher && <AccountSwitcher />}
           </div>
         </header>
         <main className="flex-1 min-w-0 overflow-y-auto">

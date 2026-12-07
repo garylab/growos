@@ -17,6 +17,7 @@ import { ActionsPage } from "@/pages/Actions";
 import { IntegrationsPage } from "@/pages/Integrations";
 import { SettingsPage } from "@/pages/Settings";
 import { JobsPage } from "@/pages/Jobs";
+import { AccountPage } from "@/pages/Account";
 import { ProfilePage } from "@/pages/Profile";
 import { brandPath, useBrandPath, useBrands } from "@/hooks/useBrand";
 import { useBrandAccess } from "@/hooks/useBrandAccess";
@@ -82,8 +83,8 @@ function Gate() {
           <Route path="/setup" element={<Setup />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
         </Route>
-        <Route path="/account" element={<ProfilePage />} />
-        <Route path="/profile" element={<Navigate to="/account" replace />} />
+        <Route path="/account" element={<AccountPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
       </Route>
       <Route path="/:brandSlug" element={<BrandGate />}>
         <Route index element={<Navigate to="overview" replace />} />
@@ -103,7 +104,7 @@ function Gate() {
         </Route>
         <Route path="integrations" element={<Navigate to="/integrations" replace />} />
         <Route path="team" element={<Navigate to="/team" replace />} />
-        <Route path="profile" element={<Navigate to="/account" replace />} />
+        <Route path="profile" element={<Navigate to="/profile" replace />} />
         <Route path="*" element={<Navigate to="../overview" replace />} />
       </Route>
     </Routes>

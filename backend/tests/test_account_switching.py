@@ -47,6 +47,7 @@ def test_account_selection_memberships_and_connections():
     result = client.post("/users", headers=owner_headers, json={"email": guest.email, "role": "viewer",
                                                         "brand_ids": [str(shared.id)]})
     assert result.status_code == 201, result.text
+    assert client.patch("/account", headers=shared_headers, json={"display_name": "Denied"}).status_code == 403
     options = client.get("/auth/accounts").json()
     assert [(a["is_own"], a["role"]) for a in options] == [(True, "admin"), (False, "member")]
     assert [b["id"] for b in client.get("/brands").json()] == [str(personal.id)]
@@ -57,6 +58,12 @@ def test_account_selection_memberships_and_connections():
     assert client.delete(f"/integrations/connections/{connection.id}").status_code == 404
 
     assert client.patch(f"/users/{guest.id}", headers=owner_headers, json={"role": "admin"}).status_code == 200
+    renamed = {"display_name": "Shared account"}
+    assert client.patch("/account", headers=shared_headers, json=renamed).json() == renamed
+    assert client.get("/account", headers=owner_headers).json() == renamed
+    assert client.get("/account").json() == {"display_name": guest.email}
+    assert client.get("/auth/accounts").json()[1]["name"] == "Shared account"
+    assert client.get("/auth/me", headers=owner_headers).json()["name"] == owner.name
     assert len(client.get("/brands", headers=shared_headers).json()) == 2
     assert client.get("/integrations/connections", headers=shared_headers).json()[0]["id"] == str(connection.id)
     assert client.get(f"/brands/{personal.id}", headers=shared_headers).status_code == 404

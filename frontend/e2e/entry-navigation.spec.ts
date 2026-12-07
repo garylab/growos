@@ -12,6 +12,7 @@ const member = (role: string) => ({ user_id: person.id, name: person.name, email
 async function mockApp(page: Page, options: { empty?: boolean; viewer?: boolean; owner?: boolean; role?: "owner" | "editor" | "viewer"; active?: number } = {}) {
   let brands = options.empty ? [] : [{ ...mockreal, logo_version: null as string | null }, { ...hirelala, logo_version: null as string | null }];
   let logoVersion = 0;
+  let displayName = "Test account";
   const users = [admin, person];
   const members: Record<string, ReturnType<typeof member>[]> = {
     [mockreal.id]: [member(options.role ?? (options.viewer ? "viewer" : "owner"))], [hirelala.id]: [member("viewer")],
@@ -32,6 +33,10 @@ async function mockApp(page: Page, options: { empty?: boolean; viewer?: boolean;
     else if (path === "/auth/logout") { await route.fulfill({ status: 204 }); return; }
     else if (path.endsWith("/chat/conversations") && method === "POST") data = { id: "conversation-1", title: "New chat", updated_at: admin.created_at };
     else if (path === "/auth/login") data = { token: "viewer-token", user: person };
+    else if (path === "/account") {
+      if (method === "PATCH") displayName = body.display_name;
+      data = { display_name: displayName };
+    }
     else if (path === "/auth/me") data = options.viewer || options.owner || options.role ? person : admin;
     else if (path === "/brands") {
       if (method === "POST") {
@@ -128,8 +133,9 @@ test("legacy bookmarks preserve their sub-page and query", async ({ page }) => {
   await mockApp(page);
   await page.goto("/seo/backlinks/links?q=example.com");
   await expect(page).toHaveURL(/\/mockreal\/seo\/backlinks\/links\?q=example.com$/);
-  await page.goto("/profile");
-  await expect(page).toHaveURL(/\/account$/);
+  await page.goto("/mockreal/profile");
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect(page.getByText("Registration details")).toBeVisible();
 });
 
 test("unknown brands never open a different brand", async ({ page }) => {
@@ -741,6 +747,18 @@ test("switching accounts shows only that account's brands and survives refresh",
   await page.route("**/api/brands", route => route.fulfill({
     json: route.request().headers()["x-account-id"] === client.id ? [hirelala] : [mockreal],
   }));
+  for (const path of ["/integrations", "/team", "/account"]) {
+    await page.goto(path);
+    await expect(page.locator("aside").getByRole("button", { name: "Switch account" })).toBeVisible();
+  }
+  await page.getByLabel("Account display name").fill("Agency");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Current password")).toHaveCount(0);
+  await page.locator('aside a[href="/profile"]').click();
+  await expect(page.getByRole("heading", { name: "Profile", exact: true })).toBeVisible();
+  await expect(page.getByText("Current password")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch account" })).toHaveCount(0);
   await page.goto("/mockreal/overview");
   await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Switch account", includeHidden: true })).toHaveCount(0);
