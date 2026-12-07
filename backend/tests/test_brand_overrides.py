@@ -15,7 +15,7 @@ def _db(brand_settings):
 
 def test_common_connection_config_applies_to_every_brand(monkeypatch):
     from app.services import providers
-    shared = SimpleNamespace(provider_key="dataforseo_labs", credentials_encrypted=None,
+    shared = SimpleNamespace(account_id=uuid.uuid4(), provider_key="dataforseo_labs", credentials_encrypted=None,
                              config={"location_name": "Germany"})
     monkeypatch.setattr(providers, "find_connection", lambda *args: shared)
     for settings in ({}, {OVERRIDES_KEY: {"dataforseo_labs": {"location_name": "France"}}}):

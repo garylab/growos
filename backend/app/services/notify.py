@@ -11,11 +11,12 @@ from email.message import EmailMessage
 from email.utils import formataddr
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.models.account import AccountMembership
 from app.models import Notification, Brand, BrandMember, User
 
 log = get_logger("notify")
@@ -46,10 +47,14 @@ def notify_brand(db: Session, brand_id: uuid.UUID, *, roles: tuple[str, ...] = (
         brand = db.get(Brand, brand_id)
         if brand and not link.startswith(f"/{brand.slug}/"):
             kwargs["link"] = f"/{brand.slug}{'/overview' if link == '/' else link}"
-    recipients: set[uuid.UUID] = set(db.scalars(
-        select(BrandMember.user_id).where(BrandMember.brand_id == brand_id, BrandMember.role.in_(roles))).all())
+    account = db.scalar(select(Brand.account_id).where(Brand.id == brand_id))
+    members = select(BrandMember.user_id).where(BrandMember.brand_id == brand_id, BrandMember.role.in_(roles))
+    allowed = User.id.in_(members)
     if admins:
-        recipients |= set(db.scalars(select(User.id).where(User.role == "admin", User.is_active.is_(True))).all())
+        allowed = or_(allowed, User.personal_account_id == account, AccountMembership.role == "admin")
+    recipients = db.scalars(select(User.id).outerjoin(AccountMembership, and_(
+        AccountMembership.user_id == User.id, AccountMembership.account_id == account
+    )).where(User.is_active, or_(User.personal_account_id == account, AccountMembership.is_active), allowed)).all()
     made = 0
     for uid in recipients:
         key = kwargs.get("dedupe_key")

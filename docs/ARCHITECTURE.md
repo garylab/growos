@@ -67,6 +67,27 @@ Every normalized record references its artifact and job, stores provider key, lo
 measurement type. Observations are append-only; Search Console rows are keyed per day (re-sync refreshes the same day because
 Google finalizes data late). Nothing is overwritten across runs: crawl runs, AI runs and competitor observations are snapshots.
 
+## One identity across multiple accounts
+
+The first sign-in with a verified Google email creates a login or links an existing one.
+Each login owns a personal account identified by `users.personal_account_id`.
+An administrator can add an existing email to another account through Members.
+`account_memberships` stores that grant and its role. The owner and account
+administrators manage all brands in the account. Members see their assigned
+brands, with permissions from `brand_members`. Removing a member removes
+access to that account and preserves the person's login and other memberships.
+
+The switch beside the logo appears for people who can access multiple accounts.
+The frontend remembers the selection on refresh and sends `X-Account-ID`.
+The API defaults to the personal account and validates membership on each
+request. Brand and provider queries use the selected account. Jobs and chat
+resolve the account from their brand, and Google callbacks use the connection
+recorded in their OAuth state.
+
+The upgrade keeps historical brands and provider connections together in the
+initial administrator's account. Existing users retain their previous roles
+there. The system automation token continues to use that account.
+
 ## Provider adapters
 
 `ProviderAdapter` (`adapters/base.py`) defines `health_check()`, `collect()`, `normalize()`, `estimate_usage()`,

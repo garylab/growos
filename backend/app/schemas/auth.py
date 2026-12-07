@@ -14,6 +14,7 @@ class LoginIn(BaseModel):
 
 
 class UserOut(ORMModel):
+    is_account_owner: bool = False
     id: uuid.UUID
     email: str
     name: str | None
@@ -37,7 +38,7 @@ class BrandAssignment(BaseModel):
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=200)
+    password: str | None = Field(default=None, min_length=8, max_length=200)
     name: str | None = None
     role: str = "member"
     must_change_password: bool = False

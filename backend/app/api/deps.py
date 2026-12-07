@@ -9,6 +9,8 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import account_scope  # register ORM account scoping
+from app.models.account import AccountMembership, INITIAL_ACCOUNT
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.security import hash_token
@@ -21,9 +23,12 @@ class Principal:
     user: User | None = None
     is_system: bool = False
 
+    account_id: uuid.UUID | None = None
+    account_role: str | None = None
+
     @property
     def is_admin(self) -> bool:
-        return self.is_system or bool(self.user and self.user.is_admin)
+        return self.is_system or (self.account_role == "admin" if self.account_role else bool(self.user and self.user.is_admin))
 
     @property
     def id(self) -> uuid.UUID | None:
@@ -45,16 +50,29 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
     if not token:
         raise HTTPException(401, "Not authenticated")
     if settings.app_auth_token and secrets.compare_digest(token, settings.app_auth_token):
-        return Principal(is_system=True)
+        db.info["account_id"] = INITIAL_ACCOUNT
+        return Principal(is_system=True, account_id=INITIAL_ACCOUNT)
     session = db.get(UserSession, hash_token(token))
     if session is None or session.expires_at < datetime.now(UTC):
         raise HTTPException(401, "Session expired or invalid")
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         raise HTTPException(401, "Account is disabled")
+    selected = request.headers.get("x-account-id")
+    try:
+        account = uuid.UUID(selected) if selected else user.personal_account_id
+    except ValueError:
+        raise HTTPException(400, "Invalid account")
+    role = "admin"
+    if account != user.personal_account_id:
+        membership = db.get(AccountMembership, (account, user.id))
+        if not membership or not membership.is_active:
+            raise HTTPException(403, "Account access removed")
+        role = membership.role
+    db.info["account_id"] = account
     session.last_seen_at = datetime.now(UTC)
     db.commit()
-    return Principal(user=user)
+    return Principal(user=user, account_id=account, account_role=role)
 
 
 def require_admin(principal: Principal = Depends(get_principal)) -> Principal:

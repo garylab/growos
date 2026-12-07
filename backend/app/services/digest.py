@@ -92,11 +92,13 @@ def send_weekly_digests(db: Session) -> dict[str, int]:
     for p in brands:
         if (p.settings or {}).get("digest_enabled") is False:
             continue
+        db.info["account_id"] = p.account_id
         d = build_digest(db, p)
         body = digest_text(p, d)
         made = notify_brand(db, p.id, kind="digest", severity="info", title=f"Weekly summary — {p.name}",
                               body=body, link="/", data=d,
                               dedupe_key=f"digest:{p.id}:{datetime.now(UTC):%Y-W%V}")
         sent += made
+    db.info.pop("account_id", None)
     db.commit()
     return {"brands": len(brands), "notifications": sent}

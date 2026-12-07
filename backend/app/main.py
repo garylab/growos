@@ -34,19 +34,20 @@ PUBLIC_PATHS = ("/api/health", "/api/meta", "/api/integrations/google/oauth/call
 
 
 def bootstrap_admin() -> None:
-    """Create the first administrator from ADMIN_EMAIL/ADMIN_PASSWORD when no users exist yet."""
-    from sqlalchemy import func, select
+    """Create the first administrator from ADMIN_EMAIL/ADMIN_PASSWORD when the initial account has no owner."""
+    from sqlalchemy import select
 
     from app.core.db import session_scope
     from app.core.security import hash_password
     from app.models import User
+    from app.models.account import INITIAL_ACCOUNT
     if not (settings.admin_email and settings.admin_password):
         return
     try:
         with session_scope() as db:
-            if db.scalar(select(func.count()).select_from(User)):
+            if db.scalar(select(User.id).where(User.personal_account_id == INITIAL_ACCOUNT)):
                 return
-            db.add(User(email=settings.admin_email.lower(), name="Administrator",
+            db.add(User(personal_account_id=INITIAL_ACCOUNT, email=settings.admin_email.lower(), name="Administrator",
                         password_hash=hash_password(settings.admin_password), role="admin"))
             log.info("admin.bootstrapped", email=settings.admin_email)
     except Exception as exc:  # noqa: BLE001 — never block startup on this

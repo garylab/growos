@@ -8,18 +8,20 @@ from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, Index, Inte
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.models.account import INITIAL_ACCOUNT
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class ProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A configured external provider (API keys are encrypted at rest)."""
     __tablename__ = "provider_connections"
+    account_id: Mapped[uuid.UUID] = mapped_column(index=True, default=INITIAL_ACCOUNT)
     # A connection is the provider plus what it was set up to do; two rows agreeing on both are one connection
     # added twice, which every collection task would then run (and pay for) twice. md5 because a custom endpoint's
     # config is larger than a btree entry allows.
     __table_args__ = (
         CheckConstraint("brand_id IS NULL", name="ck_provider_account_scope"),
-        Index("uq_provider_connection_identity", "provider_key", text("md5(config::text)"),
+        Index("uq_provider_connection_identity", "account_id", "provider_key", text("md5(config::text)"),
               unique=True, postgresql_where=text("brand_id IS NULL")),
     )
 

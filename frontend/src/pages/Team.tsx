@@ -1,3 +1,4 @@
+import { useAccounts } from "@/components/layout/AccountSwitcher";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import type { BatchAction } from "@/components/ui/batch-actions";
 import { useId, useState } from "react";
@@ -101,9 +102,9 @@ export function TeamPage() {
   const accounts = [...people.values()];
   const userRows = accounts.filter((row) => !userFilter || `${row.name ?? ""} ${row.email} ${row.assignments.map((a) => `${a.brand.brand_name} ${roleLabel(a.member.role)}`).join(" ")}`.toLowerCase().includes(userFilter.toLowerCase()));
   const batchActions: BatchAction<AccountRow>[] = isAdmin ? [
-    { label: "Disable", allowed: u => u.id !== me?.id && u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: false }); await refresh(); } },
-    { label: "Enable", allowed: u => u.id !== me?.id && !u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: true }); await refresh(); } },
-    { label: "Delete", confirm: true, allowed: u => u.id !== me?.id, run: async u => { await api.delete(`/users/${u.id}`); await refresh(); } },
+    { label: "Disable", allowed: u => !u.is_account_owner && u.id !== me?.id && u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: false }); await refresh(); } },
+    { label: "Enable", allowed: u => !u.is_account_owner && u.id !== me?.id && !u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: true }); await refresh(); } },
+    { label: "Delete", confirm: true, allowed: u => !u.is_account_owner && u.id !== me?.id, run: async u => { await api.delete(`/users/${u.id}`); await refresh(); } },
   ] : [];
   for (const brand of manageable) {
     for (const role of [...ROLES, { value: "", label: "Remove access" }]) {
@@ -178,10 +179,8 @@ function UserRow({ user, isMe, isAdmin, canManageAccess, onManageAccess }: {
   user: AccountRow; isMe: boolean; isAdmin: boolean; canManageAccess: boolean; onManageAccess: () => void;
 }) {
   const qc = useQueryClient();
-  const [pw, setPw] = useState("");
-  const [showPw, setShowPw] = useState(false);
   const refresh = () => { qc.invalidateQueries({ queryKey: ["users"] }); qc.invalidateQueries({ queryKey: ["members"] }); };
-  const update = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch<User>(`/users/${user.id}`, b), onSuccess: () => { refresh(); setPw(""); setShowPw(false); } });
+  const update = useMutation({ mutationFn: (b: Record<string, unknown>) => api.patch<User>(`/users/${user.id}`, b), onSuccess: refresh });
   const del = useMutation({ mutationFn: () => api.delete(`/users/${user.id}`), onSuccess: refresh });
   return (
     <TR><TD><SelectRow row={user} label={user.email} /></TD>
@@ -195,17 +194,10 @@ function UserRow({ user, isMe, isAdmin, canManageAccess, onManageAccess }: {
       <TD><StatusBadge status={user.is_active ? "healthy" : "disabled"} />{user.must_change_password && <Badge variant="warning" className="ml-1">must change password</Badge>}</TD>
       <TD className="text-xs text-muted-foreground"><TimeAgo value={user.last_login_at} fallback="never" /></TD>
       <TD className="text-right whitespace-nowrap">
-        {isAdmin && showPw ? (
-          <span className="inline-flex gap-1 items-center">
-            <Input className="w-44 h-8" type="text" placeholder="new password (8+)" value={pw} onChange={(e) => setPw(e.target.value)} />
-            <Button size="sm" disabled={pw.length < 8} onClick={() => update.mutate({ password: pw, must_change_password: true })}>Set</Button>
-            <Button size="sm" variant="ghost" onClick={() => { setShowPw(false); setPw(""); }}>Cancel</Button>
-          </span>
-        ) : isAdmin ? (
+        {isAdmin ? (
           <>
-            <Button size="sm" variant="ghost" onClick={() => setShowPw(true)}>Reset password</Button>
-            {!isMe && <Button size="sm" variant="ghost" onClick={() => update.mutate({ is_active: !user.is_active })}>{user.is_active ? "Disable" : "Enable"}</Button>}
-            {!isMe && <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Delete ${user.email}?`)) del.mutate(); }}>Delete</Button>}
+            {!isMe && !user.is_account_owner && <Button size="sm" variant="ghost" onClick={() => update.mutate({ is_active: !user.is_active })}>{user.is_active ? "Disable" : "Enable"}</Button>}
+            {!isMe && !user.is_account_owner && <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Remove ${user.email} from this account?`)) del.mutate(); }}>Delete</Button>}
           </>
         ) : null}
         <ErrorBox error={update.error || del.error} />
@@ -215,18 +207,20 @@ function UserRow({ user, isMe, isAdmin, canManageAccess, onManageAccess }: {
 }
 
 function NewUserForm({ brands, onDone }: { brands: Brand[]; onDone: () => void }) {
+  const { data: accounts } = useAccounts();
+  const canSetPassword = accounts?.find(a => a.is_own)?.can_provision_password ?? true;
   const [form, setForm] = useState({ email: "", password: "", name: "", role: "member", must_change_password: true });
   const [roles, setRoles] = useState<Record<string, string>>({});
   const create = useMutation({ mutationFn: () => api.post<User>("/users", {
-    ...form, brand_assignments: form.role === "admin" ? [] : Object.entries(roles).filter(([, role]) => role).map(([brand_id, role]) => ({ brand_id, role })),
+    ...form, password: form.password || undefined, brand_assignments: form.role === "admin" ? [] : Object.entries(roles).filter(([, role]) => role).map(([brand_id, role]) => ({ brand_id, role })),
   }), onSuccess: onDone });
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
       <Field label="Email"><Input aria-label="Email" type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
       <Field label="Name"><Input aria-label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-      <Field label="Temporary password" help="At least 8 characters.">
-        <PasswordInput aria-label="Temporary password" required minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-      </Field>
+      {canSetPassword && <Field label="Temporary password" help="Leave blank for someone who already has a login.">
+        <PasswordInput aria-label="Temporary password" minLength={8} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+      </Field>}
       <Field label="Account role">
         <Select aria-label="Account role" value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
           <option value="member">Member</option>
@@ -241,9 +235,9 @@ function NewUserForm({ brands, onDone }: { brands: Brand[]; onDone: () => void }
         {brands.map((brand) => <BrandRoleOptions key={brand.id} brand={brand} value={roles[brand.id] ?? ""}
           onChange={(role) => setRoles({ ...roles, [brand.id]: role })} />)}
       </fieldset>}
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.must_change_password} onChange={(e) => setForm({ ...form, must_change_password: e.target.checked })} /> Ask them to change the password at first sign-in</label>
+      {canSetPassword && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.must_change_password} onChange={(e) => setForm({ ...form, must_change_password: e.target.checked })} /> Ask them to change the password at first sign-in</label>}
       <ErrorBox error={create.error} />
-      <Button type="submit" disabled={create.isPending}>Create account</Button>
+      <Button type="submit" disabled={create.isPending}>Add person</Button>
     </form>
   );
 }

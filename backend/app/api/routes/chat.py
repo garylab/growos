@@ -79,6 +79,7 @@ def _stream(brand_id, question, history, turn_id, attempt, conversation_id):
             brand = db.get(Brand, brand_id)
             if brand is None:
                 raise ValueError("Brand unavailable")
+            db.info["account_id"] = brand.account_id
             for event in question_events(db, brand, question, history):
                 if event["type"] == "done":
                     complete = store.finish_exchange(db, turn_id, attempt, event)

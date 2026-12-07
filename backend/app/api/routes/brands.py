@@ -35,6 +35,8 @@ def list_brands(db: Session = Depends(get_db), principal: Principal = Depends(ge
 
 @router.post("", response_model=BrandOut, status_code=201)
 def create_brand(body: BrandIn, db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    if not principal.is_admin:
+        raise HTTPException(403, "An account administrator can add brands")
     if {ANALYST_KEY, OVERRIDES_KEY}.intersection(body.settings):
         raise HTTPException(400, "Manage provider settings under account Integrations.")
     slug = slugify(body.name)
@@ -139,6 +141,9 @@ def add_domain(body: DomainIn, brand: Brand = Depends(get_editable_brand), db: S
             validate_url(wu)
         except UnsafeURLError as exc:
             raise HTTPException(400, f"watch url: {exc}") from exc
+    if body.competitor_id and not db.scalar(select(Competitor.id).where(
+            Competitor.id == body.competitor_id, Competitor.brand_id == brand.id)):
+        raise HTTPException(404, "Competitor not found")
     d = Domain(brand_id=brand.id, hostname=hostname, base_url=base_url, role=body.role, competitor_id=body.competitor_id,
                watch_urls=body.watch_urls)
     if body.use_favicon and d.role == "primary" and not brand.logo_version:
@@ -171,6 +176,9 @@ def add_domain(body: DomainIn, brand: Brand = Depends(get_editable_brand), db: S
 @router.patch("/{brand_id}/domains/{domain_id}", response_model=DomainOut)
 def update_domain(body: DomainUpdate, domain: Domain = Depends(get_editable_domain), db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
+    if body.competitor_id and not db.scalar(select(Competitor.id).where(
+            Competitor.id == body.competitor_id, Competitor.brand_id == domain.brand_id)):
+        raise HTTPException(404, "Competitor not found")
     for wu in data.get("watch_urls") or []:
         try:
             validate_url(wu)

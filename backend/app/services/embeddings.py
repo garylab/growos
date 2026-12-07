@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.core.secrets import decrypt_credentials
+from app.models.account import INITIAL_ACCOUNT
 from app.models import ProviderConnection
 
 log = get_logger("embeddings")
@@ -43,13 +44,16 @@ def _local_model():
 
 def _api_key(db: Session, provider: str) -> tuple[str | None, str]:
     s = get_settings()
+    deployment_account = db.info.get("account_id", INITIAL_ACCOUNT) == INITIAL_ACCOUNT
     if provider == "gemini":
-        return (s.gemini_api_key or None), "https://generativelanguage.googleapis.com/v1beta"
+        return ((s.gemini_api_key if deployment_account else None) or None), "https://generativelanguage.googleapis.com/v1beta"
     # openai: server env first, then a provider connection (global before brand-scoped)
-    if s.openai_api_key:
+    if deployment_account and s.openai_api_key:
         return s.openai_api_key, "https://api.openai.com/v1"
     conns = list(db.scalars(select(ProviderConnection).where(
         ProviderConnection.provider_key == "openai", ProviderConnection.is_enabled.is_(True))).all())
+    if "account_id" not in db.info:
+        conns = [c for c in conns if c.account_id == INITIAL_ACCOUNT]
     conns.sort(key=lambda c: c.brand_id is not None)
     for c in conns:
         creds = decrypt_credentials(c.credentials_encrypted) or {}

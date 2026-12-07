@@ -57,7 +57,7 @@ def _check_scope(brand_id: uuid.UUID | None) -> None:
 
 
 @router.get("/providers")
-def list_providers():
+def list_providers(db: Session = Depends(get_db)):
     """Every provider, plus which of its credentials this deployment already supplies from the environment.
 
     `env_credentials` is deployment state, not a property of the adapter, so it is attached here rather than in
@@ -65,7 +65,7 @@ def list_providers():
     """
     providers = []
     for cls in ADAPTERS.values():
-        providers.append({**cls.describe(), "env_credentials": env_credential_vars(cls.key)})
+        providers.append({**cls.describe(), "env_credentials": env_credential_vars(cls.key, db.info.get("account_id"))})
     return {"categories": CATEGORIES, "providers": providers, "planned": PLANNED_ADAPTERS}
 
 
@@ -85,7 +85,7 @@ def create_connection(body: ConnectionIn, db: Session = Depends(get_db)):
     _check_scope(body.brand_id)
     allowed_cred_keys = {f.key for f in cls.credential_fields}
     creds = {k: v for k, v in body.credentials.items() if k in allowed_cred_keys}
-    from_env = env_credential_vars(cls.key)
+    from_env = env_credential_vars(cls.key, db.info.get("account_id"))
     missing = [f.key for f in cls.credential_fields
                if f.required and not creds.get(f.key) and f.key not in from_env]
     if missing:
@@ -176,7 +176,7 @@ def check_connectionless(provider_key: str, db: Session = Depends(get_db)):
         raise HTTPException(404, str(exc)) from exc
     if cls.requires_connection:
         raise HTTPException(400, "This provider requires a configured connection")
-    adapter = build_connectionless_adapter(provider_key)
+    adapter = build_connectionless_adapter(provider_key, account_id=db.info.get("account_id"))
     if provider_key == "siteone" and not adapter.installed():  # type: ignore[attr-defined]
         return _last_crawl_evidence(db)
     res = adapter.health_check()
@@ -201,7 +201,7 @@ def test_provider_configuration(provider_key: str, body: ConnectionTestIn, db: S
         stored_config = conn.config or {}
     allowed = {field.key for field in cls.credential_fields}
     entered = {key: value for key, value in body.credentials.items() if key in allowed and value not in (None, "")}
-    credentials = {**env_credentials(provider_key), **stored_credentials, **entered}
+    credentials = {**env_credentials(provider_key, db.info.get("account_id")), **stored_credentials, **entered}
     if provider_key in GOOGLE_PROVIDERS:
         credentials = {**credentials, **{key: value for key, value in google_client_credentials(credentials).items() if value}}
     try:
@@ -327,6 +327,7 @@ def google_oauth_callback(code: str | None = None, state: str = Query(...), erro
     if conn is None:
         raise HTTPException(404, "Connection not found")
     # Integrations is an account page; after connecting, the properties still to be picked are pointed out per brand.
+    db.info["account_id"] = conn.account_id
     return_path = "/integrations"
     if error or not code:
         return RedirectResponse(url=f"{return_path}?error={error or 'access_denied'}", status_code=302)

@@ -14,6 +14,8 @@ async function request<T>(method: string, path: string, body?: unknown, init?: R
   const token = useAppStore.getState().token;
   const headers: Record<string, string> = { Accept: responseType === "stream" ? "text/event-stream" : "application/json" };
   if (token) headers["X-Auth-Token"] = token;
+  const accountId = useAppStore.getState().accountId;
+  if (accountId && path !== "/auth/accounts") headers["X-Account-ID"] = accountId;
   let payload: BodyInit | undefined;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) {
@@ -32,6 +34,10 @@ async function request<T>(method: string, path: string, body?: unknown, init?: R
   const data = text ? JSON.parse(text) : null;
   if (!res.ok) {
     const detail = typeof data?.detail === "string" ? data.detail : JSON.stringify(data?.detail ?? data);
+    if (res.status === 403 && detail === "Account access removed" && accountId === useAppStore.getState().accountId) {
+      useAppStore.setState({ accountId: null, brandId: null });
+      window.location.replace("/");
+    }
     throw new ApiError(res.status, detail || res.statusText, data?.code);
   }
   return data as T;
@@ -60,7 +66,7 @@ export interface ProviderMeta { key: string; category: string; display_name: str
 export interface Prompt { id: string; text: string; intent: string; topic: string | null; language: string; country: string; is_active: boolean; samples_per_run: number; tags: string[] }
 export interface Opportunity { id: string; kind: string; module: string; title: string; description: string; why: string; evidence: Evidence[]; impact_score: number; confidence: number; effort: number; priority_score: number; score_breakdown: Record<string, unknown>; recommended_action: string; status: string; origin: string; target_urls: string[]; target_keywords: string[]; first_seen_at: string; last_seen_at: string; times_seen: number }
 export interface Evidence { type: string; table: string; record_ids: string[]; summary: string; data: Record<string, unknown>; measurement_type: string }
-export interface User { id: string; email: string; name: string | null; role: string; is_active: boolean; last_login_at: string | null; must_change_password: boolean; created_at: string }
+export interface User { is_account_owner?: boolean; id: string; email: string; name: string | null; role: string; is_active: boolean; last_login_at: string | null; must_change_password: boolean; created_at: string }
 export interface Member { user_id: string; email: string; name: string | null; role: string; user_role: string; effective_role: string; is_active: boolean; added_at: string }
 export interface ContentDraft { id: string; plan_item_id: string | null; kind: string; channel: string; topic: string; title: string | null; body: string; assets: Record<string, any>; evidence: { summary: string }[]; provider_key: string | null; model: string | null; status: string; published_url: string | null; created_at: string }
 export interface Writer { provider_key: string; display_name: string; status: string; model: string | null; local: boolean }

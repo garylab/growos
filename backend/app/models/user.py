@@ -29,6 +29,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A person who can sign in. Admins manage users and brand membership."""
     __tablename__ = "users"
 
+    personal_account_id: Mapped[uuid.UUID] = mapped_column(unique=True, default=uuid.uuid4)
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     name: Mapped[str | None] = mapped_column(String(200))
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)

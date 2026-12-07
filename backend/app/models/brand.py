@@ -8,14 +8,18 @@ from sqlalchemy import Boolean, DateTime, Float, ForeignKey, LargeBinary, String
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.models.account import INITIAL_ACCOUNT
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 
 class Brand(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "brands"
+    account_id: Mapped[uuid.UUID] = mapped_column(index=True, default=INITIAL_ACCOUNT)
+
+    __table_args__ = (UniqueConstraint("account_id", "slug", name="uq_brand_account_slug"),)
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    slug: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False)
     brand_name: Mapped[str] = mapped_column(String(200), nullable=False)
     # Keep the small normalized logo in the database; defer its bytes on ordinary brand reads.
     logo_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)

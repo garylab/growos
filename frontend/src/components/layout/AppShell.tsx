@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { samePageUnder, useBrandId, useBrandPath, useBrands } from "@/hooks/useBrand";
 import { useAppStore } from "@/store/app";
 import { ADMIN_PAGES, useBrandAccess } from "@/hooks/useBrandAccess";
+import { AccountSwitcher } from "./AccountSwitcher";
 import { BrandChat } from "../BrandChat";
 import { RunJobsButton } from "@/components/run-jobs";
 import { cn } from "@/lib/utils";
@@ -98,10 +99,11 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
         <div className="flex items-start gap-2 px-3 py-4">
           <Link to="/" title="Home" aria-label="Back to brands" onClick={() => setNavOpen(false)} className="rounded-md py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Home className="h-5 w-5" /></Link>
           <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
-          {!entry && canEdit && <div className="ml-auto">
-            <RunJobsButton />
-          </div>}
-          <button className="ml-auto py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><X className="h-5 w-5" /></button>
+          <div className="ml-auto flex items-center gap-1">
+            {!entry && canEdit && <RunJobsButton />}
+            {location.pathname === "/" && <AccountSwitcher />}
+            <button className="py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><X className="h-5 w-5" /></button>
+          </div>
         </div>
         {!entry && <div className="px-3 pt-3 pb-5 border-b">
           <Select aria-label="Current brand" className="w-full" value={brandId} onChange={(e) => {
@@ -109,7 +111,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
             else { const brand = brands?.find((p) => p.id === e.target.value); if (brand) navigate(samePageUnder(brand.slug, location)); }
           }}>
             {brands?.map((p) => <option key={p.id} value={p.id}>{p.brand_name || p.name}</option>)}
-            {canEdit && <option value="__new">+ New brand…</option>}
+            {accountAdmin && <option value="__new">+ New brand…</option>}
           </Select>
         </div>}
         <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
@@ -134,7 +136,10 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           <button aria-label="Open menu" className="text-muted-foreground hover:text-foreground" onClick={() => setNavOpen(true)}><Menu className="h-5 w-5" /></button>
           <Link to="/" title="Home" aria-label="Back to brands" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><Home className="h-5 w-5" /></Link>
           <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
-          <div className="ml-auto"><NotificationBell align="right" /></div>
+          <div className="ml-auto flex items-center gap-2">
+            <NotificationBell align="right" />
+            {location.pathname === "/" && <AccountSwitcher />}
+          </div>
         </header>
         <main className="flex-1 min-w-0 overflow-y-auto">
           <div className="w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">

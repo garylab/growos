@@ -23,7 +23,7 @@ export function BrandsPage() {
   if (isLoading) return <Loading />;
   return (
     <RowSelection rows={brands ?? []} rowKey={r => r.id}><div>
-      <PageHeader title="Brands" actions={brands?.length ? <Button onClick={() => navigate("/setup")}><Plus className="h-4 w-4" /> Add brand</Button> : undefined} />
+      <PageHeader title="Brands" actions={admin && brands?.length ? <Button onClick={() => navigate("/setup")}><Plus className="h-4 w-4" /> Add brand</Button> : undefined} />
       {!!brands?.length && <div className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <CsvExportButton filename="brands.csv" rows={brands} columns={[
         { key: "name", label: "Brand", value: b => b.brand_name || b.name },
         { key: "description", label: "Description", value: b => b.description },
@@ -36,8 +36,8 @@ export function BrandsPage() {
       <ErrorBox error={error} />
       {!error && !brands?.length ? (
         <EmptyState title="No brands yet" icon={<Building2 className="h-5 w-5" />}>
-          <p>Add your first brand to track its growth, websites and visibility.</p>
-          <Button className="mt-4" onClick={() => navigate("/setup")}><Plus className="h-4 w-4" /> Add brand</Button>
+          <p>{admin ? "Add your first brand to track its growth, websites and visibility." : "Your account administrator can assign you a brand."}</p>
+          {admin && <Button className="mt-4" onClick={() => navigate("/setup")}><Plus className="h-4 w-4" /> Add brand</Button>}
         </EmptyState>
       ) : (
         <ul aria-label="Brands" className="divide-y divide-border">

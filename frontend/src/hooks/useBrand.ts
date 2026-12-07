@@ -5,7 +5,8 @@ import { useAppStore } from "@/store/app";
 
 export function useBrands() {
   const token = useAppStore((s) => s.token);
-  return useQuery({ queryKey: ["brands", token], queryFn: () => api.get<Brand[]>("/brands") });
+  const accountId = useAppStore(s => s.accountId);
+  return useQuery({ queryKey: ["brands", token, accountId], queryFn: () => api.get<Brand[]>("/brands") });
 }
 
 export function useBrandId(): string {

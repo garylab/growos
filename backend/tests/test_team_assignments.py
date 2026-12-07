@@ -8,13 +8,13 @@ from fastapi import HTTPException
 
 from app.api.deps import Principal, get_editable_brand
 from app.api.routes.auth import create_user, set_member_role
-from app.models import Brand, BrandMember, User
+from app.models import AccountMembership, Brand, BrandMember, User
 from app.schemas.auth import RoleIn, UserCreate
 
 
 def fake_db():
     db = MagicMock()
-    db.scalar.return_value = None
+    db.scalar.side_effect = [None, uuid.uuid4()]
     db.get.return_value = Brand(id=uuid.uuid4(), name="Brand", slug="brand", brand_name="Brand")
 
     def fill_ids():
@@ -24,6 +24,7 @@ def fake_db():
                 obj.id = uuid.uuid4()
             if isinstance(obj, User):
                 obj.is_active = True
+                obj.created_at = datetime.now(UTC)
 
     db.flush.side_effect = fill_ids
     return db
@@ -89,9 +90,10 @@ def test_only_brand_admin_can_assign_roles(monkeypatch, acting_role, allowed):
     db = fake_db()
     acting = User(id=uuid.uuid4(), role="member")
     target = User(id=uuid.uuid4(), email="alex@example.com", name="Alex", role="member", is_active=True)
-    brand = Brand(id=uuid.uuid4())
+    brand = Brand(id=uuid.uuid4(), account_id=uuid.uuid4())
     existing = BrandMember(brand_id=brand.id, user_id=target.id, role="viewer", created_at=datetime.now(UTC))
-    db.get.return_value = target
+    db.get.side_effect = lambda model, key, **kwargs: AccountMembership(role="member", is_active=True) if model is AccountMembership else target
+    db.scalar.side_effect = None
     db.scalar.return_value = existing
     monkeypatch.setattr("app.api.deps.member_role", lambda *_: acting_role)
     if allowed:

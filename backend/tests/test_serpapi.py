@@ -486,6 +486,8 @@ def use_settings(monkeypatch, **values):
 
 
 class FakeConnection:
+    from app.models.account import INITIAL_ACCOUNT as account_id
+
     def __init__(self, provider_key, credentials=None, config=None):
         from app.core.secrets import encrypt_credentials
         self.provider_key = provider_key

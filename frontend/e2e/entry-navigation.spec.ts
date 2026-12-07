@@ -235,7 +235,7 @@ test("new people receive independent brand assignments without account admin rig
   await expect(page.getByRole("radiogroup", { name: "MockReal role" }).getByRole("radio", { name: "Admin", exact: true })).toBeChecked();
   expect(await page.getByRole("dialog").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("add-person-radios-mobile.png") });
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Add person" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const created = requests.find((r) => r.path === "/users" && r.method === "POST")!.body;
   expect(created.role).toBe("member");
@@ -550,7 +550,7 @@ test("account administrator creation skips individual brand assignments", async 
   await dialog.getByRole("radiogroup", { name: "MockReal role" }).getByRole("radio", { name: "Editor" }).check();
   await dialog.getByRole("combobox", { name: "Account role" }).selectOption("admin");
   await expect(dialog.getByRole("group", { name: "Brand access" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Create account" }).click();
+  await dialog.getByRole("button", { name: "Add person" }).click();
   await expect(dialog).toHaveCount(0);
   expect(requests.find(r => r.path === "/users" && r.method === "POST")?.body)
     .toMatchObject({ role: "admin", brand_assignments: [] });
@@ -725,4 +725,53 @@ test("brand chat history survives reload and supports reopening, creating and de
   await page.getByRole("button", { name: "Delete Traffic last month" }).click();
   await expect(page.getByRole("button", { name: /^Traffic last month/ })).toHaveCount(0);
   expect(history).toEqual([]);
+});
+
+test("switching accounts shows only that account's brands and survives refresh", async ({ page }) => {
+  await mockApp(page);
+  const own = { id: "own", name: "Gary", email: admin.email, is_own: true, role: "admin" };
+  const client = { id: "client", name: "Client", email: "client@example.com", is_own: false, role: "member" };
+  let joined = true;
+  await page.route("**/api/auth/accounts", route => route.fulfill({ json: joined ? [own, client] : [own] }));
+  await page.route("**/api/auth/accounts/client/membership", route => {
+    expect(route.request().method()).toBe("DELETE");
+    joined = false;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/brands", route => route.fulfill({
+    json: route.request().headers()["x-account-id"] === client.id ? [hirelala] : [mockreal],
+  }));
+  await page.goto("/mockreal/overview");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Switch account", includeHidden: true })).toHaveCount(0);
+  await page.locator("aside").getByRole("link", { name: "Back to brands" }).click();
+  const switcher = page.locator("aside").getByRole("button", { name: "Switch account" });
+  await switcher.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Switch account");
+  await switcher.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: /Your account/ })).toHaveAttribute("aria-current", "true");
+  await dialog.getByRole("button", { name: /^Client.*client@example.com/ }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("link", { name: "Open Hirelala" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open MockReal" })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Open Hirelala" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileSwitcher = page.locator("header").getByRole("button", { name: "Switch account" });
+  await mobileSwitcher.focus();
+  await expect(page.getByRole("tooltip")).toHaveText("Switch account");
+  await mobileSwitcher.press("Escape");
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await mobileSwitcher.click();
+  await expect(dialog.getByRole("button", { name: /^Client.*client@example.com/ })).toHaveAttribute("aria-current", "true");
+  const leave = dialog.getByRole("button", { name: "Leave account client@example.com" });
+  await expect(dialog.getByRole("button", { name: `Leave account ${admin.email}` })).toHaveCount(0);
+  page.once("dialog", d => d.dismiss());
+  await leave.click();
+  await expect(leave).toBeVisible();
+  page.once("dialog", d => d.accept());
+  await leave.click();
+  await expect(page.getByRole("link", { name: "Open MockReal" })).toBeVisible();
+  await expect(mobileSwitcher).toHaveCount(0);
 });

@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import select
 
+from app.core.account_scope import scope_to_brand
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.safe_http import UnsafeURLError
@@ -64,6 +65,7 @@ def run_one(worker_name: str) -> bool:
         log.info("job.start", job_id=str(job.id), task_type=job.task_type, attempt=job.attempts)
         ctx = TaskContext(db=db, queue=queue, job=job)
         try:
+            scope_to_brand(db, job.brand_id)
             handler = get_task(job.task_type)
             result = handler(ctx)
             queue.complete(db, job.id, result)

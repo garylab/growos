@@ -12,6 +12,7 @@ from app.adapters.base import ProviderAdapter
 from app.adapters.registry import get_adapter_class
 from app.core.config import get_settings
 from app.core.secrets import decrypt_credentials, encrypt_credentials, mask_secret
+from app.models.account import INITIAL_ACCOUNT
 from app.models import ProviderConnection, ProviderUsage
 
 
@@ -45,17 +46,19 @@ ENV_CREDENTIALS: dict[str, dict[str, str]] = {
 }
 
 
-def env_credential_vars(provider_key: str) -> dict[str, str]:
+def env_credential_vars(provider_key: str, account_id=None) -> dict[str, str]:
     """{credential field: env var} for the fields this deployment actually has a value for."""
+    if account_id not in (None, INITIAL_ACCOUNT):
+        return {}
     s = get_settings()
     return {field: var for field, var in ENV_CREDENTIALS.get(provider_key, {}).items()
             if getattr(s, var.lower(), "")}
 
 
-def env_credentials(provider_key: str) -> dict[str, str]:
+def env_credentials(provider_key: str, account_id=None) -> dict[str, str]:
     """{credential field: value} supplied by the environment for this provider."""
     s = get_settings()
-    return {field: getattr(s, var.lower()) for field, var in env_credential_vars(provider_key).items()}
+    return {field: getattr(s, var.lower()) for field, var in env_credential_vars(provider_key, account_id).items()}
 
 
 def google_client_credentials(stored: dict[str, Any] | None = None) -> dict[str, str]:
@@ -78,13 +81,13 @@ def build_adapter(conn: ProviderConnection) -> ProviderAdapter:
     if conn.provider_key in GOOGLE_PROVIDERS:
         creds = {**creds, **{k: v for k, v in google_client_credentials(creds).items() if v}}
     # Environment values fill only the fields the connection left empty.
-    creds = {**env_credentials(conn.provider_key), **{k: v for k, v in creds.items() if v}}
+    creds = {**env_credentials(conn.provider_key, conn.account_id), **{k: v for k, v in creds.items() if v}}
     return cls(credentials=creds, config=conn.config or {})
 
 
-def build_connectionless_adapter(provider_key: str, config: dict[str, Any] | None = None) -> ProviderAdapter:
+def build_connectionless_adapter(provider_key: str, config: dict[str, Any] | None = None, *, account_id=None) -> ProviderAdapter:
     cls = get_adapter_class(provider_key)
-    return cls(credentials=dict(env_credentials(provider_key)), config=config or {})
+    return cls(credentials=dict(env_credentials(provider_key, account_id)), config=config or {})
 
 
 def connection_features(conn: ProviderConnection) -> set[str]:
@@ -129,7 +132,7 @@ def get_adapter(db: Session, brand_id: uuid.UUID | None, provider_key: str) -> t
         return build_adapter(conn), conn
     cls = get_adapter_class(provider_key)
     if not cls.requires_connection:
-        return build_connectionless_adapter(provider_key), None
+        return build_connectionless_adapter(provider_key, account_id=db.info.get("account_id")), None
     raise ProviderNotConfigured(f"Provider '{cls.display_name}' is not configured. Add it under Integrations.")
 
 
@@ -167,7 +170,7 @@ def credential_preview(conn: ProviderConnection) -> dict[str, str]:
     """
     cls = get_adapter_class(conn.provider_key)
     creds = decrypt_credentials(conn.credentials_encrypted)
-    from_env = env_credential_vars(conn.provider_key)
+    from_env = env_credential_vars(conn.provider_key, conn.account_id)
     out = {}
     for f in cls.credential_fields:
         v = creds.get(f.key)

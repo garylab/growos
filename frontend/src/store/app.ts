@@ -6,6 +6,8 @@ export interface CurrentUser { id: string; email: string; name: string | null; r
 interface AppState {
   token: string | null;
   user: CurrentUser | null;
+  accountId: string | null;
+  selectAccount: (id: string, role: string) => void;
   brandId: string | null;
   theme: "light" | "dark";
   chatOpen: boolean;
@@ -23,6 +25,8 @@ export const useAppStore = create<AppState>()(
     (set) => ({
       token: null,
       user: null,
+      accountId: null,
+      selectAccount: (accountId, role) => set(s => ({ accountId, brandId: null, user: s.user && { ...s.user, role } })),
       brandId: null,
       theme: typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light",
       chatOpen: false,
@@ -30,7 +34,7 @@ export const useAppStore = create<AppState>()(
       setActiveChat: (scope, id) => set(s => ({ activeChats: { ...s.activeChats, [scope]: id } })),
       setChatOpen: (chatOpen) => set({ chatOpen }),
       setTheme: (theme) => set({ theme }),
-      setToken: (token) => set({ token, ...(token ? {} : { user: null }) }),
+      setToken: (token) => set({ token, accountId: null, brandId: null, user: null }),
       setUser: (user) => set({ user }),
       setBrandId: (brandId) => set({ brandId }),
     }),

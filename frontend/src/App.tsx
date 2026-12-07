@@ -1,5 +1,6 @@
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { useAccounts } from "@/components/layout/AccountSwitcher";
 import { AppShell } from "@/components/layout/AppShell";
 import { useAppStore } from "@/store/app";
 import { ChangePassword, Login } from "@/pages/Login";
@@ -58,17 +59,31 @@ export default function App() {
 }
 
 function Gate() {
+  const { data: accounts } = useAccounts();
+  const selected = useAppStore(s => s.accountId);
+  const user = useAppStore(s => s.user);
+  useEffect(() => {
+    if (!accounts?.length || !user) return;
+    const active = accounts.find(a => a.id === selected);
+    const own = accounts.find(a => a.is_own);
+    if (selected && !active && own) {
+      useAppStore.getState().selectAccount(own.id, own.role);
+      window.location.replace("/");
+    } else if ((active || own)?.role && user.role !== (active || own)!.role) {
+      useAppStore.getState().setUser({ ...user, role: (active || own)!.role });
+    }
+  }, [accounts, selected, user]);
   return (
     <Routes>
       <Route element={<AppShell entry />}>
         <Route index element={<BrandsPage />} />
         <Route path="/team" element={<TeamPage />} />
         <Route element={<AccountAdminOnly />}>
+          <Route path="/setup" element={<Setup />} />
           <Route path="/integrations" element={<IntegrationsPage />} />
         </Route>
         <Route path="/account" element={<ProfilePage />} />
         <Route path="/profile" element={<Navigate to="/account" replace />} />
-        <Route path="/setup" element={<Setup />} />
       </Route>
       <Route path="/:brandSlug" element={<BrandGate />}>
         <Route index element={<Navigate to="overview" replace />} />

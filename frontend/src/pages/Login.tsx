@@ -10,7 +10,7 @@ import { ErrorBox } from "@/components/ui/misc";
 interface Meta { auth_mode: "users" | "token"; users_exist: boolean; google_login_enabled?: boolean }
 
 const GOOGLE_ERRORS: Record<string, string> = {
-  no_account: "No GrowOS account matches that Google email. Ask an administrator to add you under Team first.",
+  disabled: "This GrowOS login has been disabled.",
   unverified: "That Google account has no verified email address.",
   mismatch: "That Google account is already linked to a different user.",
   expired: "The sign-in request expired. Please try again.",
@@ -26,7 +26,7 @@ export function Login({ googleError }: { googleError?: string | null } = {}) {
   const [error, setError] = useState<string | null>(googleError ? (GOOGLE_ERRORS[googleError] || "Google sign-in failed.") : null);
   const [busy, setBusy] = useState(false);
   const tokenMode = meta?.auth_mode === "token";
-  const googleEnabled = !tokenMode && meta?.google_login_enabled;
+  const googleEnabled = meta?.google_login_enabled;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,7 +56,7 @@ export function Login({ googleError }: { googleError?: string | null } = {}) {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle>GrowOS</CardTitle>
-          <CardDescription>{tokenMode ? "No user accounts exist yet. Sign in with the access token, then create the first administrator under Team." : "Sign in with your email and password."}</CardDescription>
+          <CardDescription>{googleEnabled ? "Your first Google sign-in creates your personal account." : tokenMode ? "Sign in with the installation access token." : "Sign in with your email and password."}</CardDescription>
         </CardHeader>
         <CardContent>
           {googleEnabled && (

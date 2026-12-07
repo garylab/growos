@@ -28,3 +28,5 @@ __all__ = [
     "BrandMention", "CompetitorObservation", "AnalyticsEvent",
     "ActionRecord", "OutcomeMeasurement", "SubmissionTarget",
 ]
+
+from app.models.account import AccountMembership
