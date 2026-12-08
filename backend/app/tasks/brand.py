@@ -32,7 +32,7 @@ def monitor_brand_mentions(ctx: TaskContext) -> dict[str, Any]:
     wanted = set(ctx.params.get("provider_keys") or [])
     for key in CONNECTIONLESS_SOURCES:
         if not wanted or key in wanted:
-            sources.append((key, build_connectionless_adapter(key), None))
+            sources.append((key, build_connectionless_adapter(key, db=ctx.db, account_id=ctx.db.info.get("account_id")), None))
     for conn in list_connections_for(ctx.db, brand.id, "brand"):
         # Any brand provider that declares it finds mentions takes part, so adding a source is registering an
         # adapter rather than also remembering to extend a list here.

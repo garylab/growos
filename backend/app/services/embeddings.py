@@ -20,6 +20,8 @@ from app.core.logging import get_logger
 from app.core.secrets import decrypt_credentials
 from app.models.account import INITIAL_ACCOUNT
 from app.models import ProviderConnection
+from app.adapters.registry import get_adapter_class
+from app.services.providers import resolved_credentials
 
 log = get_logger("embeddings")
 LOCAL_MODEL_NAME = "minishlab/potion-base-8M"
@@ -42,24 +44,20 @@ def _local_model():
     return _LOCAL
 
 
-def _api_key(db: Session, provider: str) -> tuple[str | None, str]:
-    s = get_settings()
-    deployment_account = db.info.get("account_id", INITIAL_ACCOUNT) == INITIAL_ACCOUNT
+def _api_key(db: Session, provider: str, *, rotate=True) -> tuple[str | None, str]:
+    account = db.info.get("account_id") or INITIAL_ACCOUNT
+    cls = get_adapter_class(provider)
     if provider == "gemini":
-        return ((s.gemini_api_key if deployment_account else None) or None), "https://generativelanguage.googleapis.com/v1beta"
-    # openai: server env first, then a provider connection (global before brand-scoped)
-    if deployment_account and s.openai_api_key:
-        return s.openai_api_key, "https://api.openai.com/v1"
-    conns = list(db.scalars(select(ProviderConnection).where(
-        ProviderConnection.provider_key == "openai", ProviderConnection.is_enabled.is_(True))).all())
-    if "account_id" not in db.info:
-        conns = [c for c in conns if c.account_id == INITIAL_ACCOUNT]
-    conns.sort(key=lambda c: c.brand_id is not None)
-    for c in conns:
-        creds = decrypt_credentials(c.credentials_encrypted) or {}
+        return resolved_credentials(db, cls, account, rotate=rotate).get("api_key"), "https://generativelanguage.googleapis.com/v1beta"
+    default = "https://api.openai.com/v1"
+    conns = db.scalars(select(ProviderConnection).where(ProviderConnection.account_id == account,
+                       ProviderConnection.provider_key == "openai", ProviderConnection.is_enabled.is_(True))
+                       .order_by(ProviderConnection.created_at, ProviderConnection.id)).all()
+    for conn in conns:
+        creds = resolved_credentials(db, cls, account, conn.config, decrypt_credentials(conn.credentials_encrypted), rotate=rotate)
         if creds.get("api_key"):
-            return creds["api_key"], (c.config or {}).get("base_url") or "https://api.openai.com/v1"
-    return None, "https://api.openai.com/v1"
+            return creds["api_key"], (conn.config or {}).get("base_url") or default
+    return resolved_credentials(db, cls, account, rotate=rotate).get("api_key"), default
 
 
 def embeddings_available(db: Session) -> bool:
@@ -71,7 +69,7 @@ def embeddings_available(db: Session) -> bool:
         except Exception as exc:  # noqa: BLE001
             log.warning("embed.local_unavailable", error=str(exc))
             return False
-    return bool(_api_key(db, p)[0])
+    return bool(_api_key(db, p, rotate=False)[0])
 
 
 def embed_texts(db: Session, texts: list[str]) -> list[list[float]] | None:

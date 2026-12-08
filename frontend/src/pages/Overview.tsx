@@ -99,7 +99,7 @@ export function Overview() {
       <div className="mb-6"><ScorecardSection pid={pid} /></div>
 
       <SectionHeading info="First-party data from Google Search Console, last 28 days vs the previous 28 days.">Traditional search</SectionHeading>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {primary?.search?.available ? (
           <>
             <Metric label="Clicks" value={fmtInt(primary.search.totals?.clicks)} change={delta(primary.search.totals?.clicks, primary.search.previous?.clicks)} source="GSC · vs previous 28 days" hint="Clicks from Google Search results to your site." />
@@ -108,7 +108,7 @@ export function Overview() {
             <Metric label="Avg. position" value={fmtNum(primary.search.totals?.position)} change={primary.search.previous?.position && primary.search.totals?.position ? -(delta(primary.search.totals.position, primary.search.previous.position) ?? 0) : null} source="impression-weighted" hint="Lower is better. The change indicator is inverted, so an upward trend means improvement." />
           </>
         ) : (
-          <Card className="col-span-2 lg:col-span-4"><CardContent className="py-6 text-sm text-muted-foreground"><Link className="text-primary underline" to="/integrations">Connect Google Search Console</Link> to see search performance.</CardContent></Card>
+          <Card className="col-span-full"><CardContent className="py-6 text-sm text-muted-foreground"><Link className="text-primary underline" to="/integrations/connections">Connect Google Search Console</Link> to see search performance.</CardContent></Card>
         )}
       </div>
       {primary?.search?.available && primary.search.daily && primary.search.daily.length > 1 && (
@@ -128,7 +128,7 @@ export function Overview() {
       {primary?.analytics?.available && (
         <>
           <SectionHeading info="First-party data from Google Analytics 4, last 28 days vs the previous 28 days.">Website analytics</SectionHeading>
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+          <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
             <Metric label="Sessions" value={fmtInt(primary.analytics.totals?.sessions)} change={delta(primary.analytics.totals?.sessions, primary.analytics.previous?.sessions)} source="GA4 · vs previous 28 days" />
             <Metric label="Page views" value={fmtInt(primary.analytics.totals?.page_views)} change={delta(primary.analytics.totals?.page_views, primary.analytics.previous?.page_views)} source={`${(primary.analytics.totals?.pages_per_session ?? 0).toFixed(1)} per session`} hint="GA4 screen/page views. Zero until the next Analytics sync if this brand was last synced before page views were collected." />
             <Metric label="Conversions (key events)" value={fmtInt(primary.analytics.totals?.conversions)} change={delta(primary.analytics.totals?.conversions, primary.analytics.previous?.conversions)} source="GA4" />
@@ -139,7 +139,7 @@ export function Overview() {
         </>
       )}
       <SectionHeading info="Sampled by querying AI assistants via their provider APIs and inspecting the answers.">GEO AI visibility</SectionHeading>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {geo ? (
           <>
             <Metric label="Brand mention rate" value={fmtPct(geo.brand_mention_rate, 0)} change={delta(geo.brand_mention_rate, data.geo.previous?.brand_mention_rate)} source={`${geo.samples} samples · ${geo.providers.join(", ")}`} hint="Share of sampled AI answers that mention the brand or an alias." />
@@ -159,7 +159,7 @@ export function Overview() {
             />
           </>
         ) : (
-          <Card className="col-span-2 lg:col-span-4"><CardContent className="py-6 text-sm text-muted-foreground">No run yet. <Link className="text-primary underline" to="/geo">Run GEO AI Visibility</Link>.</CardContent></Card>
+          <Card className="col-span-full"><CardContent className="py-6 text-sm text-muted-foreground">No run yet. <Link className="text-primary underline" to="/geo">Run GEO AI Visibility</Link>.</CardContent></Card>
         )}
       </div>
       {data.geo.runs_history.length > 1 && (

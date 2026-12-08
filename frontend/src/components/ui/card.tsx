@@ -3,7 +3,7 @@ import { InfoHint } from "./info-hint";
 import { cn } from "@/lib/utils";
 
 export const Card = ({ className, ...p }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("rounded-lg border bg-card text-card-foreground shadow-sm", className)} {...p} />
+  <div className={cn("min-w-0 rounded-lg border bg-card text-card-foreground shadow-sm", className)} {...p} />
 );
 export const CardHeader = ({ className, ...p }: React.HTMLAttributes<HTMLDivElement>) => (
   <div className={cn("flex flex-col space-y-1 p-5 pb-3", className)} {...p} />

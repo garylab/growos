@@ -55,12 +55,14 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
                 out.append({"property": p.get("property"), "display_name": p.get("displayName"), "account": acc.get("displayName")})
         return out
 
-    def list_web_streams(self, max_properties: int = 25) -> list[dict[str, Any]]:
+    def list_web_streams(self, max_properties: int = 25, *, properties: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         """Web data streams (property, stream, default URI host) for the accessible properties — used to auto-match domains."""
         from urllib.parse import urlsplit
         headers = self._headers()
         out = []
-        for p in self.list_properties()[:max_properties]:
+        if properties is None:
+            properties = self.list_properties()
+        for p in properties[:max_properties]:
             r = httpx.get(f"{ADMIN_API}/{p['property']}/dataStreams", headers=headers, timeout=30)
             if r.status_code != 200:
                 continue

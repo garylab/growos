@@ -44,7 +44,7 @@ def _out(d: ContentDraft) -> dict:
 
 @router.get("/writers")
 def writers(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
-    """AI providers available for writing. Ollama means fully local, open-source generation."""
+    """AI providers available for writing."""
     conns = [c for c in list_connections_for(db, brand.id, "ai") if c.provider_key in GENERATOR_PROVIDERS]
     return {"writers": [{"provider_key": c.provider_key, "display_name": c.display_name, "status": c.status,
                          "model": (c.config or {}).get("analysis_model") or (c.config or {}).get("model"),

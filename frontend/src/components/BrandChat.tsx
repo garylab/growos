@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUp, History, SquarePen, MessageCircle, PanelRightClose, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -43,7 +43,7 @@ interface Conversation { id: string; title: string; updated_at: string }
 interface ConversationDetail extends Conversation { exchanges: Exchange[] }
 const questions = ["Why did traffic change last month?", "What should I work on first?"];
 
-export function BrandChat({ brand }: { brand: Brand }) {
+export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject<HTMLButtonElement> }) {
   const open = useAppStore(s => s.chatOpen);
   const setOpen = useAppStore(s => s.setChatOpen);
   const [compact, setCompact] = useState(() => !window.matchMedia("(min-width: 1024px)").matches);
@@ -67,7 +67,6 @@ export function BrandChat({ brand }: { brand: Brand }) {
   const [error, setError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   useEffect(() => {
     const screen = window.matchMedia("(min-width: 1024px)");
@@ -202,7 +201,7 @@ export function BrandChat({ brand }: { brand: Brand }) {
         aria-pressed={showHistory} onClick={() => showHistory ? setShowHistory(false) : openHistory()}>
         <History className="h-4 w-4" />
       </Button>
-      <Button size="icon" variant="ghost" aria-label="Collapse brand chat" title="Collapse chat" onClick={close}><PanelRightClose className="h-4 w-4" /></Button>
+      {compact && <Button size="icon" variant="ghost" aria-label="Collapse brand chat" title="Collapse chat" onClick={close}><PanelRightClose className="h-4 w-4" /></Button>}
     </div>
     {showHistory ? <div className="min-h-0 flex-1 overflow-y-auto p-3">
       <h3 className="mb-2 text-sm font-semibold">Chat history</h3>
@@ -247,9 +246,7 @@ export function BrandChat({ brand }: { brand: Brand }) {
     </form></>}
     {error && <p role="alert" className="px-3 pb-2 text-sm text-destructive">{error}</p>}
   </>;
-  if (!open) return <Button ref={trigger} size="icon" aria-label="Brand chat" title={`Chat with ${brand.brand_name || brand.name}`} className="fixed bottom-4 right-4 z-20 rounded-full shadow-md" aria-expanded={false} onClick={() => setOpen(true)}>
-    <MessageCircle className="h-5 w-5" />
-  </Button>;
+  if (!open) return null;
   if (compact) return <Dialog.Root open onOpenChange={v => { if (!v) close(); }}>
     <Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
       <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={e => e.preventDefault()}

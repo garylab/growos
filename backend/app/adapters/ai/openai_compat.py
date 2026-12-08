@@ -124,14 +124,82 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         return {"role": "tool", "tool_call_id": call.id, "content": content}
 
 
+class ClaudeAdapter(OpenAICompatibleAdapter):
+    key: ClassVar[str] = "claude"
+    vendor: ClassVar[str] = "Claude"
+    vendor_url: ClassVar[str] = "https://claude.com"
+    display_name: ClassVar[str] = "Claude"
+    description: ClassVar[str] = "Use Anthropic’s Claude models for answer sampling, chat and analysis."
+    docs_url: ClassVar[str] = "https://platform.claude.com/docs/en/api/openai-sdk"
+    credential_fields: ClassVar[list[CredentialField]] = [CredentialField("api_key", "API key")]
+    config_fields: ClassVar[list[ConfigField]] = [
+        ConfigField("model", "Model for visibility sampling", "string", "claude-sonnet-4-6"),
+        ConfigField("analysis_model", "Model for analysis (tool calling)", "string", "claude-sonnet-4-6"),
+        ConfigField("temperature", "Temperature", "number", 1.0),
+    ]
+
+    def _client(self) -> httpx.Client:
+        key = self.credentials.get("api_key")
+        if not key:
+            raise ProviderError("Claude requires an Anthropic API key")
+        return httpx.Client(base_url="https://api.anthropic.com/v1",
+                            headers={"Authorization": f"Bearer {key}"}, timeout=180)
+
+    def health_check(self) -> HealthResult:
+        try:
+            with self._client() as client:
+                # The native Models API authenticates without generating a billable completion.
+                client.headers.pop("Authorization")
+                response = client.get("/models", params={"limit": 1}, headers={
+                    "x-api-key": self.credentials["api_key"], "anthropic-version": "2023-06-01"})
+            if response.status_code == 200 and isinstance(response.json().get("data"), list):
+                return HealthResult(True, "Anthropic accepted the API key")
+            return HealthResult(False, f"Claude key check returned HTTP {response.status_code}")
+        except (httpx.HTTPError, ValueError, ProviderError) as exc:
+            return HealthResult(False, str(exc))
+
+
+class OpenRouterAdapter(OpenAICompatibleAdapter):
+    key: ClassVar[str] = "openrouter"
+    vendor: ClassVar[str] = "OpenRouter"
+    vendor_url: ClassVar[str] = "https://openrouter.ai"
+    display_name: ClassVar[str] = "OpenRouter"
+    description: ClassVar[str] = "Access models through OpenRouter for answer sampling and analysis."
+    docs_url: ClassVar[str] = "https://openrouter.ai/docs"
+    credential_fields: ClassVar[list[CredentialField]] = [CredentialField("api_key", "API key")]
+    config_fields: ClassVar[list[ConfigField]] = [
+        ConfigField("model", "Model for visibility sampling", "string", "openrouter/auto"),
+        ConfigField("analysis_model", "Model for analysis (tool calling)", "string", "openrouter/auto"),
+        ConfigField("temperature", "Temperature", "number", 1.0),
+    ]
+
+    def _client(self) -> httpx.Client:
+        key = self.credentials.get("api_key")
+        if not key:
+            raise ProviderError("OpenRouter requires an API key")
+        return httpx.Client(base_url="https://openrouter.ai/api/v1",
+                            headers={"Authorization": f"Bearer {key}"}, timeout=180)
+
+    def health_check(self) -> HealthResult:
+        try:
+            with self._client() as client:
+                response = client.get("/key")
+            if response.status_code == 200 and isinstance(response.json().get("data"), dict):
+                return HealthResult(True, "OpenRouter accepted the API key")
+            return HealthResult(False, f"OpenRouter key check returned HTTP {response.status_code}")
+        except (ValueError, httpx.HTTPError, ProviderError) as exc:
+            return HealthResult(False, str(exc))
+
+
 class OllamaAdapter(OpenAICompatibleAdapter):
+    """Compatibility for previously saved local connections."""
     key: ClassVar[str] = "ollama"
     vendor: ClassVar[str] = "Ollama"
     vendor_url: ClassVar[str] = "https://ollama.com"
     display_name: ClassVar[str] = "Ollama (local models)"
     description: ClassVar[str] = "Local models through Ollama's OpenAI-compatible endpoint. No data leaves your network."
     docs_url: ClassVar[str] = "https://github.com/ollama/ollama/blob/main/docs/openai.md"
-    credential_fields: ClassVar[list[CredentialField]] = []
+    credential_fields: ClassVar[list[CredentialField]] = [CredentialField("api_key", "API key", required=False)]
     config_fields: ClassVar[list[ConfigField]] = [
         ConfigField("base_url", "Ollama OpenAI-compatible URL", "string", "http://host.docker.internal:11434/v1"),
         ConfigField("model", "Model for visibility sampling", "string", "llama3.1"),

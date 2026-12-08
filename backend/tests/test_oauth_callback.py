@@ -48,7 +48,7 @@ def test_oauth_cancellation_returns_to_the_account_integrations_page():
     db = MagicMock()
     db.get.side_effect = lambda model, key: {OAuthState: state, ProviderConnection: SimpleNamespace(id=cid, account_id=uuid.uuid4())}[model]
     response = google_oauth_callback(state="test-state", error="access_denied", db=db)
-    assert response.headers["location"] == "/integrations?error=access_denied"
+    assert response.headers["location"] == "/integrations/connections?error=access_denied"
     db.delete.assert_called_once_with(state)
 
 

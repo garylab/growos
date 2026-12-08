@@ -77,7 +77,7 @@ export function RunJobsButton() {
   const activeCount = activity.data?.active ?? 0;
   if (!canEdit) return null;
   return <Dialog open={open} onOpenChange={(nextOpen) => { setOpen(nextOpen); if (nextOpen) void activity.refetch(); }}>
-    <DialogTrigger asChild><Button size="sm" variant="ghost" className="bg-transparent dark:bg-transparent" aria-live="polite"><Play aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{activeCount > 0 ? `Running (${activeCount})` : "Run"}</Button></DialogTrigger>
+    <DialogTrigger asChild><Button size="sm" className="w-full" aria-live="polite"><Play aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{activeCount > 0 ? `Running (${activeCount})` : "Run"}</Button></DialogTrigger>
     <DialogContent className="flex w-[calc(100%-1.5rem)] max-w-6xl flex-col overflow-hidden p-4 sm:p-6" bodyClassName="mt-0 flex min-h-0 flex-col" title="Run jobs"
       description="Select jobs to run." inlineDescription>
       {open && <JobPicker pid={pid} jobsRunning={activeCount > 0} runDisabled={activeCount > 0 || activity.isPending || activity.isError} onDone={() => setOpen(false)} />}

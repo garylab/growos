@@ -209,7 +209,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
   const codes = Object.entries(byCode).sort((a, b) => b[1].count - a[1].count);
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-6 gap-4">
         <Metric className={BORDERLESS_METRIC} label="Overall score" value={<>{run.quality_scores.overall?.score ?? "—"}<span className="text-sm text-muted-foreground">/10</span></>} hint={`SiteOne${run.provider_version ? ` ${run.provider_version}` : ""} weighted quality score.`} />
         {cats.map((c) => <Metric className={BORDERLESS_METRIC} key={c.code} label={c.name} value={c.score} hint="SiteOne category score." />)}
       </div>
@@ -369,14 +369,14 @@ function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: n
   if (!data?.available) {
     return (
       <div className="space-y-4">
-        <EmptyState title="Search Console data not available">{data?.reason}. <Link className="text-primary underline" to="/integrations">Manage the Search Console connection and website property in Integrations</Link>, then use <b>Run</b> in the sidebar.</EmptyState>
+        <EmptyState title="Search Console data not available">{data?.reason}. <Link className="text-primary underline" to="/integrations/connections">Manage the Search Console connection and website property in Integrations</Link>, then use <b>Run</b> in the sidebar.</EmptyState>
         <BingPanel pid={pid} domain={domain} days={days} />
       </div>
     );
   }
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric className={BORDERLESS_METRIC} label="Clicks" value={fmtInt(data.totals?.clicks)} change={delta(data.totals?.clicks, data.previous?.clicks)} source="vs previous period" />
         <Metric className={BORDERLESS_METRIC} label="Impressions" value={fmtInt(data.totals?.impressions)} change={delta(data.totals?.impressions, data.previous?.impressions)} source="vs previous period" />
         <Metric className={BORDERLESS_METRIC} label="CTR" value={fmtPct(data.totals?.ctr)} change={delta(data.totals?.ctr, data.previous?.ctr)} />
@@ -441,12 +441,12 @@ function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Do
       </div>
         {!data.available ? (
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">{data.reason}. <Link className="text-primary underline" to="/integrations">Manage the Bing connection and verified site URL in Integrations</Link>, then use <b>Run</b> in the sidebar.</p>
+            <p className="text-sm text-muted-foreground">{data.reason}. <Link className="text-primary underline" to="/integrations/connections">Manage the Bing connection and verified site URL in Integrations</Link>, then use <b>Run</b> in the sidebar.</p>
 
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-4">
+            <div className="workspace-metrics grid grid-cols-3 gap-4">
               <Metric className={BORDERLESS_METRIC} label="Bing clicks" value={fmtInt(data.totals?.clicks)} source={`last ${days} days`} />
               <Metric className={BORDERLESS_METRIC} label="Bing impressions" value={fmtInt(data.totals?.impressions)} source={`last ${days} days`} />
               <Metric className={BORDERLESS_METRIC} label="Bing CTR" value={fmtPct(data.totals?.ctr)} />
@@ -597,7 +597,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
   const t = data.totals!;
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric className={BORDERLESS_METRIC} label="Referring domains" value={fmtInt(t.referring_domains)} source={`${data.provider} · ${data.observed_on}`} hint="Distinct domains linking to this site, as the connected index sees them." />
         <Metric className={BORDERLESS_METRIC} label="Backlinks" value={fmtInt(t.backlinks)} source={`${fmtPct(t.dofollow_share, 0)} dofollow`} />
         <Metric className={BORDERLESS_METRIC} label="Gained / lost" value={<span>{t.gained > 0 ? `+${t.gained}` : t.gained}<span className="text-base text-muted-foreground"> / −{t.lost}</span></span>} source={data.previous_observed_on ? `vs ${data.previous_observed_on}` : "no earlier snapshot"} hint="Domains appearing in, or missing from, the latest snapshot compared with the previous one." />
@@ -780,7 +780,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
   const t = data.totals!;
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric className={BORDERLESS_METRIC} label="Ranking" value={`${fmtInt(t.ranking)} / ${fmtInt(t.checked)}`} source={`${fmtInt(t.absent)} not found`} hint="Keywords where your site appeared anywhere in the checked SERP depth." />
         <Metric className={BORDERLESS_METRIC} label="Top 10" value={fmtInt(t.top_10)} source="first page" />
         <Metric className={BORDERLESS_METRIC} label="Avg. position" value={t.avg_position != null ? fmtNum(t.avg_position, 1) : "—"} source="ranking keywords only" hint="Averages only keywords you actually rank for, so it is not dragged down by absent ones." />

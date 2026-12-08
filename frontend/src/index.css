@@ -47,7 +47,7 @@
   /* Encoded URLs and other unbroken strings wrap instead of widening the page. `anywhere` (not `break-word`)
      so the text also stops forcing a minimum width on flex and grid children. Tables scroll in their own
      container, so they are left alone. `.truncate` still wins, since it sets white-space: nowrap. */
-  p, li, a, code, dd, dt, summary, blockquote { overflow-wrap: anywhere; }
+  h1, h2, h3, h4, label, p, li, a, code, dd, dt, summary, blockquote { overflow-wrap: anywhere; }
   html { color-scheme: light; }
   html.dark { color-scheme: dark; }
 }
@@ -56,3 +56,10 @@
 .dark .recharts-default-tooltip { background-color: #0f172a !important; border-color: #334155 !important; color: #e2e8f0; }
 .dark .recharts-cartesian-grid line { stroke: #1e293b !important; }
 .dark .recharts-text { fill: #94a3b8; }
+
+.workspace { container-type: inline-size; }
+
+@container (max-width: 48rem) {
+  .workspace-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+  .workspace-table { display: block; }
+}

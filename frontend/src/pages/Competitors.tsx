@@ -407,7 +407,7 @@ function PageChanges({ pid }: { pid: string }) {
   if (!changes?.length) return <EmptyState title="No changes detected yet">Changes appear after at least two checks of a watched URL.</EmptyState>;
   return (
     <RowSelection rows={rows} rowKey={r => r.id}>
-      <div className="mb-3 flex items-center gap-2"><Link to="/competitors/watched-pages" className="text-xs text-primary hover:underline">← Back to watched pages</Link><SearchBox className="ml-3 w-[32rem]" placeholder="Filter changes…" value={filter} onSearch={setFilter} /><div className="ml-auto"><><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <CsvExportButton filename="competitor-page-changes.csv" rows={rows} columns={CHANGE_COLUMNS} /></></div></div>
+      <div className="mb-3 flex flex-wrap items-center gap-2"><Link to="/competitors/watched-pages" className="text-xs text-primary hover:underline">← Back to watched pages</Link><SearchBox className="w-[32rem]" placeholder="Filter changes…" value={filter} onSearch={setFilter} /><div className="ml-auto"><><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <CsvExportButton filename="competitor-page-changes.csv" rows={rows} columns={CHANGE_COLUMNS} /></></div></div>
       {paged.items.map((c) => (
         <Card key={c.id} className="mb-3"><CardContent className="pt-5">
           <div className="flex justify-between gap-3"><SelectRow row={c} />

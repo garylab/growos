@@ -9,8 +9,8 @@ export { InfoHint };
 export function PageHeader({ title, info, actions }: { title: string; info?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-      <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">{title}{info && <InfoHint width="w-80">{info}</InfoHint>}</h1>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+      <h1 className="min-w-0 max-w-full text-xl sm:text-2xl font-semibold tracking-tight flex items-center gap-2">{title}{info && <InfoHint width="w-80">{info}</InfoHint>}</h1>
+      {actions && <div className="min-w-0 max-w-full flex flex-wrap gap-2">{actions}</div>}
     </div>
   );
 }
@@ -38,7 +38,7 @@ export function Metric({ label, value, hint, change, source, className }: { labe
             {source && <span className={cn("block", hint && "mt-1.5 border-t pt-1.5")}>{source}</span>}
           </InfoHint>}
         </div>
-        <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
+        <div className="mt-1 text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</div>
         {change != null && (
           <div className="mt-1 flex items-center gap-2 text-xs">
             <span className={cn("inline-flex items-center gap-0.5 font-medium", change > 0 ? "text-emerald-600" : change < 0 ? "text-red-600" : "text-muted-foreground")}>

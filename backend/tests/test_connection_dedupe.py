@@ -27,6 +27,7 @@ def _conn(config: dict, provider_key: str = "serpapi_serp") -> ProviderConnectio
 def _db(rows: list[ProviderConnection]) -> MagicMock:
     db = MagicMock()
     db.info = {}
+    db.get.return_value = None
     db.scalars.return_value.all.return_value = rows
     return db
 

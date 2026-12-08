@@ -29,6 +29,7 @@ class ProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False, index=True)   # e.g. openai, gemini, gsc
     category: Mapped[str] = mapped_column(String(40), nullable=False)                   # ai, search_performance, ...
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    property_options: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB(none_as_null=True), deferred=True)
     credentials_encrypted: Mapped[str | None] = mapped_column(Text)
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)  # non-secret settings
     status: Mapped[str] = mapped_column(String(30), default="unverified", nullable=False)  # unverified|healthy|error|disabled
@@ -51,3 +52,20 @@ class ProviderUsage(UUIDPrimaryKeyMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     tokens_in: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class VendorCredentials(Base):
+    __tablename__ = "vendor_credentials"
+    account_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    vendor: Mapped[str] = mapped_column(String(60), primary_key=True)
+    encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class CredentialCheck(Base):
+    __tablename__ = "credential_checks"
+    account_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    provider_group: Mapped[str] = mapped_column(String(60), primary_key=True)
+    entry: Mapped[str] = mapped_column(String(60), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    ok: Mapped[bool]
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

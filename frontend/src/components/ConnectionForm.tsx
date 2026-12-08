@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type Connection, type ProviderMeta } from "@/lib/api";
@@ -62,8 +63,8 @@ export function ConnectionDiagnostics({ conn, result, pending }: { conn?: Connec
   );
 }
 
-export function ConnectionForm({ provider, conn, onDone }: {
-  provider: ProviderMeta; conn?: Connection; onDone: () => void;
+export function ConnectionForm({ provider, conn, onDone, mode = "settings" }: {
+  provider: ProviderMeta; conn?: Connection; mode?: "settings" | "connections"; onDone: () => void;
 }) {
   const qc = useQueryClient();
   const [creds, setCreds] = useState<Record<string, string>>({});
@@ -71,8 +72,12 @@ export function ConnectionForm({ provider, conn, onDone }: {
   const [name, setName] = useState(cleanProviderName(conn?.display_name ?? provider.display_name));
   const save = useMutation({
     mutationFn: () => conn
-      ? api.patch(`/integrations/connections/${conn.id}`, { display_name: name, credentials: creds, config })
+      ? api.patch(`/integrations/connections/${conn.id}`, { display_name: name, config, credentials: creds })
       : api.post("/integrations/connections", { provider_key: provider.key, display_name: name, credentials: creds, config }),
+    onSuccess: onDone,
+  });
+  const remove = useMutation({
+    mutationFn: (field: string) => api.delete(`/integrations/connections/${conn!.id}/credentials/${field}`),
     onSuccess: onDone,
   });
   const test = useMutation({
@@ -84,7 +89,8 @@ export function ConnectionForm({ provider, conn, onDone }: {
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       <Field label="Display name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-      {provider.credential_fields.map((f) => {
+      {mode === "settings" && provider.credential_fields.length > 0 && <Link className="text-sm text-primary underline" to="/integrations/credentials">Manage provider credentials</Link>}
+      {mode !== "settings" && provider.credential_fields.filter(f => !provider.vendor_slots?.[f.key]).map((f) => {
         // A credential the deployment supplies from the environment is not something to demand here: drop the
         // required marker and name the variable, so a blank field reads as deliberate rather than unfinished.
         const envVar = provider.env_credentials?.[f.key];
@@ -94,14 +100,17 @@ export function ConnectionForm({ provider, conn, onDone }: {
         return (
         <Field key={f.key} label={`${f.label}${f.required && !envVar ? " *" : ""}`} help={help}>
           {f.key.endsWith("_json") ? <Textarea rows={4} value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} /> : f.secret ? <PasswordInput autoComplete="off" value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} /> : <Input type="text" autoComplete="off" value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} />}
+          {conn?.credential_preview[f.key] && !conn.credential_preview[f.key].startsWith("from ") &&
+            <Button type="button" size="sm" variant="outline" disabled={remove.isPending}
+              onClick={() => { if (window.confirm(`Remove the saved ${f.label} for this connection?`)) remove.mutate(f.key); }}>Remove override</Button>}
         </Field>);
       })}
       <ConfigFieldInputs fields={provider.config_fields} config={config} onChange={setConfig} />
       <ConnectionDiagnostics conn={conn} result={test.data} pending={test.isPending} />
       <ErrorBox error={test.error} />
-      <ErrorBox error={save.error} />
+      <ErrorBox error={save.error || remove.error} />
       <div className="flex gap-2">
-        <Button type="submit" disabled={save.isPending}>{conn ? "Save" : "Add"}</Button>
+        <Button type="submit" disabled={save.isPending}>Save</Button>
         <Button type="button" variant="outline" onClick={() => test.mutate()} disabled={test.isPending}>Test</Button>
       </div>
     </form>

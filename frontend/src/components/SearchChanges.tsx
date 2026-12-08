@@ -36,11 +36,11 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
       <p className="text-sm">{top && <>The largest absolute click change by site section is <b>{top.key}</b>: <b>{signed(top.click_change)} clicks</b> and <b>{signed(top.impression_change)} impressions</b>. </>}Pages receiving impressions: <b>{fmtInt(c.visible_pages.previous)} → {fmtInt(c.visible_pages.current)}</b>.</p>
       {data.totals && data.previous && data.totals.impressions > data.previous.impressions && data.totals.ctr < data.previous.ctr && <p className="text-sm">Visibility expanded while CTR fell ({fmtPct(data.previous.ctr)} → {fmtPct(data.totals.ctr)}). More appearances are not translating proportionally into clicks. Check the page and query mix before attributing this to ranking or title changes.</p>}
       <div className="flex flex-wrap gap-2">
-        <Select aria-label="Traffic change breakdown" className="w-48" value={dimension} onChange={e => { setDimension(e.target.value); setLimit(20); }}>
+        <Select aria-label="Traffic change breakdown" className="w-48 max-w-full" value={dimension} onChange={e => { setDimension(e.target.value); setLimit(20); }}>
           {Object.entries({ sections: "Site sections", pages: "Landing pages", queries: "Search terms", brand: "Branded / non-branded", countries: "Countries", devices: "Devices", hosts: "Hostnames" }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
-        <Select aria-label="Sort traffic changes" className="w-56" value={sort} onChange={e => setSort(e.target.value)}><option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option></Select>
-        <Input aria-label="Filter traffic changes" className="w-56" placeholder="Filter this breakdown…" value={filter} onChange={e => { setFilter(e.target.value); setLimit(20); }} />
+        <Select aria-label="Sort traffic changes" className="w-56 max-w-full" value={sort} onChange={e => setSort(e.target.value)}><option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option></Select>
+        <Input aria-label="Filter traffic changes" className="w-56 max-w-full" placeholder="Filter this breakdown…" value={filter} onChange={e => { setFilter(e.target.value); setLimit(20); }} />
         <CsvExportButton filename={`search-changes-${dimension}-${c.start}.csv`} rows={rows} columns={[
           { key: "key", label: "Item", value: r => r.key },
           ...(["previous", "current"] as const).flatMap(period => (["clicks", "impressions", "ctr", "position"] as const).map(metric => ({ key: `${period}_${metric}`, label: `${period} ${metric}`, value: (r: Change) => r[period][metric] }))),

@@ -60,6 +60,20 @@ class Settings(BaseSettings):
     # Language API. Optional; a key entered on the connection overrides it.
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
+    ahrefs_api_token: str = Field(default="", alias="AHREFS_API_TOKEN")
+    semrush_api_key: str = Field(default="", alias="SEMRUSH_API_KEY")
+    dataforseo_login: str = Field(default="", alias="DATAFORSEO_LOGIN")
+    dataforseo_password: str = Field(default="", alias="DATAFORSEO_PASSWORD")
+    bluesky_handle: str = Field(default="", alias="BLUESKY_HANDLE")
+    bluesky_app_password: str = Field(default="", alias="BLUESKY_APP_PASSWORD")
+    x_bearer_token: str = Field(default="", alias="X_BEARER_TOKEN")
+    perplexity_api_key: str = Field(default="", alias="PERPLEXITY_API_KEY")
+    anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
+    openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
+    ollama_api_key: str = Field(default="", alias="OLLAMA_API_KEY")
+    ollama_base_url: str = Field(default="", alias="OLLAMA_BASE_URL")
+    openai_compatible_api_key: str = Field(default="", alias="OPENAI_COMPATIBLE_API_KEY")
+    openai_compatible_base_url: str = Field(default="", alias="OPENAI_COMPATIBLE_BASE_URL")
     embedding_provider: str = Field(default="local", alias="EMBEDDING_PROVIDER")  # local | openai | gemini
     # App-level SerpApi key, shared by the three SerpApi providers (live SERP, AI surfaces, Extract). Optional:
     # a key entered on a connection overrides it. See ENV_CREDENTIALS in app.services.providers.

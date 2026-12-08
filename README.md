@@ -39,10 +39,10 @@ useful, accessible content and normal SEO practices, without promising AI citati
 | Module | What it does | Engines / sources |
 |---|---|---|
 | SEO Intelligence | Crawl + technical/SEO audit, page scores, broken links, redirects, duplicate metadata, historical snapshots and change detection; Lighthouse lab + CrUX field performance; first-party search performance | SiteOne Crawler (bundled), PageSpeed Insights (Lighthouse), Chrome UX Report API, Google Search Console API |
-| AI Search Visibility (GEO) | Prompt collections by intent/topic/locale, repeated sampling per provider, brand/competitor mention extraction, positions, cited sources, grounded vs non-grounded, trends over runs | OpenAI (Responses API + web search), Google Gemini (+ Google Search grounding), Perplexity, any OpenAI-compatible API, Ollama |
+| AI Search Visibility (GEO) | Prompt collections by intent/topic/locale, repeated sampling per provider, brand/competitor mention extraction, positions, cited sources, grounded vs non-grounded, trends over runs | OpenAI (Responses API + web search), Google Gemini (+ Google Search grounding), Perplexity, any OpenAI-compatible API, OpenRouter |
 | Brand & Competitor Intelligence | Brand/competitor mentions with sentiment, topics and customer-intent detection; competitor pricing/feature page change detection | Hacker News (Algolia API), Bluesky public API, RSS/Atom feeds, SSRF-safe page fetcher |
 | Growth Opportunity Intelligence | Evidence-backed opportunities from all modules with a transparent score (impact × confidence × effort factor), status + history, an AI analyst with tool calling that can only cite real records | Rule engine + one central AI analysis service |
-| Content studio | Writes the article, social post or short-video script for a checklist topic, grounded in your own search and competitor data. Returns captions (SRT), shot list, hashtags and metadata | Your configured AI provider — pick Ollama to keep generation fully open source and local |
+| Content studio | Writes the article, social post or short-video script for a checklist topic, grounded in your own search and competitor data. Returns captions (SRT), shot list, hashtags and metadata | Your configured AI provider including OpenRouter |
 | Brand scorecard | Three 0–100 indices — Brand Influence 品牌影响力, Brand Competitiveness 品牌竞争力, Monetization Readiness 变现能力 — plus an annualised revenue model and indicative valuation range. Every component shows its raw value, source and formula; an index with less than half its data is withheld rather than guessed | All collected data |
 | Autonomy | New brands seed daily/weekly schedules and crawl on first domain, so collection runs without anyone remembering to click. Weekly digest and failure alerts push to members (in-app always, email when SMTP is set) | APScheduler + SMTP |
 | Team | Accounts, per-brand membership (owner/editor/viewer) and checklist assignment | — |
@@ -98,7 +98,7 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
      client in `.env`, see below). GrowOS auto-fills the Search Console property and GA4 property for your websites when
      they can be matched; otherwise set them under SEO → Search performance / Actions & Results → Website analytics.
      Alternative: paste a service-account JSON on the provider and grant that email access to the property.
-   * Recommended: `GOOGLE_API_KEY` in `.env` for PageSpeed Insights / CrUX (the keyless PageSpeed quota is shared and frequently exhausted → HTTP 429). Optional: Perplexity, Ollama, RSS feeds.
+   * Recommended: `GOOGLE_API_KEY` in `.env` for PageSpeed Insights / CrUX (the keyless PageSpeed quota is shared and frequently exhausted → HTTP 429). Optional: Perplexity, OpenRouter, RSS feeds.
    * Backlinks: connect **Apify → Semrush Backlinks**, paste an Apify API token (paid Apify plan), keep
      `worldwide`, 80 links, 60 domains and the $1/run cap initially. The token can instead be supplied once as
      `APIFY_API_TOKEN` in `.env`. Then use **SEO Performance → Backlinks → Sync backlinks**.

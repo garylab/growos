@@ -21,8 +21,8 @@ export function SearchBox({ value, onSearch, placeholder, className }: Props) {
   const submit = () => onSearch(draft.trim());
   const clear = () => { setDraft(""); onSearch(""); };
   return (
-    <div className="flex gap-1">
-      <div className={cn("relative", className)}>
+    <div className={cn("flex min-w-0 max-w-full gap-1", className)}>
+      <div className="relative min-w-0 flex-1">
         <Input
           className="w-full pr-8"
           placeholder={placeholder}
@@ -42,7 +42,7 @@ export function SearchBox({ value, onSearch, placeholder, className }: Props) {
           </button>
         )}
       </div>
-      <Button type="button" variant="outline" size="icon" aria-label="Search" title="Search" onClick={submit}>
+      <Button type="button" variant="outline" size="icon" className="shrink-0" aria-label="Search" title="Search" onClick={submit}>
         <Search className="h-4 w-4" />
       </Button>
     </div>

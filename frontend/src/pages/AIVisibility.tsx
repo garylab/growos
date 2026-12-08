@@ -152,7 +152,7 @@ function VisibilityTab({ pid }: { pid: string }) {
         Methodology
         <InfoHint width="w-80" className="align-middle">{Object.entries(data.methodology).map(([k, v]) => <p key={k} className="mt-1 first:mt-0"><span className="font-medium">{k.replace(/_/g, " ")}:</span> {v}</p>)}</InfoHint>
       </div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric label="Brand mention rate" value={fmtPct(s.brand_mention_rate, 0)} change={delta(s.brand_mention_rate, p?.brand_mention_rate)} source={`${s.samples} samples, ${s.prompts} prompts`} hint={`Share of sampled answers mentioning the brand or an alias.${s.answer_shown_rate != null && s.answer_shown_rate < 1 ? ` An answer was shown in ${fmtPct(s.answer_shown_rate, 0)} of samples — scraped surfaces such as Google AI Overview do not appear for every query, and samples with no answer count as "not mentioned".` : ""}`} />
         <Metric label="Own domain cited" value={fmtPct(s.own_domain_cited_rate, 0)} change={delta(s.own_domain_cited_rate, p?.own_domain_cited_rate)} source="grounded answers" />
         <Metric label="Providers" value={s.providers.length} source={s.providers.join(", ")} />
@@ -190,7 +190,7 @@ function AnswersTab({ pid, prompts }: { pid: string; prompts: Prompt[] }) {
   const paged = usePaged(data);
   return (
     <RowSelection rows={data ?? []} rowKey={r => r.id}><div className="space-y-3">
-      <div className="flex gap-2"><Select className="w-96" value={f.prompt_id} onChange={(e) => setF({ ...f, prompt_id: e.target.value })}><option value="">All prompts</option>{prompts.map((p) => <option key={p.id} value={p.id}>{p.text.slice(0, 80)}</option>)}</Select><SearchBox className="w-64" placeholder="Search providers…" value={f.provider_key} onSearch={(provider_key) => setF({ ...f, provider_key })} /><div className="ml-auto"><CsvExportButton filename="ai-answers.csv" rows={data ?? []} columns={ANSWER_COLUMNS} /></div></div>
+      <div className="flex flex-wrap gap-2"><Select className="w-96 max-w-full" value={f.prompt_id} onChange={(e) => setF({ ...f, prompt_id: e.target.value })}><option value="">All prompts</option>{prompts.map((p) => <option key={p.id} value={p.id}>{p.text.slice(0, 80)}</option>)}</Select><SearchBox className="w-64" placeholder="Search providers…" value={f.provider_key} onSearch={(provider_key) => setF({ ...f, provider_key })} /><div className="ml-auto"><CsvExportButton filename="ai-answers.csv" rows={data ?? []} columns={ANSWER_COLUMNS} /></div></div>
       {isLoading ? <Loading /> : !data?.length ? <EmptyState title="No answers collected yet" /> : (
         <Table>
           <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>When</TH><TH>Provider / model</TH><TH>Prompt</TH><TH>Grounded</TH><TH>Brand</TH><TH>Mentions</TH><TH>Citations</TH><TH /></TR></THead>
@@ -228,7 +228,7 @@ function AITrafficTab({ pid, days }: { pid: string; days: number }) {
         </InfoHint>
         <SearchBox className="w-[28rem]" placeholder="Filter traffic rows…" value={filter} onSearch={setFilter} />
       </div>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric label="Visits from AI assistants" value={fmtInt(d.sessions)} change={delta(d.sessions, d.previous_sessions)} source={`vs previous ${d.days} days`} hint="Sessions whose referrer is a known AI assistant." />
         <Metric label="Share of all visits" value={fmtPct(d.share_of_sessions)} source={`${fmtInt(d.sessions)} of ${fmtInt(d.total_sessions)} sessions`} />
         <Metric label="Conversions from AI" value={fmtInt(d.conversions)} source={d.conversions === 0 ? "no key events recorded in GA4" : "key events"} />
@@ -330,7 +330,7 @@ function AddPrompts({ pid, onDone }: { pid: string; onDone: () => void }) {
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
       <Field label="Prompts (one per line)"><Textarea rows={6} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} placeholder={"What is the best AI interview practice tool?\nTop platforms to hire developers in Singapore"} /></Field>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="workspace-metrics grid grid-cols-2 md:grid-cols-4 gap-3">
         <Field label="Intent"><Select value={form.intent} onChange={(e) => setForm({ ...form, intent: e.target.value })}>{["informational", "commercial", "comparison", "transactional", "navigational"].map((i) => <option key={i}>{i}</option>)}</Select></Field>
         <Field label="Topic"><Input value={form.topic} onChange={(e) => setForm({ ...form, topic: e.target.value })} /></Field>
         <Field label="Language"><Input value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })} /></Field>

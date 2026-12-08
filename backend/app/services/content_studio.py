@@ -1,7 +1,6 @@
 """Content studio: turns a checklist topic into a publishable draft.
 
-The generator is whichever AI provider the brand has configured. Choosing the Ollama connection keeps everything
-open source and on your own hardware — no text leaves the network. Prompts are grounded in the brand's own data
+The generator is whichever AI provider the brand has configured. Prompts are grounded in the brand's own data
 (the search query behind the topic, competitors, brand description) so drafts are specific rather than generic.
 """
 from __future__ import annotations
@@ -18,7 +17,7 @@ from app.intelligence import data as D
 from app.models import PlanItem, Brand
 from app.services.providers import ProviderNotConfigured, build_adapter, list_connections_for, record_usage, usage_tokens
 
-GENERATOR_PROVIDERS = ("openai", "gemini", "openai_compatible", "ollama")
+GENERATOR_PROVIDERS = ("openai", "claude", "gemini", "openai_compatible", "openrouter", "ollama")
 
 CHANNEL_BRIEF = {
     "blog": "A web article. Markdown with ## headings. 800-1400 words.",
@@ -56,8 +55,7 @@ def pick_generator(db: Session, brand_id: uuid.UUID, provider_key: str | None = 
         conns = [c for c in conns if c.provider_key == provider_key]
     if not conns:
         raise ProviderNotConfigured(
-            "No AI provider is configured for writing. Add OpenAI or Gemini under Integrations — or Ollama to keep "
-            "generation fully open source and local.")
+            "Configure OpenAI, Claude, Gemini, OpenRouter or an OpenAI-compatible provider under Integrations to enable writing.")
     preferred = [c for c in conns if (c.config or {}).get("use_for_analysis")]
     return (preferred or conns)[0]
 

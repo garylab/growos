@@ -7,7 +7,7 @@
 | 0 | Architecture, directory structure, data model, integration plan | ✅ docs/ARCHITECTURE.md |
 | 1 | Frontend + backend foundation, PostgreSQL schema & migrations, brands/domains, provider configuration, job system, Compose deployment, overview | ✅ |
 | 2 | SEO: SiteOne crawl & audit, Lighthouse (PSI) + CrUX, Google Search Console, historical snapshots & change detection | ✅ (GSC/PSI need user keys) |
-| 3 | GEO: OpenAI + Gemini (+ Perplexity, OpenAI-compatible, Ollama), prompt management, repeated sampling, mentions, citations, run comparison | ✅ (needs user keys) |
+| 3 | GEO: OpenAI + Gemini (+ Perplexity, OpenAI-compatible, OpenRouter), prompt management, repeated sampling, mentions, citations, run comparison | ✅ (needs user keys) |
 | 4 | Growth opportunity engine: 12 evidence rules, transparent scoring, status + history, AI analyst with tool calling | ✅ |
 | 5 | Brand monitoring (RSS, Hacker News, Bluesky), competitor page change detection, Google Analytics 4 sync + CSV import, outcome measurement | ✅ partial — see limitations |
 

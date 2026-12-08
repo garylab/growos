@@ -6,12 +6,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.adapters.base import ProviderAdapter
 from app.adapters.registry import get_adapter_class
+from app.services.credential_lists import choose_credentials, credential_group, pool_entries
 from app.core.config import get_settings
 from app.core.secrets import decrypt_credentials, encrypt_credentials, mask_secret
+from app.models.provider import VendorCredentials
 from app.models.account import INITIAL_ACCOUNT
 from app.models import ProviderConnection, ProviderUsage
 
@@ -34,6 +36,20 @@ ENV_CREDENTIALS: dict[str, dict[str, str]] = {
     "pagespeed_insights": {"api_key": "GOOGLE_API_KEY"},
     "crux": {"api_key": "GOOGLE_API_KEY"},
     "gemini": {"api_key": "GEMINI_API_KEY"},
+    "openai": {"api_key": "OPENAI_API_KEY"},
+    "ahrefs_backlinks": {"api_token": "AHREFS_API_TOKEN"},
+    "ahrefs_keywords": {"api_token": "AHREFS_API_TOKEN"},
+    "semrush_backlinks": {"api_key": "SEMRUSH_API_KEY"},
+    "semrush_keywords": {"api_key": "SEMRUSH_API_KEY"},
+    "dataforseo_labs": {"login": "DATAFORSEO_LOGIN", "password": "DATAFORSEO_PASSWORD"},
+    "dataforseo_backlinks": {"login": "DATAFORSEO_LOGIN", "password": "DATAFORSEO_PASSWORD"},
+    "bluesky": {"handle": "BLUESKY_HANDLE", "app_password": "BLUESKY_APP_PASSWORD"},
+    "twitter": {"bearer_token": "X_BEARER_TOKEN"},
+    "perplexity": {"api_key": "PERPLEXITY_API_KEY"},
+    "claude": {"api_key": "ANTHROPIC_API_KEY"},
+    "openrouter": {"api_key": "OPENROUTER_API_KEY"},
+    "ollama": {"api_key": "OLLAMA_API_KEY"},
+    "openai_compatible": {"api_key": "OPENAI_COMPATIBLE_API_KEY"},
     "bing_webmaster": {"api_key": "BING_API_KEY"},
     "serpapi_serp": {"api_key": "SERPAPI_API_KEY"},
     "serpapi_ai": {"api_key": "SERPAPI_API_KEY"},
@@ -44,6 +60,20 @@ ENV_CREDENTIALS: dict[str, dict[str, str]] = {
     "apify_semrush_backlinks": {"apify_token": "APIFY_API_TOKEN"},
     "apify_linkedin_posts": {"apify_token": "APIFY_API_TOKEN"},
 }
+
+
+def env_destination_matches(provider_key, config):
+    if provider_key not in {"openai", "openai_compatible", "ollama", "perplexity", "bluesky"}:
+        return True
+    cls = get_adapter_class(provider_key)
+    expected = {}
+    if provider_key in {"openai_compatible", "ollama"}:
+        endpoint = getattr(get_settings(), provider_key + "_base_url", "")
+        if endpoint:
+            expected["base_url"] = endpoint
+        elif provider_key == "openai_compatible":
+            return False
+    return credential_group(cls, config) == credential_group(cls, expected)
 
 
 def env_credential_vars(provider_key: str, account_id=None) -> dict[str, str]:
@@ -59,6 +89,22 @@ def env_credentials(provider_key: str, account_id=None) -> dict[str, str]:
     """{credential field: value} supplied by the environment for this provider."""
     s = get_settings()
     return {field: getattr(s, var.lower()) for field, var in env_credential_vars(provider_key, account_id).items()}
+
+
+# Adapter field -> vendor credential slot. Google Cloud and Gemini have separate keys.
+def vendor_slots(cls) -> dict[str, str]:
+    if cls.vendor in {"SerpApi", "Apify", "Ahrefs", "Semrush", "DataForSEO"}:
+        return {f.key: f.key for f in cls.credential_fields}
+    if cls.key in {"pagespeed_insights", "crux", "gemini"}:
+        return {"api_key": "gemini_api_key" if cls.key == "gemini" else "api_key"}
+    return {}
+
+
+def vendor_values(db, cls, account_id):
+    slots = vendor_slots(cls)
+    row = db.get(VendorCredentials, (account_id or INITIAL_ACCOUNT, cls.vendor)) if slots and db is not None else None
+    stored = decrypt_credentials(row.encrypted) if row else {}
+    return {field: stored[slot] for field, slot in slots.items() if stored.get(slot)}
 
 
 def google_client_credentials(stored: dict[str, Any] | None = None) -> dict[str, str]:
@@ -80,14 +126,24 @@ def build_adapter(conn: ProviderConnection) -> ProviderAdapter:
     creds = decrypt_credentials(conn.credentials_encrypted)
     if conn.provider_key in GOOGLE_PROVIDERS:
         creds = {**creds, **{k: v for k, v in google_client_credentials(creds).items() if v}}
-    # Environment values fill only the fields the connection left empty.
-    creds = {**env_credentials(conn.provider_key, conn.account_id), **{k: v for k, v in creds.items() if v}}
+    db = object_session(conn) if isinstance(conn, ProviderConnection) else None
+    creds = resolved_credentials(db, cls, conn.account_id, conn.config, creds)
     return cls(credentials=creds, config=conn.config or {})
 
 
-def build_connectionless_adapter(provider_key: str, config: dict[str, Any] | None = None, *, account_id=None) -> ProviderAdapter:
+def resolved_credentials(db, cls, account_id, config=None, stored=None, *, rotate=True):
+    saved = {k: v for k, v in (stored or {}).items() if v}
+    saved.update(vendor_values(db, cls, account_id))
+    chosen = choose_credentials(db, account_id, cls, config, saved, rotate=rotate)
+    env = env_credentials(cls.key, account_id)
+    if not env_destination_matches(cls.key, config):
+        env = {}
+    return {**env, **chosen}
+
+
+def build_connectionless_adapter(provider_key: str, config: dict[str, Any] | None = None, *, account_id=None, db=None) -> ProviderAdapter:
     cls = get_adapter_class(provider_key)
-    return cls(credentials=dict(env_credentials(provider_key, account_id)), config=config or {})
+    return cls(credentials=resolved_credentials(db, cls, account_id, config), config=config or {})
 
 
 def connection_features(conn: ProviderConnection) -> set[str]:
@@ -132,7 +188,7 @@ def get_adapter(db: Session, brand_id: uuid.UUID | None, provider_key: str) -> t
         return build_adapter(conn), conn
     cls = get_adapter_class(provider_key)
     if not cls.requires_connection:
-        return build_connectionless_adapter(provider_key, account_id=db.info.get("account_id")), None
+        return build_connectionless_adapter(provider_key, account_id=db.info.get("account_id"), db=db), None
     raise ProviderNotConfigured(f"Provider '{cls.display_name}' is not configured. Add it under Integrations.")
 
 
@@ -157,6 +213,8 @@ def upsert_credentials(conn: ProviderConnection, new_values: dict[str, Any]) -> 
     merged = {**current, **{k: v for k, v in new_values.items() if v is not None and v != ""}}
     if merged == current:
         return False
+    if conn.provider_key in GOOGLE_PROVIDERS:
+        conn.property_options = None
     conn.credentials_encrypted = encrypt_credentials(merged)
     return True
 
@@ -170,11 +228,18 @@ def credential_preview(conn: ProviderConnection) -> dict[str, str]:
     """
     cls = get_adapter_class(conn.provider_key)
     creds = decrypt_credentials(conn.credentials_encrypted)
-    from_env = env_credential_vars(conn.provider_key, conn.account_id)
+    from_env = env_credential_vars(conn.provider_key, conn.account_id) if env_destination_matches(cls.key, conn.config) else {}
+    db = object_session(conn) if isinstance(conn, ProviderConnection) else None
+    shared = vendor_values(db, cls, conn.account_id)
+    pool = pool_entries(db, conn.account_id, credential_group(cls, conn.config))
     out = {}
     for f in cls.credential_fields:
         v = creds.get(f.key)
-        if v:
+        if pool and any(f.key in values for values in pool.values()):
+            out[f.key] = "from Credentials"
+        elif f.key in shared:
+            out[f.key] = f"from {cls.vendor}"
+        elif v:
             out[f.key] = mask_secret(str(v)) if f.secret else str(v)
         elif f.key in from_env:
             out[f.key] = f"from {from_env[f.key]}"

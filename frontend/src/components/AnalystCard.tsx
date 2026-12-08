@@ -1,30 +1,13 @@
-import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { ErrorBox } from "@/components/ui/misc";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/input";
-import { PropertyBindingsCard } from "@/components/PropertyBindings";
 import { cleanProviderName } from "@/components/ConnectionForm";
 
 interface AnalystOption { id: string; display_name: string; model: string | null; is_default: boolean }
 
-export function DataSourcesSection() {
-  const [open, setOpen] = useState(false);
-  return <section className="mt-6 space-y-4">
-    <Card><CardHeader><CardTitle>Website data sources</CardTitle></CardHeader>
-      <CardContent>
-        <button type="button" className="text-sm text-primary underline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Hide website properties" : "Manage website properties"}
-        </button>
-        {open && <PropertyBindingsCard />}
-      </CardContent>
-    </Card>
-    <AnalystCard />
-  </section>;
-}
-
-function AnalystCard() {
+export function AnalystCard() {
   const qc = useQueryClient();
   const { data: options = [], isLoading, error } = useQuery({
     queryKey: ["analyst-options"], queryFn: () => api.get<AnalystOption[]>("/integrations/analyst-options"),
@@ -46,7 +29,7 @@ function AnalystCard() {
             {options.map((c) => <option key={c.id} value={c.id}>{cleanProviderName(c.display_name)}{c.model ? ` · ${c.model}` : ""}</option>)}
           </Select>
           <ErrorBox error={save.error} />
-        </> : <p className="text-sm text-muted-foreground">No AI provider is connected. An administrator adds OpenAI, Gemini or Ollama under account Integrations.</p>}
+        </> : <p className="text-sm text-muted-foreground">No AI provider is connected. An administrator adds OpenAI, Claude, Gemini or OpenRouter under account Integrations.</p>}
       </CardContent>
     </Card>
   );

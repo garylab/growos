@@ -34,7 +34,7 @@ backend/app
 │   ├── crawling/siteone.py
 │   ├── performance/{pagespeed,crux}.py
 │   ├── search_performance/gsc.py
-│   ├── ai/{openai,gemini,openai_compat}.py   (+ Perplexity, Ollama subclasses)
+│   ├── ai/{openai,gemini,openai_compat}.py   (+ Perplexity, OpenRouter subclasses)
 │   ├── brand/{rss,hackernews,bluesky}.py
 │   ├── analytics/ga4.py                        (GA4 Data API runReport)
 │   └── google_auth.py                          (shared service-account / OAuth token logic)

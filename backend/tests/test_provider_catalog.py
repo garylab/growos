@@ -41,9 +41,10 @@ def test_vendors_that_sell_across_categories_are_grouped_not_duplicated():
 
 
 def test_the_subclassed_ai_providers_are_their_own_vendors():
-    """Perplexity and Ollama inherit from the generic OpenAI-compatible adapter but are not that vendor."""
+    """Perplexity and OpenRouter inherit from the generic OpenAI-compatible adapter but are not that vendor."""
     assert ADAPTERS["perplexity"].vendor == "Perplexity"
-    assert ADAPTERS["ollama"].vendor == "Ollama"
+    assert ADAPTERS["openrouter"].vendor == "OpenRouter"
+    assert "ollama" not in ADAPTERS
     assert ADAPTERS["openai_compatible"].vendor == "OpenAI-compatible API"
 
 
@@ -153,3 +154,39 @@ def test_category_for_config_defaults_to_the_class_for_every_normal_provider():
             continue
         assert cls.category_for_config({"capability": "referring_domains"}) == cls.category
     assert ProviderAdapter.category_for_config() == "base"
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_openrouter_checks_the_selected_key_at_its_fixed_endpoint(monkeypatch, status):
+    import httpx
+
+    def send(client, request, **kwargs):
+        assert str(request.url) == "https://openrouter.ai/api/v1/key"
+        assert request.headers["Authorization"] == "Bearer selected"
+        return httpx.Response(status, json={"data": {}}, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    adapter = ADAPTERS["openrouter"](credentials={"api_key": "selected"}, config={"base_url": "https://other.example"})
+    assert adapter.health_check().ok == (status == 200)
+
+
+def test_claude_uses_anthropic_for_key_checks_and_chat(monkeypatch):
+    import httpx
+
+    def send(client, request, **kwargs):
+        assert request.url.host == "api.anthropic.com"
+        if request.url.path == "/v1/models":
+            assert request.headers["x-api-key"] == "selected"
+            assert request.headers["anthropic-version"] == "2023-06-01"
+            payload = {"data": [{"id": "claude-sonnet-4-6"}]}
+        else:
+            assert request.url.path == "/v1/chat/completions"
+            assert request.headers["Authorization"] == "Bearer selected"
+            payload = {"choices": [{"message": {"role": "assistant", "content": "Hello"}}]}
+        return httpx.Response(200, json=payload, request=request)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    adapter = ADAPTERS["claude"](credentials={"api_key": "selected"}, config={"base_url": "https://other.example"})
+    assert adapter.health_check().ok
+    assert adapter.chat([{"role": "user", "content": "Hi"}]).text == "Hello"
+    assert not ADAPTERS["claude"]().health_check().ok

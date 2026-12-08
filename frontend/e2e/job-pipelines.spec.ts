@@ -57,6 +57,26 @@ async function openJobs(page: Page, options: { runs?: unknown[] } = {}) {
   await page.goto("/mockreal/jobs");
 }
 
+test("Jobs search fits its toolbar on narrow screens", async ({ page }) => {
+  await openJobs(page);
+  const field = page.getByPlaceholder("Search run or task name…");
+  const submit = page.getByRole("button", { name: "Search", exact: true });
+  for (const width of [320, 427]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(field).toBeVisible();
+    const toolbar = submit.locator("../..");
+    const bounds = await toolbar.boundingBox();
+    const button = await submit.boundingBox();
+    expect(button!.x + button!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+  }
+  await field.fill("Scheduled");
+  await submit.click();
+  await expect(page.getByText("1 of 2")).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(page.getByText("2 of 2")).toBeVisible();
+});
+
 test("the jobs page lists pipelines, not single jobs", async ({ page }) => {
   await openJobs(page);
   const rows = page.getByRole("row");

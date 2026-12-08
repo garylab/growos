@@ -270,7 +270,7 @@ export function PlanPage() {
       <ErrorBox error={generate.error} />
       {generate.isSuccess && <div className="mb-4 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">Rebuilding your plan…</div>}
 
-      <div className={cn("grid grid-cols-2 gap-3 mb-6", STAT_COLS[cards.length] ?? "lg:grid-cols-5")}>
+      <div className={cn("workspace-metrics grid grid-cols-2 gap-3 mb-6", STAT_COLS[cards.length] ?? "lg:grid-cols-5")}>
         {cards.map((c) => <Stat key={c.label} label={c.label} value={c.value} hint={c.hint} onSelect={c.onSelect} />)}
       </div>
 
@@ -591,7 +591,7 @@ function ItemWorking({ item, pid, members }: { item: PlanItem; pid: string; memb
       </div>
       {writable && <ContentPanel pid={pid} item={item} />}
       {canEdit && <div className="flex flex-wrap items-end gap-2 pt-1">
-        <Textarea readOnly={!canEdit} rows={1} className="min-h-[36px] flex-1 min-w-[16rem]" placeholder={routine ? "What did you do? (link, title…)" : "Note (optional)"} value={note} onChange={(e) => setNote(e.target.value)} />
+        <Textarea readOnly={!canEdit} rows={1} className="min-h-[36px] flex-1 min-w-[min(100%,16rem)]" placeholder={routine ? "What did you do? (link, title…)" : "Note (optional)"} value={note} onChange={(e) => setNote(e.target.value)} />
         {routine ? <Button size="sm" onClick={() => complete.mutate()} disabled={complete.isPending}>Mark done today</Button>
          : done ? <Button size="sm" variant="outline" onClick={() => uncomplete.mutate()} disabled={uncomplete.isPending}><Undo2 className="h-3.5 w-3.5" /> Undo</Button>
                 : <Button size="sm" onClick={() => status.mutate("done")} disabled={status.isPending}>Mark done</Button>}

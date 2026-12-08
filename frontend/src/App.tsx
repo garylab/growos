@@ -14,10 +14,12 @@ import { AIVisibilityPage } from "@/pages/AIVisibility";
 import { BrandPage } from "@/pages/Brand";
 import { CompetitorsPage } from "@/pages/Competitors";
 import { ActionsPage } from "@/pages/Actions";
+import { CredentialsPage } from "@/pages/Credentials";
 import { IntegrationsPage } from "@/pages/Integrations";
 import { SettingsPage } from "@/pages/Settings";
 import { JobsPage } from "@/pages/Jobs";
 import { AccountPage } from "@/pages/Account";
+import { NotificationsPage } from "@/pages/Notifications";
 import { ProfilePage } from "@/pages/Profile";
 import { brandPath, useBrandPath, useBrands } from "@/hooks/useBrand";
 import { useBrandAccess } from "@/hooks/useBrandAccess";
@@ -81,8 +83,11 @@ function Gate() {
         <Route path="/team" element={<TeamPage />} />
         <Route element={<AccountAdminOnly />}>
           <Route path="/setup" element={<Setup />} />
-          <Route path="/integrations" element={<IntegrationsPage />} />
+          <Route path="/integrations" element={<IntegrationsPage section="settings" key="settings" />} />
+          <Route path="/integrations/connections" element={<IntegrationsPage section="connections" key="connections" />} />
+          <Route path="/integrations/credentials" element={<CredentialsPage />} />
         </Route>
+        <Route path="/account/notifications" element={<NotificationsPage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/profile" element={<ProfilePage />} />
       </Route>

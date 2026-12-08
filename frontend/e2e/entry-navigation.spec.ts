@@ -83,7 +83,7 @@ test("entry pages remain available with no brands", async ({ page }, testInfo) =
   await expect(page.getByRole("heading", { name: "Brands", exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("empty.png") });
   await expect(page.getByText("No brands yet")).toBeVisible();
-  await expect(page.locator("aside nav").getByRole("link")).toHaveText(["Brands", "Integrations", "Members", "Account"]);
+  await expect(page.locator("aside nav").getByRole("link")).toHaveText(["Brands", "Members", "Account"]);
   await expect(page.getByRole("button", { name: "Add brand" })).toBeVisible();
   await page.getByRole("link", { name: "Members", exact: true }).click();
   await expect(page.getByRole("heading", { name: /^Team/ })).toBeVisible();
@@ -256,6 +256,43 @@ test("viewers can view Team without account-management controls", async ({ page 
   await expect(page.getByRole("button", { name: "Add person" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Manage access" })).toHaveCount(0);
   expect(requests.some((r) => r.path === "/users")).toBe(false);
+});
+
+test("search toolbars fit a narrow workspace across pages", async ({ page }) => {
+  await mockApp(page);
+  const base = "**/api/brands/mockreal-id";
+  await page.route(base + "/domains", route => route.fulfill({ json: [{ id: "site", role: "primary", hostname: "example.com", watch_urls: [] }] }));
+  await page.route(base + "/seo/domains/site/performance", route => route.fulfill({ json: [{ id: "measurement", url: "https://example.com", scores: {}, metrics: {}, audits: [] }] }));
+  await page.route(base + "/competitors", route => route.fulfill({ json: [{ id: "competitor", name: "Example", aliases: [] }] }));
+  await page.route(base + "/geo/visibility", route => route.fulfill({ json: { summary: { competitors: {} } } }));
+  await page.route(base + "/plan", route => route.fulfill({ json: { summary: {}, setup: [{ id: "task", title: "Review website", section: "setup", category: "business", impact: 1, status: "todo" }], fix: [], routine: [], members: [] } }));
+  await page.setViewportSize({ width: 320, height: 800 });
+  for (const path of ["/team", "/integrations", "/mockreal/results", "/mockreal/geo/answers", "/mockreal/competitors", "/mockreal/seo/page-performance", "/mockreal/plan"]) {
+    await test.step(path, async () => {
+      await page.goto(path);
+      const search = page.getByRole("button", { name: "Search", exact: true }).first();
+      await expect(search).toBeVisible();
+      const fits = await search.evaluate(button => {
+        const input = button.parentElement!.querySelector("input")!.getBoundingClientRect();
+        return input.width > 0 && input.left >= 0 && button.getBoundingClientRect().right <= document.documentElement.clientWidth;
+      });
+      expect(fits).toBe(true);
+    });
+  }
+});
+
+test("overview fits the available workspace on phones and beside an open chat", async ({ page }) => {
+  await mockApp(page);
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto("/mockreal/overview");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  const main = page.getByRole("main");
+  const fits = () => main.evaluate(el => el.scrollWidth <= el.clientWidth);
+  await expect.poll(fits).toBe(true);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await page.getByRole("button", { name: "Brand chat", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Brand chat" })).toBeVisible();
+  await expect.poll(fits).toBe(true);
 });
 
 test("mobile logo button returns to entry navigation", async ({ page }, testInfo) => {
@@ -517,12 +554,12 @@ test("header selects matching accounts across pages and filters drop hidden sele
 
 test("RSS connections are created in account Integrations and cannot be set up in brand settings", async ({ page }) => {
   const requests = await mockApp(page);
+  const rss = { key: "rss", vendor: "RSS", vendor_url: "", display_name: "RSS feed", category: "brand",
+    description: "Collect feed entries", scope: "account", requires_connection: false, credential_fields: [],
+    config_fields: [{ key: "feeds", label: "Feeds", type: "string", default: "", options: [], help: "" }], features: [] };
+  const bing = { ...rss, key: "bing_webmaster", vendor: "Microsoft", display_name: "Bing Webmaster", requires_connection: true };
   await page.route("**/api/integrations/providers", route => route.fulfill({ json: {
-    categories: { brand: "Brand" }, planned: [], providers: [{
-      key: "rss", vendor: "RSS", vendor_url: "", display_name: "RSS feed", category: "brand",
-      description: "Collect feed entries", scope: "account", requires_connection: true,
-      credential_fields: [], config_fields: [], features: [],
-    }],
+    categories: { brand: "Brand" }, planned: [], providers: [rss, bing],
   } }));
   await page.goto("/mockreal/settings");
   await expect(page.getByRole("heading", { name: "Settings", exact: true })).toBeVisible();
@@ -532,18 +569,24 @@ test("RSS connections are created in account Integrations and cannot be set up i
   expect(requests.some(r => r.path === "/integrations/connections")).toBe(false);
 
   await page.goto("/integrations");
-  await expect(page.getByText("AI analyst", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Manage website properties" }).click();
-  await expect(page.getByRole("columnheader", { name: "Brand", exact: true })).toBeVisible();
-  await page.getByText("RSS", { exact: true }).click();
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Add RSS feed" });
+  await expect(page.getByText("AI analyst", { exact: true })).toHaveCount(0);
+  const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Provider", exact: true }) });
+  await expect(table.getByText("Bing Webmaster")).toHaveCount(0);
+  const bundled = table.getByRole("row").last();
+  await expect(bundled).toContainText("RSS feed");
+  await expect(table.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
+  await bundled.getByRole("button", { name: "Configure" }).click();
+  const dialog = page.getByRole("dialog", { name: "Configure RSS feed" });
   await expect(dialog.getByText("Used by", { exact: true })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   const saved = requests.find(r => r.path === "/integrations/connections" && r.method === "POST");
   expect(saved?.body.provider_key).toBe("rss");
   expect(saved?.body.brand_id).toBeUndefined();
+  await page.getByRole("link", { name: "Connections" }).click();
+  await expect(page.getByRole("heading", { name: "Bing Webmaster" })).toBeVisible();
+  await page.getByRole("button", { name: "Add connection" }).click();
+  await expect(page.getByRole("dialog", { name: "Configure Bing Webmaster" })).toBeVisible();
 });
 
 test("account administrator creation skips individual brand assignments", async ({ page }) => {
@@ -577,6 +620,11 @@ test("account administrators choose a website's Google connection and the shared
     analyst = route.request().postDataJSON().connection_id;
     return route.fulfill({ status: 204 });
   });
+  let reloads = 0;
+  await page.route("**/api/integrations/property-bindings/refresh", route => {
+    reloads++;
+    return route.fulfill({ json: { errors: [] } });
+  });
   await page.route("**/api/integrations/property-bindings", route => route.fulfill({ json: {
     domains: [{ id: "site-1", brand_name: "MockReal", hostname: "mockreal.com", base_url: "https://mockreal.com",
       gsc_property: options[0].value, gsc_connection_id: grant, ga4_property: null, ga4_connection_id: null, bing_site_url: null }],
@@ -588,18 +636,22 @@ test("account administrators choose a website's Google connection and the shared
     grant = body.connection_id;
     return route.fulfill({ status: 204 });
   });
-  await page.goto("/integrations");
+  await page.goto("/account");
   const selector = page.getByRole("combobox", { name: "Account AI analyst" });
   await selector.selectOption("gemini");
   await expect(selector).toHaveValue("gemini");
-  await page.getByRole("button", { name: "Manage website properties" }).click();
+  await page.goto("/integrations/connections");
   const property = page.getByRole("combobox", { name: "Search Console property for mockreal.com" });
   const selection = JSON.stringify(["grant-two", options[0].value]);
   await property.selectOption(selection);
   await expect.poll(() => grant).toBe("grant-two");
-  await page.reload();
+  await page.goto("/account");
   await expect(selector).toHaveValue("gemini");
-  await page.getByRole("button", { name: "Manage website properties" }).click();
+  await page.goto("/integrations/connections");
+  await expect(property).toHaveValue(selection);
+  expect(reloads).toBe(0);
+  await page.getByRole("button", { name: "Reload properties" }).click();
+  await expect.poll(() => reloads).toBe(1);
   await expect(property).toHaveValue(selection);
 });
 
@@ -792,4 +844,161 @@ test("switching accounts shows only that account's brands and survives refresh",
   await leave.click();
   await expect(page.getByRole("link", { name: "Open MockReal" })).toBeVisible();
   await expect(mobileSwitcher).toHaveCount(0);
+});
+
+test("SerpApi lists each AI connection by surface under one vendor heading", async ({ page }) => {
+  await mockApp(page);
+  const provider = { key: "serpapi_ai", display_name: "SerpApi AI surfaces (AI Overview / AI Mode / Gemini / Copilot)",
+    vendor: "SerpApi", category: "ai", features: [], requires_connection: true, credential_fields: [], config_fields: [] };
+  await page.route("**/api/integrations/providers", r => r.fulfill({ json: { providers: [provider,
+    { ...provider, key: "serpapi_youtube", category: "brand", display_name: "YouTube search (SerpApi)" }], categories: {}, planned: [] } }));
+  const base = { provider_key: provider.key, status: "healthy", is_enabled: true };
+  await page.route("**/api/integrations/connections", r => r.fulfill({ json: [
+    { ...base, id: "a", display_name: "SerpApi AI surfaces (AI Overview / AI Mode / Copilot)", config: { surface: "bing_copilot" } },
+    { ...base, id: "b", display_name: "SerpApi — Google Gemini", config: { surface: "google_gemini" } },
+    { ...base, id: "c", provider_key: "serpapi_youtube", display_name: "Campaign (SerpApi)", config: {} },
+  ] }));
+  await page.goto("/integrations");
+  await page.getByText("SerpApi", { exact: true }).click();
+  const row = page.getByRole("row").filter({ has: page.getByText("AI surfaces", { exact: true }) });
+  await expect(row.getByText("Copilot", { exact: true })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Add", exact: true })).toBeVisible();
+  await expect(row.getByText("healthy", { exact: true })).toHaveCount(1);
+  const gemini = page.getByRole("row").filter({ has: page.getByText("Gemini", { exact: true }) });
+  await expect(gemini.getByText("healthy", { exact: true })).toBeVisible();
+  const youtube = page.getByRole("row").filter({ hasText: "YouTube search" });
+  await expect(youtube.getByText("Campaign", { exact: true })).toBeVisible();
+  await expect(youtube.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/\(SerpApi\)/)).toHaveCount(0);
+});
+
+test("the notification bell opens the paginated feed and updates its unread count", async ({ page }) => {
+  await mockApp(page);
+  const items = Array.from({ length: 31 }, (_, i) => ({
+    id: String(i), title: `Alert ${i + 1}`, severity: "info", body: null, created_at: admin.created_at,
+    read_at: null as string | null, brand_id: mockreal.id, link: "/jobs",
+  }));
+  await page.route(/\/api\/notifications(?:[/?].*)?$/, async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/read-all")) {
+      items.forEach(n => { n.read_at = admin.created_at; });
+      return route.fulfill({ json: { updated: items.length } });
+    }
+    if (url.pathname.endsWith("/read")) {
+      const item = items.find(n => n.id === url.pathname.split("/").at(-2))!;
+      item.read_at = admin.created_at;
+      return route.fulfill({ json: item });
+    }
+    const offset = Number(url.searchParams.get("offset"));
+    const limit = Number(url.searchParams.get("limit"));
+    return route.fulfill({ json: { unread: items.filter(n => !n.read_at).length, total: items.length, items: items.slice(offset, offset + limit) } });
+  });
+  await page.goto("/");
+  await page.getByRole("link", { name: "Notifications (31 unread)" }).click();
+  await expect(page.getByRole("heading", { name: "Notifications" })).toBeVisible();
+  await expect(page.getByText("1–25 of 31")).toBeVisible();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText("26–31 of 31")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Alert 31" })).toHaveAttribute("href", "/mockreal/jobs");
+  await page.getByRole("button", { name: "Mark read", exact: true }).first().click();
+  await expect(page.getByRole("link", { name: "Notifications (30 unread)" })).toBeVisible();
+  await page.getByLabel("Per page").selectOption("10");
+  await expect(page.getByText("1–10 of 31")).toBeVisible();
+  await page.getByRole("button", { name: "Mark all read" }).click();
+  await expect(page.getByRole("link", { name: "Notifications", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);
+});
+
+test("Credentials lists plain provider names, environment fallbacks and add/delete actions", async ({ page }) => {
+  await mockApp(page);
+  let entries: {id: string; preview: string; last_test?: { ok: boolean; checked_at: string }}[] = [];
+  const field = { key: "api_key", label: "API key", secret: true };
+  await page.route("**/api/integrations/credential-lists", route => route.fulfill({ json: [
+    ...["Perplexity", "OpenRouter", "Claude", "OpenAI"].map(name => ({ id: name, name, entries: [], environment: [], fields: [field] })),
+    { id: "Google", name: "Google", entries, environment: ["GOOGLE_API_KEY"], fields: [field] },
+    { id: "OpenAI-compatible API", name: "OpenAI-compatible API", entries: [], environment: [], fields: [field] },
+    { id: "Gemini", name: "Gemini", entries: [], environment: [], environment_variables: ["GEMINI_API_KEY"], fields: [field] },
+  ] }));
+  await page.route("**/api/integrations/credential-lists/Google", route => {
+    expect(route.request().postDataJSON()).toEqual({ credentials: { api_key: "example" } });
+    entries = [{ id: "1", preview: "*******" }];
+    return route.fulfill({ json: { id: "1" } });
+  });
+  let credentialAccepted = true;
+  await page.route("**/api/integrations/credential-lists/Google/1/test", route => {
+    entries[0].last_test = { ok: credentialAccepted, checked_at: new Date().toISOString() };
+    return route.fulfill({ json: { ok: credentialAccepted } });
+  });
+  await page.route("**/api/integrations/credential-lists/Google/1", route => {
+    entries = [];
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/integrations");
+  await page.getByRole("link", { name: "Credentials", exact: true }).click();
+  const google = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Google", exact: true }) });
+  const llm = page.getByRole("rowgroup", { name: "LLM", exact: true });
+  const sectionHeader = llm.locator('th[scope="rowgroup"]');
+  await expect(sectionHeader).toHaveAttribute("colspan", "3");
+  const wasDark = await page.locator("html").evaluate(el => el.classList.contains("dark"));
+  for (const dark of [false, true]) {
+    await page.locator("html").evaluate((el, value) => el.classList.toggle("dark", value), dark);
+    const columnHeaderColor = await page.locator("table thead").evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(sectionHeader).not.toHaveCSS("background-color", columnHeaderColor);
+  }
+  await page.locator("html").evaluate((el, value) => el.classList.toggle("dark", value), wasDark);
+  await expect(llm.getByRole("cell", { name: "Gemini", exact: true })).toBeVisible();
+  await expect(llm.locator("td:first-child")).toHaveText([
+    "OpenAI", "Claude", "Gemini", "OpenRouter", "Perplexity", "OpenAI-compatible API",
+  ]);
+  await expect(page.getByRole("rowgroup", { name: "Search and web data" }).getByRole("cell", { name: "Google", exact: true })).toBeVisible();
+  await expect(google.locator("code + svg").first()).toHaveAttribute("aria-label", "Environment variable set");
+  await expect(google).toContainText("GOOGLE_API_KEY");
+  const margins = await page.getByRole("table").getByRole("button", { name: "Add", exact: true }).evaluateAll(buttons =>
+    buttons.map(button => {
+      const cell = button.closest("td")!;
+      return cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight) - button.getBoundingClientRect().right;
+    }));
+  expect(margins.every(margin => Math.abs(margin) < 1)).toBe(true);
+  await google.getByRole("button", { name: "Add", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveCount(0);
+  await expect(google.getByLabel("API key", { exact: true })).toBeFocused();
+  await google.getByLabel("API key", { exact: true }).fill("example");
+  await google.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(google.getByRole("listitem")).toHaveCount(1);
+  await expect(google.getByRole("status")).toHaveText("Untested");
+  const testButton = google.getByRole("button", { name: "Test", exact: true });
+  await page.getByText("GOOGLE_API_KEY", { exact: true }).hover();
+  await expect(testButton).toHaveCSS("opacity", "0");
+  await google.getByRole("listitem").hover();
+  await expect(testButton).toHaveCSS("opacity", "1");
+  await testButton.click();
+  await expect(google.getByRole("status")).toHaveText("verified");
+  await page.reload();
+  await expect(google.getByRole("status")).toHaveText("verified");
+  await expect(page.getByText("GEMINI_API_KEY")).toBeVisible();
+  await google.getByRole("listitem").hover();
+  credentialAccepted = false;
+  await testButton.click();
+  await expect(google.getByRole("status")).toHaveText("failed");
+  await page.reload();
+  await expect(google.getByRole("status")).toHaveText("failed");
+  await google.getByRole("listitem").hover();
+  const trash = google.getByRole("button", { name: "Delete credential" });
+  await trash.click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  expect(entries).toHaveLength(1);
+  await google.getByRole("listitem").hover();
+  await trash.click();
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(google.getByRole("listitem")).toHaveCount(0);
+  await expect(google.getByTitle("Environment variable set")).toBeVisible();
+  const compatible = page.getByRole("row").filter({ hasText: "OpenAI-compatible API" });
+  await compatible.getByRole("button", { name: "Add" }).click();
+  await expect(compatible.getByLabel("Endpoint", { exact: true })).toBeFocused();
+  await expect(compatible.getByLabel("API key", { exact: true })).toBeVisible();
+  await compatible.getByRole("button", { name: "Cancel" }).click();
+  await expect(compatible.getByRole("button", { name: "Add" })).toBeFocused();
 });

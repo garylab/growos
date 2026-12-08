@@ -2,7 +2,7 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 export const Table = ({ className, containerClassName, ...p }: React.HTMLAttributes<HTMLTableElement> & { containerClassName?: string }) => (
-  <div className={cn("w-full overflow-auto bg-white dark:bg-slate-900 lg:contents", containerClassName)}>
+  <div className={cn("workspace-table w-full overflow-auto bg-white dark:bg-slate-900 lg:contents", containerClassName)}>
     <table className={cn("w-full caption-bottom bg-white text-sm dark:bg-slate-900", className)} {...p} />
   </div>
 );

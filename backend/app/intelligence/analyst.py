@@ -16,7 +16,7 @@ from app.intelligence.tools import TOOL_SPECS, ToolRunner
 from app.models import Brand, ProviderConnection
 from app.services.providers import ProviderNotConfigured, build_adapter, list_connections_for, record_usage, usage_tokens
 
-ANALYST_PROVIDERS = ("openai", "gemini", "openai_compatible", "ollama")
+ANALYST_PROVIDERS = ("openai", "claude", "gemini", "openai_compatible", "openrouter", "ollama")
 
 SYSTEM_PROMPT = """You are the growth analyst inside GrowOS, a customer-acquisition intelligence platform.
 Your job: find concrete, evidence-backed things the brand "{brand}" ({description}) should do, and add them to the
@@ -56,7 +56,7 @@ def pick_analyst_connection(db: Session, brand_id: uuid.UUID) -> ProviderConnect
     """Use the selected account analyst, falling back to the first enabled analyst."""
     conns = [c for c in list_connections_for(db, None, "ai") if c.provider_key in ANALYST_PROVIDERS]
     if not conns:
-        raise ProviderNotConfigured("No AI provider suitable for analysis is configured (OpenAI, Gemini, Ollama or OpenAI-compatible).")
+        raise ProviderNotConfigured("No AI provider suitable for analysis is configured (OpenAI, Claude, Gemini, OpenRouter or OpenAI-compatible).")
     preferred = [c for c in conns if (c.config or {}).get("use_for_analysis")]
     return (preferred or conns)[0]
 

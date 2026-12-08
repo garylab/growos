@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app.adapters.ai.gemini import GeminiAdapter
-from app.adapters.ai.openai_compat import OllamaAdapter, OpenAICompatibleAdapter, PerplexityAdapter
+from app.adapters.ai.openai_compat import ClaudeAdapter, OllamaAdapter, OpenAICompatibleAdapter, OpenRouterAdapter, PerplexityAdapter
 from app.adapters.ai.openai import OpenAIAdapter
 from app.adapters.ai.serpapi_surfaces import SerpApiAISurfacesAdapter
 from app.adapters.analytics.ga4 import GoogleAnalytics4Adapter
@@ -36,7 +36,7 @@ ADAPTERS: dict[str, type[ProviderAdapter]] = {
         PageSpeedInsightsAdapter, CruxAdapter,
         GoogleSearchConsoleAdapter, BingWebmasterAdapter,
         GoogleAnalytics4Adapter,
-        OpenAIAdapter, GeminiAdapter, PerplexityAdapter, OpenAICompatibleAdapter, OllamaAdapter,
+        OpenAIAdapter, ClaudeAdapter, GeminiAdapter, OpenRouterAdapter, PerplexityAdapter, OpenAICompatibleAdapter,
         SerpApiAISurfacesAdapter,
         RSSAdapter, HackerNewsAdapter, BlueskyAdapter, TwitterAdapter, CustomAPIAdapter, ApifyLinkedInPostsAdapter,
         SerpApiYouTubeAdapter, SerpApiTikTokDiscoverAdapter,
@@ -81,6 +81,8 @@ def providers_with_feature(feature: str, category: str | None = None) -> list[st
 
 
 def get_adapter_class(key: str) -> type[ProviderAdapter]:
+    if key == "ollama":
+        return OllamaAdapter
     try:
         return ADAPTERS[key]
     except KeyError as exc:

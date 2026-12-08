@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ChevronDown, Home, LogOut, Menu, Moon, Sun, X } from "lucide-react";
+import { ChevronDown, Home, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Moon, Sun } from "lucide-react";
 import { ENTRY_NAV, NAV, firstTab, sectionTab, tabHref, type NavItem } from "@/lib/nav";
 import { api } from "@/lib/api";
 import { samePageUnder, useBrandId, useBrandPath, useBrands } from "@/hooks/useBrand";
@@ -17,6 +17,10 @@ import { ErrorBoundary } from "../ui/misc";
 
 const ROW = "flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-800";
 const ACTIVE = "bg-slate-100 dark:bg-slate-800 font-medium text-primary";
+
+function MenuDivider() {
+  return <hr className="!my-2 border-t" />;
+}
 
 /** One menu entry. Sections with sub-pages fold open in place; clicking anywhere on the row folds them. */
 function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {
@@ -67,7 +71,7 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate: () => void 
 
 export function AppShell({ entry = false }: { entry?: boolean }) {
   const location = useLocation();
-  const showAccountSwitcher = entry && ENTRY_NAV.some(item => item.to === (location.pathname.replace(/\/$/, "") || "/"));
+  const showAccountSwitcher = entry && ENTRY_NAV.some(item => (item.tabs && sectionTab(location.pathname, item) !== null) || item.to === (location.pathname.replace(/\/$/, "") || "/"));
   const { data: brands } = useBrands();
   const brandId = useBrandId();
   const currentBrand = brands?.find(b => b.id === brandId);
@@ -82,6 +86,12 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const accountAdmin = !user || user.role === "admin";
   const [navOpen, setNavOpen] = useState(false);
 
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const chatOpen = useAppStore(s => s.chatOpen);
+  const setChatOpen = useAppStore(s => s.setChatOpen);
+  const chatTrigger = useRef<HTMLButtonElement>(null);
+  const toggleStyle = "relative z-10 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground";
+
   // The shell owns the viewport and only the main column scrolls. Previously the document scrolled with the
   // sidebar stuck to the top at `h-screen`: any mismatch between 100vh and the real viewport — a browser toolbar,
   // a horizontal scrollbar, zoom — left the sidebar ending short of the bottom of the window with a strip of page
@@ -94,6 +104,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
         className={cn(
           "w-64 shrink-0 border-r bg-white dark:bg-slate-900 flex flex-col h-full",
           "fixed inset-y-0 left-0 z-40 transition-transform duration-200 lg:static lg:translate-x-0 lg:w-60",
+          navCollapsed && "lg:hidden",
           navOpen ? "translate-x-0" : "-translate-x-full",
         )}
       >
@@ -101,9 +112,8 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           <Link to="/" title="Home" aria-label="Back to brands" onClick={() => setNavOpen(false)} className="rounded-md py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Home className="h-5 w-5" /></Link>
           <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
           <div className="ml-auto flex items-center gap-1">
-            {!entry && canEdit && <RunJobsButton />}
             {showAccountSwitcher && <AccountSwitcher />}
-            <button className="py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><X className="h-5 w-5" /></button>
+            <button className="py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><PanelLeftClose className="h-4 w-4" /></button>
           </div>
         </div>
         {!entry && <div className="px-3 pt-3 pb-5 border-b">
@@ -118,32 +128,40 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
         <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
           {(entry ? ENTRY_NAV.filter((item) => accountAdmin || !item.adminOnly) : NAV.filter((item) => canManage || !ADMIN_PAGES.has(item.to)).map((item) => ({ ...item, to: scopedPath(item.to) }))).map((item) => (
             <Fragment key={item.to}>
-              {item.dividerBefore && <hr className="!my-2 border-t" />}
+              {item.dividerBefore && <MenuDivider />}
               <NavEntry item={item} onNavigate={() => setNavOpen(false)} />
             </Fragment>
           ))}
+          {!entry && canEdit && <><MenuDivider /><RunJobsButton /></>}
         </nav>
         <div className="flex items-center gap-1 border-t px-2 py-2 text-muted-foreground">
           <UserMenu />
-          <NotificationBell placement="up" />
+          <NotificationBell onNavigate={() => setNavOpen(false)} />
           <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-label="Toggle dark mode" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
           <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut className="h-4 w-4" /></button>
         </div>
       </aside>
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-        {/* Mobile top bar with the menu toggle (the sidebar is off-canvas below lg). It sits outside the scrolling
-            area, so it stays put without needing to be sticky. */}
-        <header className="lg:hidden z-20 flex shrink-0 items-center gap-3 border-b bg-white dark:bg-slate-900 px-4 py-3">
-          <button aria-label="Open menu" className="text-muted-foreground hover:text-foreground" onClick={() => setNavOpen(true)}><Menu className="h-5 w-5" /></button>
+        <header className="flex shrink-0 items-center gap-3 border-b bg-white px-3 py-1 dark:bg-slate-900 lg:hidden">
           <Link to="/" title="Home" aria-label="Back to brands" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><Home className="h-5 w-5" /></Link>
-          <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
+          <Link to="/" className="rounded font-bold tracking-tight">GrowOS</Link>
           <div className="ml-auto flex items-center gap-2">
-            <NotificationBell align="right" />
+            <NotificationBell />
             {showAccountSwitcher && <AccountSwitcher />}
           </div>
         </header>
-        <main className="flex-1 min-w-0 overflow-y-auto">
-          <div className="w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
+        <main className="workspace flex-1 min-w-0 overflow-y-auto">
+          <div className="flow-root w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
+            <button aria-label="Open menu" aria-expanded={navOpen} className={cn(toggleStyle, "float-left mr-2 lg:hidden")} onClick={() => setNavOpen(true)}><PanelLeftOpen className="h-4 w-4" /></button>
+            <button aria-label={navCollapsed ? "Open menu" : "Collapse menu"} title={navCollapsed ? "Open menu" : "Collapse menu"}
+              aria-expanded={!navCollapsed} className={cn(toggleStyle, "float-left mr-2 hidden lg:block")} onClick={() => setNavCollapsed(v => !v)}>
+              {navCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+            </button>
+            {!entry && currentBrand && <button ref={chatTrigger} title={chatOpen ? "Collapse brand chat" : "Open brand chat"}
+              aria-label={chatOpen ? "Collapse brand chat" : "Brand chat"} aria-expanded={chatOpen}
+              className={cn(toggleStyle, "float-right ml-2")} onClick={() => setChatOpen(!chatOpen)}>
+              {chatOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+            </button>}
             {/* Keyed by URL so the boundary resets when you navigate away from a page that crashed. */}
             <ErrorBoundary key={location.pathname + location.search}>
               <Outlet />
@@ -151,7 +169,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           </div>
         </main>
       </div>
-      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} />}
+      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} trigger={chatTrigger} />}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { AnalystCard } from "@/components/AnalystCard";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -45,5 +46,6 @@ export function AccountPage() {
         </div>}
       </form>
     </CardContent></Card>}
+    {canEdit && <div className="mt-6 max-w-xl"><AnalystCard /></div>}
   </div>;
 }
