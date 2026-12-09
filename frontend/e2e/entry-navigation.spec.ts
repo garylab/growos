@@ -228,12 +228,21 @@ test("plan rows, filters and CSV use one frequency and one category per task", a
     ...tasks.map((task, i) => `"${task.title}","${cases[i][3]}","${cases[i][4]}"`),
   ]);
 
-  const frequency = table.getByRole("columnheader", { name: /^Frequency/ });
-  await expect(frequency.getByRole("button").nth(0)).toHaveAccessibleName("Filter Frequency");
-  await expect(frequency.getByRole("button").nth(1)).toHaveAccessibleName("Sort by Frequency");
+  const sortButtons = table.getByRole("columnheader").getByRole("button", { name: /^Sort by / });
+  await expect(sortButtons).toHaveCount(2);
+  await expect(sortButtons.nth(0)).toHaveAccessibleName("Sort by ID");
+  await expect(sortButtons.nth(1)).toHaveAccessibleName("Sort by Impact");
+  const id = table.getByRole("columnheader", { name: /^ID/ });
+  await expect(id.getByRole("button").first()).toHaveAccessibleName("Filter ID");
+  for (const column of ["Frequency", "Category", "Status", "Result mode"]) {
+    const filter = await openColumnFilter(page, column);
+    await expect(filter.getByRole("option", { name: "All", exact: true })).toHaveCount(1);
+    await expect(filter.getByRole("option", { name: /^All\s/i })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
   await expect(table.getByRole("columnheader", { name: /^Result mode/ })).toHaveCSS("white-space", "nowrap");
   await chooseColumnOption(page, "Frequency", "One-time");
-  await expect(frequency).toHaveAttribute("aria-sort", "none");
+  await expect(id).toHaveAttribute("aria-sort", "ascending");
   await expect(rows).toHaveCount(5);
   for (const [i, label] of ["Growth initiatives", "Business basics", "Start here"].entries()) {
     await chooseColumnOption(page, "Category", label);
@@ -246,8 +255,8 @@ test("plan rows, filters and CSV use one frequency and one category per task", a
   await chooseColumnOption(page, "Frequency", "Every week");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(tasks[4].title);
-  await frequency.getByRole("button", { name: "Sort by Frequency" }).click();
-  await expect(frequency).toHaveAttribute("aria-sort", "ascending");
+  await id.getByRole("button", { name: "Sort by ID" }).click();
+  await expect(id).toHaveAttribute("aria-sort", "descending");
   await chooseColumnOption(page, "Frequency", "Every day");
   await expect(table).toContainText("No tasks match these filters.");
   const panel = await openColumnFilter(page, "Category");
@@ -1586,23 +1595,32 @@ test("audit score header filters and sorts independently and recovers from no ma
     { id: "crawl", finished_at: "2026-01-01T12:00:00Z", quality_scores: {} },
   ] }));
   await page.route("**/api/brands/mockreal-id/seo/crawls/crawl/pages?**", route => route.fulfill({ json: [
-    { id: "first", path: "/first", url: "https://mockreal.com/first", seo_score: 50, findings: 1 },
-    { id: "second", path: "/second", url: "https://mockreal.com/second", seo_score: 95, findings: 0 },
+    { id: "first", path: "/first", url: "https://mockreal.com/first", seo_score: 50, findings: 1, response_time_ms: 100 },
+    { id: "missing", path: "/missing", url: "https://mockreal.com/missing", seo_score: null, findings: 0, response_time_ms: null },
+    { id: "second", path: "/second", url: "https://mockreal.com/second", seo_score: 95, findings: 0, response_time_ms: 9 },
   ] }));
   await page.goto("/brand/mockreal/seo/audit-and-pages/pages");
   const rows = page.locator("tbody tr");
   const score = page.getByRole("columnheader", { name: /^Score/ });
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(3);
   const filter = await openColumnFilter(page, "Score");
   await filter.getByPlaceholder("Min score").fill("99");
   await expect(rows).toHaveCount(0);
   await expect(score).toHaveAttribute("aria-sort", "ascending");
   await filter.getByRole("button", { name: "Clear filter", exact: true }).click();
   await filter.getByRole("button", { name: "Close", exact: true }).click();
-  await expect(rows).toHaveCount(2);
-  await score.getByRole("button", { name: "Sort Score" }).click();
+  await expect(rows).toHaveCount(3);
+  await score.getByRole("button", { name: "Sort by Score" }).click();
   await expect(score).toHaveAttribute("aria-sort", "descending");
-  await expect(rows.first()).toContainText("/second");
+  const paths = rows.getByRole("link");
+  await expect(paths).toHaveText(["/second", "/first", "/missing"]);
+  const time = page.getByRole("columnheader", { name: /^Time/ });
+  await expect(time.getByRole("button").first()).toHaveAccessibleName("Filter Time");
+  await time.getByRole("button", { name: "Sort by Time" }).click();
+  await expect(time).toHaveAttribute("aria-sort", "ascending");
+  await expect(paths).toHaveText(["/second", "/first", "/missing"]);
+  await time.getByRole("button", { name: "Sort by Time" }).click();
+  await expect(paths).toHaveText(["/first", "/second", "/missing"]);
 });
 
 test("rankings engine header scopes the report and can clear an empty engine", async ({ page }) => {

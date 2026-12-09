@@ -1,3 +1,4 @@
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
 import { SearchBox } from "@/components/ui/search-box";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
@@ -77,16 +78,23 @@ export function BrandPage() {
   const { data: mentions, isLoading: mentionsLoading } = useQuery({ queryKey: ["mentions", pid, f], queryFn: () => api.get<Mention[]>(`/brands/${pid}/brand/mentions?${qs}`) });
   const mentionFilters = useColumnFilters<Mention>();
   const entityFilters = useColumnFilters<EntitySummary>();
-  const mentionRows = mentionFilters.apply(mentions, {
+  const mentionSort = useNumericSort<Mention>({
+    views: r => engagementValue(r.engagement, "views"), likes: r => engagementValue(r.engagement, "likes"),
+    comments: r => engagementValue(r.engagement, "comments"), shares: r => engagementValue(r.engagement, "shares"),
+  });
+  const entitySort = useNumericSort<EntitySummary>({
+    total: r => r.total, positive: r => r.positive, neutral: r => r.neutral, negative: r => r.negative,
+  });
+  const mentionRows = mentionSort.apply(mentionFilters.apply(mentions, {
     published: r => [r.published_at, fmtRelative(r.published_at)], author: r => r.author, entity: r => r.entity_name,
     source: r => [r.source_name, r.provider_key], mention: r => [mentionLinkLabel(r), r.content_excerpt, r.source_url], topics: r => r.topics,
     views: r => engagementValue(r.engagement, "views")?.toLocaleString(), likes: r => engagementValue(r.engagement, "likes")?.toLocaleString(),
     comments: r => engagementValue(r.engagement, "comments")?.toLocaleString(), shares: r => engagementValue(r.engagement, "shares")?.toLocaleString(),
-  });
-  const entityRows = entityFilters.apply(summary?.entities, {
+  }));
+  const entityRows = entitySort.apply(entityFilters.apply(summary?.entities, {
     entity: r => r.entity_name, type: r => r.entity_type, total: r => r.total,
     positive: r => r.positive, neutral: r => r.neutral, negative: r => r.negative,
-  });
+  }));
   const pagedMentions = usePaged(mentionRows);
   const pagedEntities = usePaged(entityRows);
   if (isLoading) return <Loading />;
@@ -109,26 +117,26 @@ export function BrandPage() {
               <TH className="w-10"><SelectAllRows /></TH>
               <TH>Published{mentionFilters.control("published", "Published")}</TH>
               <TH>Source<HeaderFilter column="Source" active={!!f.provider_key || !!mentionFilters.values.source} onClear={() => { setF({ ...f, provider_key: "" }); mentionFilters.clear("source"); }}>
-                  <Select aria-label="Choose source" value={f.provider_key} onChange={(e) => setF({ ...f, provider_key: e.target.value })}><option value="">Any source</option>{[...new Set(["hackernews", "bluesky", "rss", ...Object.keys(summary?.sources ?? {})])].map((i) => <option key={i}>{i}</option>)}</Select>
+                  <Select aria-label="Choose source" value={f.provider_key} onChange={(e) => setF({ ...f, provider_key: e.target.value })}><option value="">All</option>{[...new Set(["hackernews", "bluesky", "rss", ...Object.keys(summary?.sources ?? {})])].map((i) => <option key={i}>{i}</option>)}</Select>
                   <SearchBox placeholder="Filter source names…" value={mentionFilters.values.source ?? ""} onSearch={value => mentionFilters.set("source", value)} />
                 </HeaderFilter></TH>
               <TH>Author{mentionFilters.control("author", "Author")}</TH>
               <TH>Entity<HeaderFilter column="Entity" active={!!f.entity_type || !!mentionFilters.values.entity} onClear={() => { setF({ ...f, entity_type: "" }); mentionFilters.clear("entity"); }}>
-                  <Select aria-label="Choose entity" value={f.entity_type} onChange={(e) => setF({ ...f, entity_type: e.target.value })}><option value="">Brand + competitors</option><option value="brand">Brand only</option><option value="competitor">Competitors only</option></Select>
+                  <Select aria-label="Choose entity" value={f.entity_type} onChange={(e) => setF({ ...f, entity_type: e.target.value })}><option value="">All</option><option value="brand">Brand only</option><option value="competitor">Competitors only</option></Select>
                   <SearchBox placeholder="Filter entity names…" value={mentionFilters.values.entity ?? ""} onSearch={value => mentionFilters.set("entity", value)} />
                 </HeaderFilter></TH>
               <TH>Mention{mentionFilters.control("mention", "Mention")}</TH>
               <TH>Sentiment<HeaderFilter column="Sentiment" active={!!f.sentiment} onClear={() => setF({ ...f, sentiment: "" })}>
-                  <Select aria-label="Choose sentiment" value={f.sentiment} onChange={(e) => setF({ ...f, sentiment: e.target.value })}><option value="">Any sentiment</option>{["positive", "neutral", "negative"].map((i) => <option key={i}>{i}</option>)}</Select>
+                  <Select aria-label="Choose sentiment" value={f.sentiment} onChange={(e) => setF({ ...f, sentiment: e.target.value })}><option value="">All</option>{["positive", "neutral", "negative"].map((i) => <option key={i}>{i}</option>)}</Select>
                 </HeaderFilter></TH>
               <TH>Intent<HeaderFilter column="Intent" active={!!f.intent} onClear={() => setF({ ...f, intent: "" })}>
-                  <Select aria-label="Choose intent" value={f.intent} onChange={(e) => setF({ ...f, intent: e.target.value })}><option value="">Any intent</option>{["question", "recommendation_request", "purchase_intent", "complaint"].map((i) => <option key={i} value={i}>{i.replace(/_/g, " ")}</option>)}</Select>
+                  <Select aria-label="Choose intent" value={f.intent} onChange={(e) => setF({ ...f, intent: e.target.value })}><option value="">All</option>{["question", "recommendation_request", "purchase_intent", "complaint"].map((i) => <option key={i} value={i}>{i.replace(/_/g, " ")}</option>)}</Select>
                 </HeaderFilter></TH>
               <TH>Topics{mentionFilters.control("topics", "Topics")}</TH>
-              <TH className="text-right">Views{mentionFilters.control("views", "Views")}</TH>
-              <TH className="text-right">Likes{mentionFilters.control("likes", "Likes")}</TH>
-              <TH className="text-right">Comments{mentionFilters.control("comments", "Comments")}</TH>
-              <TH className="text-right">Shares{mentionFilters.control("shares", "Shares")}</TH>
+              {mentionSort.header("views", "Views", mentionFilters.control("views", "Views"), "text-right")}
+              {mentionSort.header("likes", "Likes", mentionFilters.control("likes", "Likes"), "text-right")}
+              {mentionSort.header("comments", "Comments", mentionFilters.control("comments", "Comments"), "text-right")}
+              {mentionSort.header("shares", "Shares", mentionFilters.control("shares", "Shares"), "text-right")}
             </TR></THead>
               <TBody>{pagedMentions.items.map((m) => <TR key={m.id}><TD><SelectRow row={m} /></TD>
                 <TD className="text-xs whitespace-nowrap"><TimeAgo value={m.published_at} /></TD>
@@ -153,10 +161,10 @@ export function BrandPage() {
               <TH className="w-10"><SelectAllRows /></TH>
               <TH>Entity{entityFilters.control("entity", "Entity")}</TH>
               <TH>Type{entityFilters.control("type", "Type")}</TH>
-              <TH>Total{entityFilters.control("total", "Total")}</TH>
-              <TH>Positive{entityFilters.control("positive", "Positive")}</TH>
-              <TH>Neutral{entityFilters.control("neutral", "Neutral")}</TH>
-              <TH>Negative{entityFilters.control("negative", "Negative")}</TH>
+              {entitySort.header("total", "Total", entityFilters.control("total", "Total"))}
+              {entitySort.header("positive", "Positive", entityFilters.control("positive", "Positive"))}
+              {entitySort.header("neutral", "Neutral", entityFilters.control("neutral", "Neutral"))}
+              {entitySort.header("negative", "Negative", entityFilters.control("negative", "Negative"))}
             </TR></THead><TBody>{pagedEntities.items.map((e) => <TR key={e.entity_name}><TD><SelectRow row={e} /></TD><TD className="font-medium">{e.entity_name}</TD><TD className="text-xs">{e.entity_type}</TD><TD>{e.total}</TD><TD className="text-emerald-700 dark:text-emerald-300">{e.positive}</TD><TD>{e.neutral}</TD><TD className="text-red-700 dark:text-red-300">{e.negative}</TD></TR>)}</TBody></Table><Pagination state={pagedEntities} label="entities" /></CardContent></section></RowSelection>
         </>)}
     </div>

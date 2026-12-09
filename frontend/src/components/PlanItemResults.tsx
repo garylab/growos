@@ -1,4 +1,5 @@
 import { useColumnFilters } from "@/components/ui/header-filter";
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Outcome } from "@/lib/api";
 import type { PlanItem, ResultSchedules } from "@/pages/Plan";
@@ -76,6 +77,10 @@ function scope(m: Measurement, compact = false) {
   return parts.join(" · ") || "Whole site";
 }
 
+function displayAmount(metric: string, value: number | null) {
+  return value != null && rates.has(metric) ? value * 100 : value;
+}
+
 function measurementChange(m: Measurement) {
   if (m.delta == null || !comparable(m)) return null;
   const value = rates.has(m.metric_key) ? `${number.format(m.delta * 100)} pp` : number.format(m.delta);
@@ -87,12 +92,17 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
   const latest = new Map<string, Measurement>();
   for (const m of measurements) if (!latest.has(m.metric_key)) latest.set(m.metric_key, m);
   const filters = useColumnFilters<Measurement>();
-  const rows = filters.apply([...latest.values()], {
+  const sort = useNumericSort<Measurement>({
+    before: m => displayAmount(m.metric_key, m.baseline_value),
+    after: m => displayAmount(m.metric_key, m.current_value),
+    change: m => comparable(m) ? displayAmount(m.metric_key, m.delta) : null,
+  });
+  const rows = sort.apply(filters.apply([...latest.values()], {
     metric: m => [metricNames[m.metric_key] ?? m.metric_key, sourceNames[m.source] ?? m.source, scope(m)].join(" "),
     before: m => `${formatValue(m.metric_key, m.baseline_value)} ${m.baseline_period.start} ${m.baseline_period.end}`,
     after: m => `${formatValue(m.metric_key, m.current_value)} ${m.comparison_period.start} ${m.comparison_period.end}`,
     change: m => measurementChange(m) ?? "—",
-  });
+  }));
   return (
     <RowSelection rows={rows} rowKey={m => m.id}>
       <div className="mb-1 flex justify-end">
@@ -106,7 +116,12 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
         ]} />
       </div>
       <div className="overflow-x-auto"><Table>
-        <THead><TR><TH><SelectAllRows /></TH><TH>Metric {filters.control("metric", "Metric")}</TH><TH>Before {filters.control("before", "Before")}</TH><TH>After {filters.control("after", "After")}</TH><TH>Change {filters.control("change", "Change")}</TH></TR></THead>
+        <THead><TR>
+          <TH><SelectAllRows /></TH><TH>Metric {filters.control("metric", "Metric")}</TH>
+          {sort.header("before", "Before", filters.control("before", "Before"))}
+          {sort.header("after", "After", filters.control("after", "After"))}
+          {sort.header("change", "Change", filters.control("change", "Change"))}
+        </TR></THead>
         <TBody>{!rows.length && <TR><TD colSpan={5} className="text-center text-muted-foreground">No matching measurements.</TD></TR>}
           {rows.map(m => {
           const change = measurementChange(m);

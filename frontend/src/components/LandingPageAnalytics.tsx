@@ -1,4 +1,5 @@
 import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useBrandAccess } from "@/hooks/useBrandAccess";
 import { useState } from "react";
@@ -41,10 +42,11 @@ export function LandingPageAnalytics({ pid }: { pid: string }) {
   const [filter, setFilter] = useState("");
   const { data, error, isLoading } = useQuery({ queryKey: ["analytics", pid, domain?.id], queryFn: () => api.get<Analytics>(`/brands/${pid}/domains/${domain!.id}/analytics`), enabled: expanded && !!domain });
   const filters = useColumnFilters<LandingPage>();
+  const sort = useNumericSort<LandingPage>({ sessions: r => r.sessions, conversions: r => r.conversions, rate: r => r.conversion_rate });
   const matchingPages = (data?.landing_pages ?? []).filter((row) => !filter || row.landing_page.toLowerCase().includes(filter.toLowerCase()));
-  const landingPages = filters.apply(matchingPages, {
+  const landingPages = sort.apply(filters.apply(matchingPages, {
     sessions: row => `${row.sessions} ${fmtInt(row.sessions)}`, conversions: row => `${row.conversions} ${fmtInt(row.conversions)}`, rate: row => fmtPct(row.conversion_rate),
-  });
+  }));
   const pagedPages = usePaged(landingPages, 10);
   const imp = useMutation({ mutationFn: async () => { const fd = new FormData(); fd.append("file", file!); return api.post<{ imported: number }>(`/brands/${pid}/domains/${domain!.id}/analytics/import`, fd); }, onSuccess: () => {
     qc.invalidateQueries({ queryKey: ["analytics", pid] });
@@ -64,7 +66,11 @@ export function LandingPageAnalytics({ pid }: { pid: string }) {
             <div className="flex justify-end"><CsvExportButton filename="analytics-landing-pages.csv" rows={landingPages} columns={LANDING_COLUMNS} /></div>
             <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Landing page <HeaderFilter column="Landing page" active={!!filter} onClear={() => setFilter("")}>
               <SearchBox placeholder="Filter landing pages…" value={filter} onSearch={setFilter} />
-            </HeaderFilter></TH><TH className="text-right">Sessions {filters.control("sessions", "Sessions")}</TH><TH className="text-right">Conv. {filters.control("conversions", "Conv.")}</TH><TH className="text-right">Rate {filters.control("rate", "Rate")}</TH></TR></THead>
+            </HeaderFilter></TH>
+              {sort.header("sessions", "Sessions", filters.control("sessions", "Sessions"), "text-right")}
+              {sort.header("conversions", "Conv.", filters.control("conversions", "Conv."), "text-right")}
+              {sort.header("rate", "Rate", filters.control("rate", "Rate"), "text-right")}
+            </TR></THead>
               <TBody>{!landingPages.length && <TR><TD colSpan={5} className="text-center text-muted-foreground">No matching landing pages.</TD></TR>}
                 {pagedPages.items.map((r) => <TR key={r.landing_page}><TD><SelectRow row={r} /></TD><TD className="text-xs max-w-xs truncate">{r.landing_page}</TD><TD className="text-right tabular-nums">{fmtInt(r.sessions)}</TD><TD className="text-right tabular-nums">{fmtInt(r.conversions)}</TD><TD className="text-right tabular-nums">{fmtPct(r.conversion_rate)}</TD></TR>)}</TBody></Table>
             <Pagination state={pagedPages} label="landing pages" />

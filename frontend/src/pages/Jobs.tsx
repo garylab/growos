@@ -1,3 +1,4 @@
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useState } from "react";
@@ -97,12 +98,13 @@ function RunRow({ run, expanded, onToggle }: { run: JobRun; expanded: boolean; o
 /** Every background job for the brand, grouped into the pipelines that started them. */
 export function JobsPage() {
   const filters = useColumnFilters<JobRun>();
+  const sort = useNumericSort<JobRun>({ jobs: run => run.total, duration: run => run.duration_seconds });
   const [status, setStatus] = useState("");
   const [trigger, setTrigger] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const { data: runs, isLoading } = useJobRuns(100);
 
-  const filtered = filters.apply((runs ?? []).filter(run => (!status || run.status === status) && (!trigger || run.triggered_by === trigger)), {
+  const filtered = sort.apply(filters.apply((runs ?? []).filter(run => (!status || run.status === status) && (!trigger || run.triggered_by === trigger)), {
     pipeline: run => [run.label, runSummary(run), ...run.task_types],
     jobs: run => {
       const done = (run.counts.succeeded ?? 0) + (run.counts.failed ?? 0) + (run.counts.cancelled ?? 0);
@@ -110,7 +112,7 @@ export function JobsPage() {
     },
     started: run => [run.created_at, fmtRelative(run.created_at)],
     duration: run => run.duration_seconds == null ? "—" : fmtDuration(run.duration_seconds),
-  });
+  }));
   const paged = usePaged(filtered);
 
   return (
@@ -138,19 +140,19 @@ export function JobsPage() {
                   </HeaderFilter></TH>
                   <TH>Status<HeaderFilter column="Status" active={!!status} onClear={() => setStatus("")}>
                     <Select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
-                      <option value="">Any status</option>
+                      <option value="">All</option>
                       {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
                     </Select>
                   </HeaderFilter></TH>
                   <TH>Trigger<HeaderFilter column="Trigger" active={!!trigger} onClear={() => setTrigger("")}>
                     <Select aria-label="Filter by trigger" value={trigger} onChange={(e) => setTrigger(e.target.value)}>
-                      <option value="">Any trigger</option>
+                      <option value="">All</option>
                       {Object.entries(TRIGGERS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                     </Select>
                   </HeaderFilter></TH>
-                  <TH className="w-48">Jobs{filters.control("jobs", "Jobs")}</TH>
+                  {sort.header("jobs", "Jobs", filters.control("jobs", "Jobs"), "w-48")}
                   <TH>Started{filters.control("started", "Started")}</TH>
-                  <TH>Duration{filters.control("duration", "Duration")}</TH>
+                  {sort.header("duration", "Duration", filters.control("duration", "Duration"))}
                 </TR>
               </THead>
               <TBody>

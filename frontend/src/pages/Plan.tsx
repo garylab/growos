@@ -8,7 +8,7 @@ import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BrandLink as Link } from "@/components/BrandLink";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, Clock, ExternalLink, Maximize2, Minus, RefreshCw, Target, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, Maximize2, Minus, RefreshCw, Target, Undo2 } from "lucide-react";
 import { api, type ContentDraft, type Job, type Writer } from "@/lib/api";
 import { useBrandId, useBrandPath } from "@/hooks/useBrand";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -18,6 +18,7 @@ import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Select, Textarea } from "@/components/ui/input";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { SearchBox } from "@/components/ui/search-box";
 import { useAppStore } from "@/store/app";
 import { PenLine, Sparkles as SparkIcon } from "lucide-react";
@@ -70,7 +71,6 @@ const CATEGORY_LABEL: Record<string, string> = {
   business: "Business basics", setup: "Start here", strategy: "Growth initiatives", general: "General",
 };
 const FREQUENCY_LABEL = { once: "One-time", daily: "Every day", weekly: "Every week", monthly: "Every month" };
-const FREQUENCY_ORDER = Object.keys(FREQUENCY_LABEL);
 const frequencyKey = (item: PlanItem) => FREQUENCY_LABEL[item.cadence] ? item.cadence : "once";
 const frequencyLabel = (item: PlanItem) => FREQUENCY_LABEL[frequencyKey(item)];
 function categoryKey(item: PlanItem) {
@@ -81,18 +81,17 @@ function categoryLabel(item: PlanItem) {
   const key = categoryKey(item);
   return CATEGORY_LABEL[key] ?? key;
 }
-type SortKey = "id" | "frequency" | "category" | "status" | "impact";
-const TASK_STATUS: Record<string, { label: string; variant: "muted" | "info" | "success"; order: number }> = {
-  todo: { label: "To do", variant: "muted", order: 0 },
-  in_progress: { label: "In progress", variant: "info", order: 1 },
-  done: { label: "Done", variant: "success", order: 2 },
-  verified: { label: "Verified", variant: "success", order: 3 },
-  skipped: { label: "Skipped", variant: "muted", order: 4 },
+const TASK_STATUS: Record<string, { label: string; variant: "muted" | "info" | "success" }> = {
+  todo: { label: "To do", variant: "muted" },
+  in_progress: { label: "In progress", variant: "info" },
+  done: { label: "Done", variant: "success" },
+  verified: { label: "Verified", variant: "success" },
+  skipped: { label: "Skipped", variant: "muted" },
 };
 
 function taskStatus(item: PlanItem) {
   if (completionEvidence(item)) return TASK_STATUS.verified;
-  return TASK_STATUS[item.status] ?? { label: item.status, variant: "muted" as const, order: 5 };
+  return TASK_STATUS[item.status] ?? { label: item.status, variant: "muted" as const };
 }
 
 function TaskStatusBadge({ item }: { item: PlanItem }) {
@@ -230,7 +229,9 @@ export function PlanPage() {
   const [mode, setMode] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "id", dir: "asc" });
+  const sort = useNumericSort<PlanItem>({
+    id: item => item.seq, impact: item => hasImpactEstimate(item) ? item.impact : null,
+  }, { key: "id", direction: "ascending" });
   // Selection lives in the URL (?item=<id>) so clicking a task navigates to it — shareable, and the back button
   // returns to the previous task or the list.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -289,30 +290,10 @@ export function PlanPage() {
     if (q.trim() && !i.title.toLowerCase().includes(q.trim().toLowerCase())) return false;
     return true;
   };
-  const rows = extraFilters.apply(all.filter(passes), {
+  const filtered = extraFilters.apply(all.filter(passes), {
     id: i => i.seq, impact: i => hasImpactEstimate(i) ? Math.round(i.impact) : "—",
-  }).sort((a, b) => {
-    if (sort.key === "id" && (a.seq == null || b.seq == null)) {
-      return a.seq == null ? (b.seq == null ? 0 : 1) : -1;
-    }
-    if (sort.key === "impact" && (!hasImpactEstimate(a) || !hasImpactEstimate(b))) {
-      return Number(hasImpactEstimate(b)) - Number(hasImpactEstimate(a));
-    }
-    const base = sort.key === "id" ? (a.seq ?? 0) - (b.seq ?? 0)
-      : sort.key === "impact" ? a.impact - b.impact
-      : sort.key === "category" ? categoryLabel(a).localeCompare(categoryLabel(b))
-      : sort.key === "status" ? taskStatus(a).order - taskStatus(b).order
-      : (FREQUENCY_ORDER.indexOf(frequencyKey(a)) - FREQUENCY_ORDER.indexOf(frequencyKey(b))) || (b.priority - a.priority);
-    return (sort.dir === "asc" ? base : -base) || (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER);
   });
-  const sortBy = (key: SortKey) => setSort((st) => st.key === key ? { key, dir: st.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "impact" ? "desc" : "asc" });
-  const sortIcon = (key: SortKey) => sort.key !== key ? <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" /> : sort.dir === "asc" ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />;
-  const sortButton = (key: SortKey, label: string) => (
-    <button type="button" aria-label={`Sort by ${label}`} className="inline-flex align-middle hover:text-foreground" onClick={() => sortBy(key)}>
-      {sortIcon(key)}
-    </button>
-  );
-  const sortDirection = (key: SortKey) => sort.key === key ? (sort.dir === "asc" ? "ascending" as const : "descending" as const) : "none" as const;
+  const rows = sort.apply(filtered, (a, b) => (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER));
   const openCount = all.filter(isOpen).length;
   const doneCount = all.filter(isDone).length;
   const cards = [
@@ -355,46 +336,36 @@ export function PlanPage() {
       ) : (
         <Table containerClassName="rounded-md border">
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
-            <TH aria-sort={sortDirection("id")}>
-              <span className="inline-flex items-center gap-1">ID {extraFilters.control("id", "ID")}{sortButton("id", "ID")}</span>
-            </TH>
+            {sort.header("id", "ID", extraFilters.control("id", "ID"))}
             <TH>Task <HeaderFilter column="Task" active={Boolean(q || codeFixesOnly || mineOnly)}
               onClear={() => { setQ(""); setMineOnly(false); setCodeFixesOnly(false); }}>
               <SearchBox placeholder="Search tasks…" value={q} onSearch={setQ} />
               <label className="flex items-center gap-2"><input type="checkbox" checked={codeFixesOnly} onChange={e => setCodeFixesOnly(e.target.checked)} /> Website code fixes</label>
               {me && <label className="flex items-center gap-2"><input type="checkbox" checked={mineOnly} onChange={e => setMineOnly(e.target.checked)} /> only mine</label>}
             </HeaderFilter></TH>
-            <TH aria-sort={sortDirection("frequency")}>
-              <span className="inline-flex items-center gap-1">Frequency <HeaderFilter column="Frequency" active={!!frequency} onClear={() => setFrequency("")}>
-                <Select aria-label="Frequency" value={frequency} onChange={e => setFrequency(e.target.value)}>
-                  <option value="">All frequencies</option><option value="recurring">All recurring tasks</option>
-                  {Object.entries(FREQUENCY_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                </Select>
-              </HeaderFilter>{sortButton("frequency", "Frequency")}</span>
-            </TH>
-            <TH aria-sort={sortDirection("category")}>
-              <span className="inline-flex items-center gap-1">Category <HeaderFilter column="Category" active={!!category} onClear={() => setCategory("")}>
-                <Select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
-                  <option value="">All categories</option>
-                  {categories.map(c => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
-                </Select>
-              </HeaderFilter>{sortButton("category", "Category")}</span>
-            </TH>
-            <TH aria-sort={sortDirection("status")}>
-              <span className="inline-flex items-center gap-1">Status <HeaderFilter column="Status" active={statusF !== "all"} onClear={() => setStatusF("all")}>
-                <Select aria-label="Status" value={statusF} onChange={e => setStatusF(e.target.value)}>
-                  <option value="open">Open</option><option value="done">Completed</option><option value="all">All</option>
-                </Select>
-              </HeaderFilter>{sortButton("status", "Status")}</span>
-            </TH>
-            <TH>Result mode <HeaderFilter column="Result mode" active={!!mode} onClear={() => setMode("")}>
-              <Select aria-label="Result mode" value={mode} onChange={e => setMode(e.target.value)}>
-                <option value="">All result modes</option><option value="auto">Auto</option><option value="manual">Manual</option>
+            <TH>Frequency <HeaderFilter column="Frequency" active={!!frequency} onClear={() => setFrequency("")}>
+              <Select aria-label="Frequency" value={frequency} onChange={e => setFrequency(e.target.value)}>
+                <option value="">All</option><option value="recurring">Recurring</option>
+                {Object.entries(FREQUENCY_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
               </Select>
             </HeaderFilter></TH>
-            <TH className="text-right" aria-sort={sortDirection("impact")}>
-              <span className="inline-flex items-center gap-1">Impact {extraFilters.control("impact", "Impact")}{sortButton("impact", "Impact")}</span>
-            </TH>
+            <TH>Category <HeaderFilter column="Category" active={!!category} onClear={() => setCategory("")}>
+              <Select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
+                <option value="">All</option>
+                {categories.map(c => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
+              </Select>
+            </HeaderFilter></TH>
+            <TH>Status <HeaderFilter column="Status" active={statusF !== "all"} onClear={() => setStatusF("all")}>
+              <Select aria-label="Status" value={statusF} onChange={e => setStatusF(e.target.value)}>
+                <option value="all">All</option><option value="open">Open</option><option value="done">Completed</option>
+              </Select>
+            </HeaderFilter></TH>
+            <TH>Result mode <HeaderFilter column="Result mode" active={!!mode} onClear={() => setMode("")}>
+              <Select aria-label="Result mode" value={mode} onChange={e => setMode(e.target.value)}>
+                <option value="">All</option><option value="auto">Auto</option><option value="manual">Manual</option>
+              </Select>
+            </HeaderFilter></TH>
+            {sort.header("impact", "Impact", extraFilters.control("impact", "Impact"), "text-right", "descending")}
           </TR></THead>
           <TBody>
             {rows.length === 0
@@ -598,6 +569,7 @@ function DestinationsPanel({ pid }: { pid: string }) {
   const [audience, setAudience] = useState("");
   const [q, setQ] = useState("");
   const filters = useColumnFilters<Destination>();
+  const sort = useNumericSort<Destination>({ rating: d => d.domain_rating });
   const [showReddit, setShowReddit] = useState(false);
   const params = new URLSearchParams();
   if (audience) params.set("audience", audience);
@@ -606,8 +578,8 @@ function DestinationsPanel({ pid }: { pid: string }) {
   const fields = {
     type: (d: Destination) => d.type, rating: (d: Destination) => d.domain_rating ?? "—", pricing: (d: Destination) => d.pricing ?? "—",
   };
-  const places = filters.apply(isPlaceholderData ? [] : data?.destinations ?? [], fields);
-  const subreddits = filters.apply(isPlaceholderData ? [] : data?.reddit.subreddits ?? [], fields);
+  const places = sort.apply(filters.apply(isPlaceholderData ? [] : data?.destinations, fields));
+  const subreddits = sort.apply(filters.apply(isPlaceholderData ? [] : data?.reddit.subreddits, fields));
   const destinations = [...places, ...subreddits];
   const link = (d: Destination) => d.submission_url || d.website_url || undefined;
   return (
@@ -632,11 +604,11 @@ function DestinationsPanel({ pid }: { pid: string }) {
             <TH>Type {filters.control("type", "Type")}</TH>
             <TH>Audience <HeaderFilter column="Audience" active={!!audience} onClear={() => setAudience("")}>
               <Select aria-label="Audience" value={audience} onChange={e => setAudience(e.target.value)}>
-                <option value="">{data.filtered ? "All audiences" : "Best matches for you"}</option>
+                <option value="">All</option>
                 {data.audiences.map(a => <option key={a} value={a}>{a}</option>)}
               </Select>
             </HeaderFilter></TH>
-            <TH className="text-right">DR {filters.control("rating", "DR")}</TH>
+            {sort.header("rating", "DR", filters.control("rating", "DR"), "text-right")}
             <TH>Pricing {filters.control("pricing", "Pricing")}</TH><TH /></TR></THead>
           <TBody>
             {!destinations.length && !isPlaceholderData && <TR><TD colSpan={7} className="text-center text-muted-foreground">No matching places.</TD></TR>}
@@ -832,6 +804,7 @@ interface SearchSuggestion { query: string; page?: string; impressions?: number;
 
 function Suggestions({ s }: { s: Record<string, any> }) {
   const filters = useColumnFilters<SearchSuggestion>();
+  const sort = useNumericSort<SearchSuggestion>({ impressions: q => q.impressions, position: q => q.position });
   const blocks: JSX.Element[] = [];
   const panel = (title: string, body: JSX.Element, key: string) => (
     <div key={key} className="rounded-md border bg-slate-50 dark:bg-slate-800/60 p-3">
@@ -852,16 +825,23 @@ function Suggestions({ s }: { s: Record<string, any> }) {
       </div>))}</div>, "topics"));
   }
   if (Array.isArray(s.queries) && s.queries.length) {
-    const queries = filters.apply(s.queries, {
+    const queries = sort.apply(filters.apply(s.queries, {
       query: q => q.query, page: q => q.page, impressions: q => q.impressions, position: q => q.position, title: q => q.title_placeholder ?? "—",
-    });
+    }));
     blocks.push(panel("Searches to act on", <RowSelection rows={queries} rowKey={q => JSON.stringify([q.query, q.page])}>
       <CsvExportButton filename="plan-searches.csv" rows={queries} columns={[
         { key: "query", label: "Search", value: q => q.query }, { key: "page", label: "Page", value: q => q.page },
         { key: "impressions", label: "Impressions", value: q => q.impressions }, { key: "position", label: "Position", value: q => q.position },
         { key: "title", label: "New title idea", value: q => q.title_placeholder },
       ]} />
-      <div className="overflow-auto"><table className="w-full text-xs"><thead className="sticky top-0 z-20 bg-white text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-900"><tr><th className="w-10"><SelectAllRows /></th><th className="text-left py-1">Search {filters.control("query", "Search")}</th><th className="text-left">Page {filters.control("page", "Page")}</th><th className="text-right">Impr. {filters.control("impressions", "Impr.")}</th><th className="text-right">Pos. {filters.control("position", "Pos.")}</th><th className="text-left pl-3">New title idea {filters.control("title", "New title idea")}</th></tr></thead>
+      <div className="overflow-auto"><table className="w-full text-xs"><thead className="sticky top-0 z-20 bg-white text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-900"><tr>
+        <th className="w-10"><SelectAllRows /></th>
+        <th className="text-left py-1">Search {filters.control("query", "Search")}</th>
+        <th className="text-left">Page {filters.control("page", "Page")}</th>
+        {sort.header("impressions", "Impr.", filters.control("impressions", "Impr."), "h-auto px-0 text-right")}
+        {sort.header("position", "Pos.", filters.control("position", "Pos."), "h-auto px-0 text-right")}
+        <th className="text-left pl-3">New title idea {filters.control("title", "New title idea")}</th>
+      </tr></thead>
       <tbody>{!queries.length && <tr><td colSpan={6} className="py-2 text-center text-muted-foreground">No matching searches.</td></tr>}
         {queries.map((q, i) => <tr key={i} className="border-t"><td><SelectRow row={q} label={q.query} /></td><td className="py-1 pr-2">{q.query}</td><td className="max-w-[14rem] truncate"><a className="text-primary hover:underline" href={q.page} target="_blank" rel="noreferrer">{q.page?.replace(/^https?:\/\/[^/]+/, "")}</a></td><td className="text-right tabular-nums">{q.impressions}</td><td className="text-right tabular-nums">{q.position}</td><td className="pl-3 text-muted-foreground">{q.title_placeholder ?? "—"}</td></tr>)}</tbody></table></div></RowSelection>, "queries"));
   }

@@ -1,4 +1,5 @@
 import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -34,7 +35,11 @@ function MetricCell({ value, change, lowerIsBetter = false, format = compact }: 
 
 export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domainId: string; days?: number }) {
   const [dimension, setDimension] = useState("sections");
-  const [sort, setSort] = useState("click_change");
+  const [changeMetric, setChangeMetric] = useState<"click_change" | "impression_change">("click_change");
+  const sort = useNumericSort<Change>({
+    clicks: row => row.current.clicks, impressions: row => row.current.impressions,
+    ctr: row => row.current.ctr, position: row => row.current.position,
+  });
   const filters = useColumnFilters<Change>();
   const [itemFilter, setItemFilter] = useState("");
   const [limit, setLimit] = useState(20);
@@ -44,12 +49,13 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
   if (error) return <ErrorBox error={error} />;
   const c = data?.changes;
   if (!c) return null;
-  const rows = filters.apply(c.dimensions[dimension], {
+  const matching = filters.apply(c.dimensions[dimension], {
     clicks: r => [r.current.clicks, compact(r.current.clicks), signed(r.click_change)],
     impressions: r => [r.current.impressions, compact(r.current.impressions), signed(r.impression_change)],
     ctr: r => [fmtPct(r.current.ctr), `${((r.current.ctr - r.previous.ctr) * 100).toFixed(1)} pp`],
     position: r => r.current.position?.toFixed(1) ?? "—",
-  }).filter(r => r.key.toLowerCase().includes(itemFilter.toLowerCase())).sort((a, b) => Math.abs(b[sort as "click_change" | "impression_change"]) - Math.abs(a[sort as "click_change" | "impression_change"]));
+  }).filter(r => r.key.toLowerCase().includes(itemFilter.toLowerCase()));
+  const rows = sort.active ? sort.apply(matching) : matching.sort((a, b) => Math.abs(b[changeMetric]) - Math.abs(a[changeMetric]));
   const top = [...(c.dimensions.sections ?? [])].sort((a, b) => Math.abs(b.click_change) - Math.abs(a.click_change))[0];
   const incomplete = c.observed_days.current < c.expected_days || c.observed_days.previous < c.expected_days;
   return <Card>
@@ -63,7 +69,13 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
         <Select aria-label="Traffic change breakdown" className="w-48 max-w-full" value={dimension} onChange={e => { setDimension(e.target.value); setLimit(20); }}>
           {Object.entries({ sections: "Site sections", pages: "Landing pages", queries: "Search terms", brand: "Branded / non-branded", countries: "Countries", devices: "Devices", hosts: "Hostnames" }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
-        <Select aria-label="Sort traffic changes" className="w-56 max-w-full" value={sort} onChange={e => setSort(e.target.value)}><option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option></Select>
+        <Select aria-label="Sort traffic changes" className="w-56 max-w-full" value={sort.active ? "column" : changeMetric} onChange={e => {
+          setChangeMetric(e.target.value === "click_change" ? "click_change" : "impression_change");
+          sort.clear();
+        }}>
+          {sort.active && <option value="column" disabled>Column order</option>}
+          <option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option>
+        </Select>
         <div className="ml-auto"><CsvExportButton filename={`search-changes-${dimension}-${c.start}.csv`} rows={rows} columns={[
           { key: "key", label: "Item", value: r => r.key },
           ...(["previous", "current"] as const).flatMap(period => (["clicks", "impressions", "ctr", "position"] as const).map(metric => ({ key: `${period}_${metric}`, label: `${period} ${metric}`, value: (r: Change) => r[period][metric] }))),
@@ -75,10 +87,10 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
         <TH>Item<HeaderFilter column="Item" active={!!itemFilter} onClear={() => setItemFilter("")}>
         <Input aria-label="Filter traffic changes" placeholder="Filter traffic changes…" value={itemFilter} onChange={e => { setItemFilter(e.target.value); setLimit(20); }} />
       </HeaderFilter></TH>
-        <TH>Clicks{filters.control("clicks", "Clicks")}</TH>
-        <TH>Impressions{filters.control("impressions", "Impressions")}</TH>
-        <TH>CTR{filters.control("ctr", "CTR")}</TH>
-        <TH>Position{filters.control("position", "Position")}</TH>
+        {sort.header("clicks", "Clicks", filters.control("clicks", "Clicks"))}
+        {sort.header("impressions", "Impressions", filters.control("impressions", "Impressions"))}
+        {sort.header("ctr", "CTR", filters.control("ctr", "CTR"))}
+        {sort.header("position", "Position", filters.control("position", "Position"))}
       </TR></THead>
         <TBody>{rows.slice(0, limit).map(r => <TR key={r.key}>
           <TD><SelectRow row={r} /></TD>

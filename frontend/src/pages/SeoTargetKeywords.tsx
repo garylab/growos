@@ -10,6 +10,7 @@ import { CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Select, Textarea } from "@/components/ui/input";
 import { useColumnFilters } from "@/components/ui/header-filter";
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Pagination, usePaged } from "@/components/ui/pagination";
 import { CsvExportButton, type CsvColumn } from "@/components/ui/csv-export";
@@ -133,18 +134,24 @@ function CandidateTable({ keywords, onPromote, onDelete, busy }: { keywords: Key
   </RowSelection>;
 }
 
+type TargetKeyword = Keyword & { m?: NonNullable<KeywordMetrics["keywords"]>[number] };
+
 function KeywordTable({ pid, keywords, onDelete }: { pid: string; keywords: Keyword[]; onDelete: (id: string) => Promise<unknown> }) {
   const { canEdit } = useBrandAccess();
-  const filters = useColumnFilters<Keyword & { m?: NonNullable<KeywordMetrics["keywords"]>[number] }>();
+  const filters = useColumnFilters<TargetKeyword>();
+  const sort = useNumericSort<TargetKeyword>({
+    volume: row => row.m?.search_volume, difficulty: row => row.m?.difficulty,
+    cpc: row => row.m?.cpc, priority: row => row.importance,
+  });
   const { data } = useQuery({ queryKey: ["keyword-metrics", pid], queryFn: () => api.get<KeywordMetrics>(`/brands/${pid}/seo/keyword-metrics`), enabled: !!pid });
   const priced = new Map((data?.keywords ?? []).map((keyword) => [keyword.id, keyword]));
-  const rows = filters.apply(keywords.map(keyword => ({ ...keyword, m: priced.get(keyword.id) })), {
+  const rows = sort.apply(filters.apply(keywords.map(keyword => ({ ...keyword, m: priced.get(keyword.id) })), {
     keyword: row => [row.text, row.language, row.country, `${row.language}-${row.country}`],
     volume: row => [row.m?.search_volume, fmtInt(row.m?.search_volume), row.m?.volume_change],
     difficulty: row => [row.m?.difficulty, fmtNum(row.m?.difficulty, 0)],
     cpc: row => row.m?.cpc != null ? `$${row.m.cpc.toFixed(2)}` : "—",
     intent: row => row.m?.intent, priority: row => `${row.importance}/5`,
-  });
+  }));
   const paged = usePaged(rows, 25);
   const columns: CsvColumn<(typeof rows)[number]>[] = [
     { key: "keyword", label: "Keyword", value: (row) => row.text }, { key: "volume", label: "Volume", value: (row) => row.m?.search_volume },
@@ -159,11 +166,11 @@ function KeywordTable({ pid, keywords, onDelete }: { pid: string; keywords: Keyw
     <Table><THead><TR>
       <TH className="w-10"><SelectAllRows /></TH>
       <TH>Keyword{filters.control("keyword", "Keyword")}</TH>
-      <TH className="text-right">Volume{filters.control("volume", "Volume")}</TH>
-      <TH className="text-right">Difficulty{filters.control("difficulty", "Difficulty")}</TH>
-      <TH className="text-right">CPC{filters.control("cpc", "CPC")}</TH>
+      {sort.header("volume", "Volume", filters.control("volume", "Volume"), "text-right")}
+      {sort.header("difficulty", "Difficulty", filters.control("difficulty", "Difficulty"), "text-right")}
+      {sort.header("cpc", "CPC", filters.control("cpc", "CPC"), "text-right")}
       <TH>Intent{filters.control("intent", "Intent")}</TH>
-      <TH className="text-right">Priority{filters.control("priority", "Priority")}</TH>
+      {sort.header("priority", "Priority", filters.control("priority", "Priority"), "text-right")}
       <TH />
     </TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
       <TD className="text-sm">{keyword.text}<div className="text-xs text-muted-foreground">{keyword.language}-{keyword.country}</div></TD>

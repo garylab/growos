@@ -1,3 +1,4 @@
+import { useNumericSort } from "@/components/ui/numeric-sort";
 import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
 import { fmtRelative } from "@/lib/time";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
@@ -103,10 +104,11 @@ function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; c
       : change <= -0.1 ? `losing ${Math.round(change * 100)} pts` : "stable";
     return { ...competitor, sites, rate, change, trend, watched: sites.reduce((n, site) => n + (site.watch_urls?.length ?? 0), 0) };
   });
-  const rows = filters.apply(competitorsWithMetrics, {
+  const sort = useNumericSort<(typeof competitorsWithMetrics)[number]>({ mentions: r => r.rate, watched: r => r.watched });
+  const rows = sort.apply(filters.apply(competitorsWithMetrics, {
     competitor: r => [r.name, r.notes, r.source], aliases: r => r.aliases, websites: r => r.sites.map(s => s.hostname),
     mentions: r => fmtPct(r.rate, 0), trend: r => r.trend, watched: r => r.watched,
-  });
+  }));
   const paged = usePaged(rows);
   if (!competitors.length) return (
     <EmptyState title="No competitors yet">
@@ -122,9 +124,9 @@ function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; c
           <TH>Competitor{filters.control("competitor", "Competitor")}</TH>
           <TH>Aliases{filters.control("aliases", "Aliases")}</TH>
           <TH>Websites{filters.control("websites", "Websites")}</TH>
-          <TH className="text-right">AI mentions{filters.control("mentions", "AI mentions")}</TH>
+          {sort.header("mentions", "AI mentions", filters.control("mentions", "AI mentions"), "text-right")}
           <TH>Trend{filters.control("trend", "Trend")}</TH>
-          <TH className="text-right">Watched URLs{filters.control("watched", "Watched URLs")}</TH>
+          {sort.header("watched", "Watched URLs", filters.control("watched", "Watched URLs"), "text-right")}
           <TH /></TR></THead>
         <TBody>
           {paged.items.map((c) => {
@@ -199,6 +201,7 @@ function CompetitorForm({ pid, competitor, domains, onDone }: { pid: string; com
 function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean; onAddDone: () => void }) {
   const { canEdit } = useBrandAccess();
   const filters = useColumnFilters<WatchRow>();
+  const sort = useNumericSort<WatchRow>({ status: r => r.obs?.status_code });
   const { data: domains } = useDomains();
   const { data: competitors } = useCompetitors();
   const { data: watched } = useQuery({ queryKey: ["watched", pid], queryFn: () => api.get<Watched[]>(`/brands/${pid}/brand/watched`) });
@@ -215,11 +218,11 @@ function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean
       obs: watched?.find((w) => w.url === url),
     })));
 
-  const filteredRows = filters.apply(rows, {
+  const filteredRows = sort.apply(filters.apply(rows, {
     url: r => [r.url, r.hostname], competitor: r => r.competitor, status: r => r.obs?.status_code,
     checked: r => r.obs ? [r.obs.last_observed_at, fmtRelative(r.obs.last_observed_at)] : "never",
     changed: r => r.obs?.changed_last_time ? "yes" : "no",
-  });
+  }));
   const pagedRows = usePaged(filteredRows);
 
   const remove = (row: WatchRow) => {
@@ -246,7 +249,7 @@ function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean
               <TH className="w-10"><SelectAllRows /></TH>
               <TH>URL{filters.control("url", "URL")}</TH>
               <TH>Competitor{filters.control("competitor", "Competitor")}</TH>
-              <TH>Status{filters.control("status", "Status")}</TH>
+              {sort.header("status", "Status", filters.control("status", "Status"))}
               <TH>Last checked{filters.control("checked", "Last checked")}</TH>
               <TH>Changed last time{filters.control("changed", "Changed last time")}</TH>
               <TH /></TR></THead>
@@ -383,10 +386,12 @@ function KeywordGap({ pid }: { pid: string }) {
     refetchInterval: 30000,
   });
   const hosts = data?.competitor_hosts ?? [];
-  const rows = filters.apply(isPlaceholderData ? [] : data?.keywords, {
+  const hostPositions = Object.fromEntries(hosts.map(host => [`host:${host}`, (row: GapRow) => row.competitors[host]]));
+  const sort = useNumericSort<GapRow>({ volume: r => r.search_volume, you: r => r.your_position, ...hostPositions });
+  const rows = sort.apply(filters.apply(isPlaceholderData ? [] : data?.keywords, {
     keyword: r => r.keyword, volume: r => fmtInt(r.search_volume), you: r => r.your_position ?? "absent",
-    ...Object.fromEntries(hosts.map(host => [`host:${host}`, (row: GapRow) => row.competitors[host]])),
-  });
+    ...hostPositions,
+  }));
   const paged = usePaged(rows);
   if (isLoading) return <Loading />;
   if (!data?.available) {
@@ -413,15 +418,15 @@ function KeywordGap({ pid }: { pid: string }) {
               Hide competitors' brand names
             </label>
           </HeaderFilter></TH>
-          <TH className="text-right">Volume{filters.control("volume", "Volume")}</TH>
-          <TH className="text-right">You<HeaderFilter column="You" active={onlyGaps || !!filters.values.you} onClear={() => { setOnlyGaps(false); filters.clear("you"); }}>
+          {sort.header("volume", "Volume", filters.control("volume", "Volume"), "text-right")}
+          {sort.header("you", "You", <HeaderFilter column="You" active={onlyGaps || !!filters.values.you} onClear={() => { setOnlyGaps(false); filters.clear("you"); }}>
             <SearchBox placeholder="Filter your positions…" value={filters.values.you ?? ""} onSearch={value => filters.set("you", value)} />
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />
               Only keywords you do not rank for
             </label>
-          </HeaderFilter></TH>
-          {hosts.map((h) => <TH key={h} className="text-right">{h}{filters.control(`host:${h}`, h)}</TH>)}
+          </HeaderFilter>, "text-right")}
+          {hosts.map(host => sort.header(`host:${host}`, host, filters.control(`host:${host}`, host), "text-right"))}
         </TR></THead>
         <TBody>{paged.items.map((k) => (
           <TR key={k.keyword}><TD><SelectRow row={k} /></TD>
