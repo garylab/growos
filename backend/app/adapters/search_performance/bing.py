@@ -11,8 +11,7 @@ What the API does and does not give, because it differs from GSC in ways the dat
 
 * `GetRankAndTrafficStats` returns **daily** totals (impressions and clicks per date) — directly comparable to
   GSC's daily totals.
-* `GetQueryStats` and `GetPageStats` return **one row per query or page aggregated over Bing's own rolling
-  window**, not a row per day. There is no way to ask for a specific date range. We therefore stamp those rows
+* `GetQueryStats` and `GetPageStats` return period statistics that we aggregate per query or page over the returned window. There is no way to ask for a specific date range. We therefore stamp those rows
   with the last date Bing reported traffic for and mark the window in `meta`, rather than inventing a daily
   series that the API never provided.
 * There is no country or device breakdown in these endpoints, so those fields stay empty rather than being
@@ -33,6 +32,7 @@ from typing import Any, ClassVar
 
 import httpx
 
+from app.adapters.search_performance import clamp_search_row
 from app.adapters.base import (Capabilities, CollectResult, CredentialField, HealthResult,
                                ProviderAdapter, ProviderError, UsageEstimate)
 
@@ -144,17 +144,33 @@ class BingWebmasterAdapter(ProviderAdapter):
 
     # ------------------------------------------------------------------ normalize
     def normalize(self, result: CollectResult) -> list[dict[str, Any]]:
-        """Bing rows → the same shape `SearchObservation` already stores for Search Console."""
+        """Normalize performance rows for BingSearchObservation."""
         dataset = result.raw["dataset"]
         rows = [r for r in result.raw["rows"] if isinstance(r, dict)]
         limit = 5000
         if dataset == DAILY:
             return _normalize_daily(rows)[:limit]
-        # Query and page rows have no date of their own, so they are stamped with the window they describe.
+        # Store a single snapshot per query or page across the returned reporting periods.
         stamp = result.meta.get("as_of") or date.today() - timedelta(days=1)
         if isinstance(stamp, str):
             stamp = date.fromisoformat(stamp)
-        return (_normalize_queries(rows, stamp) if dataset == QUERIES else _normalize_pages(rows, stamp))[:limit]
+        periods = _normalize_queries(rows, stamp) if dataset == QUERIES else _normalize_pages(rows, stamp)
+        totals = {}
+        for period in periods:
+            row = clamp_search_row(period)
+            key = (row["query"], row["page"])
+            if key not in totals:
+                totals[key] = row
+                continue
+            total = totals[key]
+            impressions = total["impressions"] + row["impressions"]
+            if impressions:
+                total["position"] = (total["position"] * total["impressions"]
+                                     + row["position"] * row["impressions"]) / impressions
+            total["clicks"] += row["clicks"]
+            total["impressions"] = impressions
+            total["ctr"] = _ratio(total["clicks"], impressions)
+        return list(totals.values())[:limit]
 
 
 def _normalize_daily(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -164,7 +180,7 @@ def _normalize_daily(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if day is None:
             continue
         clicks, impressions = _int(r.get("Clicks")), _int(r.get("Impressions"))
-        out.append({"date": day, "query": "", "page": "", "country": "", "device": "",
+        out.append({"date": day, "query": "", "page": "",
                     "clicks": clicks, "impressions": impressions,
                     "ctr": _ratio(clicks, impressions), "position": 0.0})
     return out
@@ -177,7 +193,7 @@ def _normalize_queries(rows: list[dict[str, Any]], stamp: date) -> list[dict[str
         if not query:
             continue
         clicks, impressions = _int(r.get("Clicks")), _int(r.get("Impressions"))
-        out.append({"date": stamp, "query": query[:500], "page": "", "country": "", "device": "",
+        out.append({"date": stamp, "query": query, "page": "",
                     "clicks": clicks, "impressions": impressions, "ctr": _ratio(clicks, impressions),
                     "position": _position(r)})
     return out
@@ -190,7 +206,7 @@ def _normalize_pages(rows: list[dict[str, Any]], stamp: date) -> list[dict[str, 
         if not page:
             continue
         clicks, impressions = _int(r.get("Clicks")), _int(r.get("Impressions"))
-        out.append({"date": stamp, "query": "", "page": page[:2000], "country": "", "device": "",
+        out.append({"date": stamp, "query": "", "page": page[:2000],
                     "clicks": clicks, "impressions": impressions, "ctr": _ratio(clicks, impressions),
                     "position": _position(r)})
     return out

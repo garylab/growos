@@ -83,3 +83,22 @@ def test_unbound_bing_site_skips_collection():
     ctx.db.get.return_value = Domain(hostname="example.com", base_url="https://example.com/")
     assert "skipped" in sync_bing_webmaster(ctx)
     ctx.save_artifact.assert_not_called()
+
+
+def test_all_bing_datasets_compile_for_postgres_insert():
+    from sqlalchemy.dialects.postgresql import insert
+    from app.adapters.search_performance import clamp_search_row
+    from app.models import BingSearchObservation
+
+    for dataset, raw in [(DAILY, {"Date": "2026-10-31"}), (QUERIES, {"Query": "pricing"}),
+                         (PAGES, {"Query": "https://example.com/pricing"})]:
+        row, = _adapter().normalize(_result([raw], dataset))
+        insert(BingSearchObservation).values([clamp_search_row(row)]).compile()
+
+
+def test_repeated_periods_form_one_window_snapshot():
+    periods = [{"Query": "pricing", "Clicks": 1, "Impressions": 10, "AvgImpressionPosition": 2},
+               {"Query": "pricing", "Clicks": 4, "Impressions": 30, "AvgImpressionPosition": 6}]
+    for dataset in (QUERIES, PAGES):
+        row, = _adapter().normalize(_result(periods, dataset))
+        assert (row["clicks"], row["impressions"], row["ctr"], row["position"]) == (5, 40, 0.125, 5)
