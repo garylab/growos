@@ -696,7 +696,7 @@ test("account administrators choose a website's Google connection and the shared
   await loginId.hover();
   await expect(loginId).toHaveAttribute("title", "118000000000415");
   await expect(analyticsLogins).not.toContainText("456");
-  await expect(page.getByRole("table").getByRole("link", { name: "https://mockreal.com", exact: true })).toHaveAttribute("href", "https://mockreal.com");
+  await expect(page.getByRole("table").getByRole("link", { name: "MockReal", exact: true })).toHaveAttribute("href", "https://mockreal.com");
   const property = page.getByRole("combobox", { name: "Search Console property for mockreal.com" });
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Google GA4 & Search Console", "Bing Webmaster Tools"]);
   for (const heading of await page.getByRole("heading", { level: 2 }).all()) {

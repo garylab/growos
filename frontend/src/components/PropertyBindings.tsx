@@ -1,6 +1,6 @@
 import { analytics, bing, connectionLabel, searchConsole } from "@/lib/websiteProviders";
 import PropertySelect from "react-select";
-import { RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { BatchActions } from "@/components/ui/batch-actions";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -87,9 +87,9 @@ export function PropertyBindingsCard() {
               return (
               <TR key={d.id}><TD><SelectRow row={d} label={d.hostname} /></TD>
                 <TD>
-                  <div className="font-medium">{d.brand_name}</div>
-                  <a href={websiteUrl} target="_blank" rel="noreferrer"
-                    className="mt-0.5 inline-block break-all text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">{websiteUrl}</a>
+                  <a href={websiteUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
+                    {d.brand_name}<ExternalLink aria-hidden="true" className="h-3 w-3 text-muted-foreground opacity-60" />
+                  </a>
                 </TD>
                 {COLUMNS.map((c) => {
                   const p = data.providers[c.key];
