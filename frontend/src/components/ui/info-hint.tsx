@@ -1,3 +1,4 @@
+import { autoUpdate, computePosition, flip, hide, offset, shift } from "@floating-ui/dom";
 import { ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Info } from "lucide-react";
@@ -15,25 +16,25 @@ export function InfoHint({ children, label = "More information", className, widt
   { children: ReactNode; label?: string; className?: string; width?: string; icon?: ReactNode; tone?: string; hover?: boolean }) {
   const [open, setOpen] = useState(false);
   const tooltipId = useId();
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLSpanElement>(null);
-  // A hint near any edge — a left-aligned page title, a right-hand number, a row at the bottom of a long table —
-  // would otherwise overflow the window. Measured once per open, before paint, in viewport coordinates: we clamp
-  // horizontally and flip above the anchor when there is no room below. The panel's size does not depend on the
-  // position we compute, so the measurement is stable and cannot loop.
   useLayoutEffect(() => {
-    if (!open) { setPos(null); return; }
-    const wrap = ref.current?.getBoundingClientRect();
-    const box = panel.current?.getBoundingClientRect();
-    if (!wrap || !box) return;
-    const margin = 8;
-    const vw = document.documentElement.clientWidth;
-    const vh = document.documentElement.clientHeight;
-    const left = Math.min(Math.max(wrap.left, margin), Math.max(margin, vw - margin - box.width));
-    const below = wrap.bottom + 6;
-    const top = below + box.height > vh - margin ? Math.max(margin, wrap.top - 6 - box.height) : below;
-    setPos({ top, left });
+    const anchor = ref.current;
+    const tip = panel.current;
+    if (!open || !anchor || !tip) return;
+    // Keyboard focus can scroll a dialog after the hint opens. Keep the portaled panel anchored.
+    let active = true;
+    const stop = autoUpdate(anchor, tip, () => {
+      void computePosition(anchor, tip, {
+        strategy: "fixed", placement: "bottom-start",
+        middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 }), hide()],
+      }).then(({ x, y, middlewareData }) => {
+        if (active) Object.assign(tip.style, {
+          left: `${x}px`, top: `${y}px`, visibility: middlewareData.hide?.referenceHidden ? "hidden" : "visible",
+        });
+      });
+    });
+    return () => { active = false; stop(); };
   }, [open]);
   useEffect(() => {
     if (!open) return;
@@ -43,17 +44,13 @@ export function InfoHint({ children, label = "More information", className, widt
       if (!ref.current?.contains(t) && !panel.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    // Fixed positioning is measured once, so scrolling would leave the panel behind: close it instead.
-    const onScroll = () => setOpen(false);
     document.addEventListener("pointerdown", onDoc);
     document.addEventListener("focusin", onDoc);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("pointerdown", onDoc);
       document.removeEventListener("focusin", onDoc);
       document.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
   return (
@@ -67,9 +64,9 @@ export function InfoHint({ children, label = "More information", className, widt
       {open && createPortal(
         // Hidden until measured so it never paints at the wrong place; hovering the panel itself keeps it open so
         // long error text stays selectable.
-        <span ref={panel} id={tooltipId} role="tooltip" style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? "visible" : "hidden" }}
+        <span ref={panel} id={tooltipId} role="tooltip" style={{ top: 0, left: 0, visibility: "hidden" }}
           onPointerEnter={hover ? (event) => { if (event.pointerType === "mouse") setOpen(true); } : undefined}
-      onPointerLeave={hover ? (event) => { if (event.pointerType === "mouse") setOpen(false); } : undefined}
+          onPointerLeave={hover ? (event) => { if (event.pointerType === "mouse") setOpen(false); } : undefined}
           className={cn("pointer-events-auto fixed z-50 max-w-[calc(100vw-1rem)] rounded-md border bg-white dark:bg-slate-900 p-2.5 text-xs font-normal normal-case tracking-normal text-muted-foreground shadow-lg", width)}>
           {children}
         </span>, document.body)}
