@@ -47,7 +47,7 @@ export function NotificationsPage() {
       <ul className="divide-y rounded-lg border bg-card">
         {data.items.map(n => {
           const brand = brands?.find(b => b.id === n.brand_id);
-          const link = brand && n.link && /^\/(?:$|overview|plan|seo|geo|brand|competitors|results|actions|jobs|integrations|settings)(?:[/?#]|$)/.test(n.link)
+          const link = brand && n.link && !n.link.startsWith(`/brand/${brand.slug}/`) && /^\/(?:$|overview|plan|seo|geo|brand|competitors|results|actions|jobs|integrations|settings)(?:[/?#]|$)/.test(n.link)
             ? brandPath(brand.slug, n.link) : n.brand_id && !brand ? "/" : n.link;
           return <li key={n.id} className={cn("border-l-2 p-4", severityBorder[n.severity] ?? severityBorder.info)}>
             <div className="flex flex-wrap items-start justify-between gap-2">

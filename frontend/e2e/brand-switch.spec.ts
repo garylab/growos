@@ -34,22 +34,22 @@ async function switchTo(page: Page, name: string) {
 
 test("switching brand keeps the sub-page", async ({ page }) => {
   await mockApp(page);
-  await page.goto("/mockreal/seo/keywords");
+  await page.goto("/brand/mockreal/seo/keywords");
   await expect(page.getByLabel("Current brand")).toBeVisible();
   await switchTo(page, "audarai");
-  await expect(page).toHaveURL(/\/audarai\/seo\/keywords$/);
+  await expect(page).toHaveURL(/\/brand\/audarai\/seo\/keywords$/);
 });
 
 test("switching brand keeps a filter but drops a record id from the query", async ({ page }) => {
   await mockApp(page);
-  await page.goto("/mockreal/jobs?status=failed&job=11111111-2222-3333-4444-555555555555");
+  await page.goto("/brand/mockreal/jobs?status=failed&job=11111111-2222-3333-4444-555555555555");
   await switchTo(page, "audarai");
-  await expect(page).toHaveURL(/\/audarai\/jobs\?status=failed$/);
+  await expect(page).toHaveURL(/\/brand\/audarai\/jobs\?status=failed$/);
 });
 
 test("a record id in the path is left behind with the brand it belongs to", async ({ page }) => {
   await mockApp(page);
-  await page.goto("/mockreal/plan/11111111-2222-3333-4444-555555555555");
+  await page.goto("/brand/mockreal/plan/11111111-2222-3333-4444-555555555555");
   await switchTo(page, "audarai");
-  await expect(page).toHaveURL(/\/audarai\/plan$/);
+  await expect(page).toHaveURL(/\/brand\/audarai\/plan$/);
 });

@@ -54,7 +54,7 @@ async function openJobs(page: Page, options: { runs?: unknown[] } = {}) {
     else if (path.endsWith("/logs")) data = [{ id: 1, ts: "2026-11-18T09:00:06Z", level: "info", message: "Claimed by w1" }];
     await route.fulfill({ json: data });
   });
-  await page.goto("/mockreal/jobs");
+  await page.goto("/brand/mockreal/jobs");
 }
 
 test("Jobs search fits its toolbar on narrow screens", async ({ page }) => {

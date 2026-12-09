@@ -45,8 +45,9 @@ def notify_brand(db: Session, brand_id: uuid.UUID, *, roles: tuple[str, ...] = (
     link = kwargs.get("link")
     if link and link.startswith("/"):
         brand = db.get(Brand, brand_id)
-        if brand and not link.startswith(f"/{brand.slug}/"):
-            kwargs["link"] = f"/{brand.slug}{'/overview' if link == '/' else link}"
+        if brand and not link.startswith(f"/brand/{brand.slug}/"):
+            link = link.removeprefix(f"/{brand.slug}") if link.startswith(f"/{brand.slug}/") else link
+            kwargs["link"] = f"/brand/{brand.slug}{'/overview' if link == '/' else link}"
     account = db.scalar(select(Brand.account_id).where(Brand.id == brand_id))
     members = select(BrandMember.user_id).where(BrandMember.brand_id == brand_id, BrandMember.role.in_(roles))
     allowed = User.id.in_(members)

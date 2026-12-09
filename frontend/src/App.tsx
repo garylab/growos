@@ -1,4 +1,4 @@
-import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useAccounts } from "@/components/layout/AccountSwitcher";
 import { AppShell } from "@/components/layout/AppShell";
@@ -21,7 +21,7 @@ import { JobsPage } from "@/pages/Jobs";
 import { AccountPage } from "@/pages/Account";
 import { NotificationsPage } from "@/pages/Notifications";
 import { ProfilePage } from "@/pages/Profile";
-import { brandPath, useBrandPath, useBrands } from "@/hooks/useBrand";
+import { useBrandPath, useBrands } from "@/hooks/useBrand";
 import { useBrandAccess } from "@/hooks/useBrandAccess";
 import { EmptyState, Loading } from "@/components/ui/misc";
 import { useEffect, useState } from "react";
@@ -90,7 +90,7 @@ function Gate() {
         <Route path="/account" element={<AccountPage />} />
         <Route path="/profile" element={<ProfilePage />} />
       </Route>
-      <Route path="/:brandSlug" element={<BrandGate />}>
+      <Route path="/brand/:brandSlug" element={<BrandGate />}>
         <Route index element={<Navigate to="overview" replace />} />
         <Route path="overview" element={<Overview />} />
         <Route path="plan" element={<PlanPage />} />
@@ -110,6 +110,7 @@ function Gate() {
         <Route path="profile" element={<Navigate to="/profile" replace />} />
         <Route path="*" element={<Navigate to="../overview" replace />} />
       </Route>
+      <Route path="*" element={<div className="p-8"><EmptyState title="Page not found"><Link to="/" className="text-primary underline">Back to brands</Link></EmptyState></div>} />
     </Routes>
   );
 }
@@ -126,25 +127,15 @@ function BrandAdminOnly() {
   return canManage ? <Outlet /> : <Navigate to={path("/overview")} replace />;
 }
 
-const LEGACY_SECTIONS = new Set(["overview", "plan", "scorecard", "seo", "geo", "brand", "competitors", "results", "actions", "jobs", "settings"]);
-
 function BrandGate() {
   const { brandSlug } = useParams();
-  const location = useLocation();
   const { data: brands, isLoading, error } = useBrands();
-  const rememberedId = useAppStore((s) => s.brandId);
   const setBrandId = useAppStore((s) => s.setBrandId);
   const brand = brands?.find((p) => p.slug === brandSlug);
   useEffect(() => { if (brand) setBrandId(brand.id); }, [brand?.id, setBrandId]);
   if (isLoading) return <Loading />;
   if (error) return <div className="p-8">Cannot reach the API: {(error as Error).message}</div>;
   if (!brand) {
-    // Old bookmarks keep their sub-page and query string; unknown brands never select an unrelated brand.
-    const previous = brands?.find((p) => p.id === rememberedId) ?? brands?.[0];
-    if (previous && LEGACY_SECTIONS.has(brandSlug ?? "")) {
-      const path = location.pathname.replace(/^\/(overview|scorecard)(?=\/|$)/, "/overview").replace(/^\/actions(?=\/|$)/, "/results");
-      return <Navigate to={brandPath(previous.slug, path) + location.search + location.hash} replace />;
-    }
     return <div className="p-8"><EmptyState title="Brand not found">This brand is unavailable or you do not have access. <Link to="/" className="text-primary underline">Back to brands</Link></EmptyState></div>;
   }
   return <AppShell key={brand.id} />;

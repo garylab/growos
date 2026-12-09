@@ -16,7 +16,7 @@ working for scripts and automation.
 **Choose a brand.** The home page (`/`) lists your brands, or offers **Add brand** when empty. **Team** (`/team`) and
 **Account** (`/account`) are available before entering a brand. Team assigns each person a separate Admin, Editor or Viewer
 role for each brand; brand Admin manages that brand's members, while account administrators have access to all brands.
-Selecting a brand opens `/<brand-slug>/overview`. All brand pages keep that slug in their URL. The GrowOS logo and the
+Selecting a brand opens `/brand/<brand-slug>/overview`. All brand pages keep that slug in their URL. The GrowOS logo and the
 Home icon beside it both return to the brand list.
 Upload an optional brand logo during creation or under **Settings → Brand**. PNG, JPG and WebP images up to 2 MB are
 supported. Logos are resized for display, stored in the database and shown on the brand cards; remove a logo to return

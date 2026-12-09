@@ -16,13 +16,13 @@ export function useBrandId(): string {
 }
 
 export function brandPath(slug: string, path = "/overview"): string {
-  return `/${encodeURIComponent(slug)}${path === "/" ? "/overview" : path}`;
+  return `/brand/${encodeURIComponent(slug)}${path === "/" ? "/overview" : path}`;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * The same screen under a different brand: `/mockreal/seo/keywords` → `/audarai/seo/keywords`.
+ * The same screen under a different brand: `/brand/mockreal/seo/keywords` → `/brand/audarai/seo/keywords`.
  *
  * Switching brand is a change of subject, not of task — you are comparing the same report across brands, so
  * landing back on the overview every time means navigating there again. What cannot come along is anything
@@ -31,7 +31,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * section they sit in is kept.
  */
 export function samePageUnder(slug: string, location: { pathname: string; search: string; hash: string }): string {
-  const rest = location.pathname.replace(/^\/[^/]+/, "");
+  const rest = location.pathname.replace(/^\/brand\/[^/]+/, "");
   const segments = rest.split("/").filter(Boolean);
   while (segments.length && UUID.test(segments[segments.length - 1])) {
     segments.pop();

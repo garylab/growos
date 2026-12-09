@@ -14,7 +14,7 @@ test("entry pages and brand navigation load", async ({ page }) => {
   const brands = page.getByRole("link", { name: /^Open / });
   if (await brands.count()) {
     await brands.first().click();
-    await expect(page).toHaveURL(/\/[^/]+\/overview$/);
+    await expect(page).toHaveURL(/\/brand\/[^/]+\/overview$/);
     await expect(page.getByRole("link", { name: "Growth Plan", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "Back to brands" }).first().click();
     await expect(page).toHaveURL(/\/$/);

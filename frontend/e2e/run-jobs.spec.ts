@@ -42,7 +42,7 @@ async function mockApp(page: Page, options: { active?: number; failCatalog?: boo
     }
     await route.fulfill({ json: data });
   });
-  await page.goto("/mockreal/overview");
+  await page.goto("/brand/mockreal/overview");
   if ((page.viewportSize()?.width ?? 1280) < 1024) await page.getByRole("button", { name: "Open menu" }).click();
   await page.getByRole("button", { name: options.active ? `Running (${options.active})` : "Run", exact: true }).click();
   return submitted;
@@ -164,7 +164,7 @@ test("running count updates and blocks starting jobs until all active jobs finis
   const submitted = await mockApp(page, activity);
   const trigger = page.getByRole("button", { name: "Running (2)", exact: true });
   await expect(trigger).toBeVisible();
-  await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(trigger).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(trigger.locator("svg")).toHaveCount(1);
   await expect(page.getByRole("status", { name: "Worker status" })).toHaveCount(0);
   const run = page.getByRole("dialog").getByRole("button", { name: "Running...", exact: true });

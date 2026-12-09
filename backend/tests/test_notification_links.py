@@ -8,9 +8,10 @@ from app.services.notify import notify_brand
 
 
 @pytest.mark.parametrize("link,expected", [
-    ("/", "/mockreal/overview"),
-    ("/settings", "/mockreal/settings"),
-    ("/mockreal/overview", "/mockreal/overview"),
+    ("/", "/brand/mockreal/overview"),
+    ("/brand/mockreal/plan", "/brand/mockreal/plan"),
+    ("/settings", "/brand/mockreal/settings"),
+    ("/mockreal/overview", "/brand/mockreal/overview"),
 ])
 def test_brand_notification_links_include_brand(monkeypatch, link, expected):
     db = MagicMock()

@@ -15,7 +15,7 @@ test("every plan item opens without a render error", async ({ page, request }) =
   if (!brands.length) test.skip(true, "no brands in this stack");
 
   for (const brand of brands) {
-    await page.goto(`/${brand.slug}/plan`);
+    await page.goto(`/brand/${brand.slug}/plan`);
     const rows = page.locator("tbody tr");
     await expect(rows.first().or(page.getByText("No plan yet"))).toBeVisible();
     if (!(await rows.count())) continue;
