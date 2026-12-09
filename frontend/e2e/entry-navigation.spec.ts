@@ -105,10 +105,10 @@ test("old results bookmarks open the same brand’s Growth Plan", async ({ page 
   }
 });
 
-test("website code fixes open individually and export as filtered or selected tasks", async ({ page }) => {
+test("Only mine combines with task filters and individual fixes export as plan tasks", async ({ page }) => {
   await mockApp(page, { viewer: true });
   const template = {
-    category: "website", cadence: "once", status: "todo", developer: true,
+    category: "website", cadence: "once", status: "todo", developer: true, assignee_id: person.id,
     impact: 50, priority: 50, target_urls: [], target_keywords: [], steps: [], suggestions: {}, evidence: [],
   };
   const titles = { fix: "Repair broken links", business: "Publish a favicon", other: "Contact directory editors", done: "Set canonical URLs" };
@@ -119,16 +119,28 @@ test("website code fixes open individually and export as filtered or selected ta
       { ...template, section: "fix", seq: 1, id: "links", title: titles.fix,
         steps: ["Replace the broken link."], suggestions: { pages: [{ url: "https://mockreal.com/pricing" }],
           verification_urls: ["https://mockreal.com/pricing", "https://mockreal.com/previously-affected"] } },
-      { ...template, section: "fix", seq: 2, id: "directory", title: titles.other, developer: false },
+      { ...template, section: "fix", seq: 2, id: "directory", title: titles.other, developer: false, assignee_id: admin.id },
       { ...template, section: "fix", seq: 3, id: "canonical", title: titles.done, status: "done" },
     ],
   } }));
   const rows = page.getByRole("table").locator("tbody tr");
   await page.goto("/brand/mockreal/plan");
   await expect(rows).toHaveCount(3);
+  const mine = page.getByRole("checkbox", { name: "Only mine", exact: true });
+  await mine.check();
+  await expect(rows).toHaveText([new RegExp(titles.fix), new RegExp(titles.business)]);
+  const taskTrigger = page.getByRole("button", { name: "Filter Task", exact: true });
+  await expect(taskTrigger).toHaveAttribute("data-active", "false");
   const taskFilter = await openColumnFilter(page, "Task");
-  await taskFilter.getByRole("checkbox", { name: "Website code fixes", exact: true }).check();
+  await expect(taskFilter.getByRole("checkbox")).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Website code fixes", exact: true })).toHaveCount(0);
+  const titleSearch = taskFilter.getByPlaceholder("Search tasks…");
+  await titleSearch.fill("broken links");
+  await titleSearch.press("Enter");
+  await expect(rows).toHaveText([new RegExp(titles.fix)]);
+  await taskFilter.getByRole("button", { name: "Clear filter", exact: true }).click();
   await taskFilter.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(mine).toBeChecked();
   await expect(rows).toHaveText([new RegExp(titles.fix), new RegExp(titles.business)]);
   const openFix = rows.getByRole("button", { name: titles.fix, exact: true });
   await openFix.press("Enter");
@@ -139,7 +151,8 @@ test("website code fixes open individually and export as filtered or selected ta
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
   await expect(openFix).toBeFocused();
-  await expect(page.getByRole("button", { name: "Filter Task", exact: true })).toHaveAttribute("data-active", "true");
+  await expect(mine).toBeChecked();
+  await expect(taskTrigger).toHaveAttribute("data-active", "false");
   await expect(rows).toHaveText([new RegExp(titles.fix), new RegExp(titles.business)]);
   const exportCsv = async (count: number) => {
     await page.getByRole("button", { name: "Export CSV", exact: true }).click();
@@ -147,7 +160,9 @@ test("website code fixes open individually and export as filtered or selected ta
     await page.getByRole("dialog", { name: "Export CSV" }).getByRole("button", {
       name: `Export ${count} ${count === 1 ? "row" : "rows"}`, exact: true,
     }).click();
-    return readFile((await (await download).path())!, "utf8");
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("growth-plan.csv");
+    return readFile((await file.path())!, "utf8");
   };
   const filtered = await exportCsv(2);
   expect(filtered).toContain(titles.fix);
@@ -169,13 +184,46 @@ test("website code fixes open individually and export as filtered or selected ta
   await drawer.getByRole("button", { name: /Expand/ }).click();
   await expect(page).toHaveURL(/\/brand\/mockreal\/plan\/canonical(?:\?|$)/);
   await expect(page.getByRole("heading", { name: titles.done, exact: true })).toBeVisible();
-  for (const route of ["/plan/developer-fixes", "/plan?item=developer-fixes"]) {
+  for (const route of ["/plan/developer-fixes?status=all", "/plan?item=developer-fixes&status=all", "/plan?codeFixes=1&status=all"]) {
     await page.goto(`/brand/mockreal${route}`);
-    await openColumnFilter(page, "Task");
-    await expect(taskFilter.getByRole("checkbox", { name: "Website code fixes", exact: true })).toBeChecked();
-    await page.keyboard.press("Escape");
-    await expect(rows).toHaveText([new RegExp(titles.fix), new RegExp(titles.business)]);
+    await expect(page).toHaveURL(/\/brand\/mockreal\/plan\?status=all$/);
+    await expect(rows).toHaveCount(4);
+    await expect(rows.getByRole("button", { name: titles.other })).toBeVisible();
   }
+  await page.goto("/brand/mockreal/plan?codeFixes=1&item=links");
+  await expect(page).toHaveURL(/\/brand\/mockreal\/plan\?item=links$/);
+  await expect(drawer.getByRole("heading", { name: titles.fix, exact: true })).toBeVisible();
+});
+
+test("submission catalogue search and the Place column filter can be combined", async ({ page }) => {
+  await mockApp(page, { viewer: true });
+  const task = { id: "listings", title: "Claim business listings", section: "business", source: "business:listings",
+    category: "website", cadence: "once", status: "todo", steps: [], suggestions: {} };
+  await page.route("**/api/brands/mockreal-id/plan", route => route.fulfill({ json: {
+    summary: {}, setup: [], business: [task], strategy: [], fix: [], routine: [], manual: [], members: [],
+  } }));
+  const audienceMatch = { slug: "creator-network", name: "Creator Network", description: "A workspace", audience: "Editors", type: "directory" };
+  const descriptionMatch = { slug: "index", name: "Publication Index", description: "Resources for editors", audience: "Writers", type: "directory" };
+  await page.route("**/api/brands/mockreal-id/plan/listings*", route => {
+    const searching = new URL(route.request().url()).searchParams.get("q") === "editors";
+    return route.fulfill({ json: { available: true, filtered: searching, destinations: searching ? [audienceMatch, descriptionMatch] : [descriptionMatch],
+      audiences: ["Editors", "Writers"], reddit: { count: 0, subreddits: [] } } });
+  });
+  await page.goto("/brand/mockreal/plan/listings");
+  const rows = page.getByRole("table").locator("tbody tr");
+  await expect(rows).toHaveText([/Publication Index/]);
+  const search = page.getByPlaceholder("Search places…");
+  await search.fill("editors");
+  await search.press("Enter");
+  await expect(rows).toHaveText([/Creator Network/, /Publication Index/]);
+  const panel = await openColumnFilter(page, "Place");
+  const place = panel.getByPlaceholder("Filter place…");
+  await place.fill("editors");
+  await place.press("Enter");
+  await expect(rows).toHaveText([/Publication Index/]);
+  await panel.getByRole("button", { name: "Clear filter", exact: true }).click();
+  await expect(rows).toHaveText([/Creator Network/, /Publication Index/]);
+  await expect(search).toHaveValue("editors");
 });
 
 async function exportPlanColumns(page: Page, count: number, columns: string[]) {
@@ -552,7 +600,8 @@ test("table header filters fit a narrow workspace across pages and restore keybo
       await page.goto(path);
       const trigger = page.getByRole("columnheader").getByRole("button", { name: /^Filter / }).first();
       await expect(trigger).toBeVisible();
-      await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("columnheader").getByRole("textbox")).toHaveCount(0);
+      await expect(page.getByRole("dialog", { name: /^Filter / })).toHaveCount(0);
       await trigger.click();
       const panel = page.getByRole("dialog", { name: /^Filter / });
       await expect(panel).toBeVisible();
@@ -846,10 +895,30 @@ test("header selects matching accounts across pages and filters drop hidden sele
   await visible.first().uncheck();
   await expect(header).toHaveJSProperty("indeterminate", true);
   const panel = await openColumnFilter(page, "Person");
-  await panel.getByPlaceholder("Filter people or brands…").fill("member-1@example.com");
-  await panel.getByPlaceholder("Filter people or brands…").press("Enter");
+  await panel.getByPlaceholder("Filter person…").fill("member-1@example.com");
+  await panel.getByPlaceholder("Filter person…").press("Enter");
   await page.keyboard.press("Escape");
   await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Export CSV" }).click();
+  await expect(page.getByRole("button", { name: "Export 1 row" })).toBeVisible();
+});
+
+test("Team toolbar searches brand assignments and the Person header searches names and emails", async ({ page }) => {
+  await mockApp(page);
+  await page.goto("/team");
+  const search = page.getByPlaceholder("Filter people or brands…");
+  await search.fill("Hirelala");
+  await search.press("Enter");
+  await expect(page.getByRole("row").filter({ hasText: person.email })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: admin.email })).toHaveCount(0);
+  const panel = await openColumnFilter(page, "Person");
+  const personSearch = panel.getByPlaceholder("Filter person…");
+  await personSearch.fill("Hirelala");
+  await personSearch.press("Enter");
+  await expect(page.getByText("No matching people.")).toBeVisible();
+  await panel.getByRole("button", { name: "Clear filter" }).click();
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("Hirelala");
   await page.getByRole("button", { name: "Export CSV" }).click();
   await expect(page.getByRole("button", { name: "Export 1 row" })).toBeVisible();
 });
@@ -1623,7 +1692,7 @@ test("audit score header filters and sorts independently and recovers from no ma
   await expect(paths).toHaveText(["/first", "/second", "/missing"]);
 });
 
-test("rankings engine header scopes the report and can clear an empty engine", async ({ page }) => {
+test("rankings filter position and change separately and can clear an empty engine", async ({ page }) => {
   await mockApp(page, { role: "editor" });
   const rank = { id: "query", text: "job interview", position: 3, url: null, change: null, serp_features: [] };
   let returnBing: () => void = () => {};
@@ -1634,12 +1703,28 @@ test("rankings engine header scopes the report and can clear an empty engine", a
     return route.fulfill({ json: engine === "bing" ? { available: false, providers: [] } : {
       available: true, provider: "google", providers: ["google", "bing"], observed_on: "2026-01-01",
       totals: { ranking: 1, checked: 1, absent: 0, top_10: 1, avg_position: 3 },
-      keywords: [{ ...rank, engine: "google" }, { ...rank, engine: "bing" }],
+      keywords: [{ ...rank, engine: "google", is_new: true }, { ...rank, engine: "bing", lost: true, position: null }],
     } });
   });
   await page.goto("/brand/mockreal/seo/rankings");
   const rows = page.locator("tbody tr");
   await expect(rows).toHaveCount(2);
+  const position = await openColumnFilter(page, "Position");
+  await expect(position.locator("option")).toHaveText(["All", "Ranking", "Absent", "Top 10"]);
+  await position.getByRole("combobox").selectOption("top10");
+  await expect(rows).toHaveCount(1);
+  await position.getByRole("button", { name: "Close" }).click();
+  const change = await openColumnFilter(page, "Change");
+  await change.getByRole("combobox").selectOption("lost");
+  await expect(rows).toHaveCount(0);
+  await change.getByRole("combobox").selectOption("new");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("google");
+  await change.getByRole("button", { name: "Clear filter" }).click();
+  await change.getByRole("button", { name: "Close" }).click();
+  await openColumnFilter(page, "Position");
+  await position.getByRole("button", { name: "Clear filter" }).click();
+  await position.getByRole("button", { name: "Close" }).click();
   const panel = await openColumnFilter(page, "Engine");
   await panel.getByRole("combobox", { name: "Search engine" }).selectOption("bing");
   await expect(page.getByRole("status", { name: "" }).filter({ hasText: "Loading rankings…" })).toBeVisible();
@@ -1651,7 +1736,7 @@ test("rankings engine header scopes the report and can clear an empty engine", a
   await expect(rows).toHaveCount(2);
 });
 
-test("backlink search keeps its header open during a server filter and clears its URL", async ({ page }) => {
+test("backlinks preserve search bookmarks and filter the linking page independently of anchor text", async ({ page }) => {
   await mockApp(page, { role: "editor" });
   const totals = { links: 1, referring_domains: 1, dofollow: 1, distinct_anchors: 1 };
   await page.route("**/api/brands/mockreal-id/seo/domains/website-id/backlinks", route => route.fulfill({
@@ -1661,16 +1746,27 @@ test("backlink search keeps its header open during a server filter and clears it
   const matchingLinks = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/api/brands/mockreal-id/seo/domains/website-id/backlinks/links*", async route => {
     const search = new URL(route.request().url()).searchParams.get("q");
-    if (search) await matchingLinks;
-    await route.fulfill({ json: { available: true, totals, links: search ? [] : [
-      { referring_domain: "partner.example", url_from: "https://partner.example/story", url_to: "https://mockreal.com/", dofollow: true },
+    if (search === "no-matches") await matchingLinks;
+    await route.fulfill({ json: { available: true, totals, links: search === "no-matches" ? [] : [
+      { referring_domain: "partner.example", url_from: "https://partner.example/story", page_title: "Partner story", anchor: "Newsletter", url_to: "https://mockreal.com/", dofollow: true },
     ] } });
   });
-  await page.goto("/brand/mockreal/seo/backlinks/links");
+  await page.goto("/brand/mockreal/seo/backlinks/links?q=newsletter");
   const rows = page.locator("tbody tr");
   await expect(rows).toHaveCount(1);
+  const input = page.getByPlaceholder("Filter by domain, anchor or URL…");
+  await expect(input).toHaveValue("newsletter");
   const panel = await openColumnFilter(page, "Linking page");
-  const input = panel.getByPlaceholder("Filter by domain, anchor or URL…");
+  const columnInput = panel.getByPlaceholder("Filter linking page…");
+  await columnInput.fill("newsletter");
+  await columnInput.press("Enter");
+  await expect(rows).toHaveCount(0);
+  await columnInput.fill("Partner story");
+  await columnInput.press("Enter");
+  await expect(rows).toHaveCount(1);
+  await panel.getByRole("button", { name: "Clear filter" }).click();
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(page).toHaveURL(/\?q=newsletter$/);
   await input.fill("no-matches");
   await input.press("Enter");
   await expect(page.getByText("Loading matching links…")).toBeVisible();
@@ -1680,7 +1776,29 @@ test("backlink search keeps its header open during a server filter and clears it
   release();
   await expect(page.getByText("Loading matching links…")).toHaveCount(0);
   await expect(page).toHaveURL(/\?q=no-matches$/);
-  await panel.getByRole("button", { name: "Clear filter" }).click();
+  await page.getByRole("button", { name: "Clear search" }).click();
   await expect(rows).toHaveCount(1);
   await expect(page).toHaveURL(/\/backlinks\/links$/);
+});
+
+test("crawl history searches both dates in the bar and only the finish date in the Crawl column", async ({ page }) => {
+  await mockApp(page, { role: "editor" });
+  await page.route("**/api/brands/mockreal-id/seo/crawls?**", route => route.fulfill({ json: [{
+    id: "overnight", started_at: "2026-03-02T23:59:00Z", finished_at: "2026-03-03T00:01:00Z",
+    total_urls: 10, html_pages: 8, quality_scores: {}, findings_count: {},
+  }] }));
+  await page.goto("/brand/mockreal/seo/history");
+  const rows = page.locator("tbody tr");
+  const search = page.getByPlaceholder("Search crawl start or finish…");
+  await search.fill("2026-03-02");
+  await search.press("Enter");
+  await expect(rows).toHaveCount(1);
+  const crawl = await openColumnFilter(page, "Crawl");
+  const finish = crawl.getByPlaceholder("Filter crawl…");
+  await finish.fill("2026-03-02");
+  await finish.press("Enter");
+  await expect(rows).toHaveCount(0);
+  await finish.fill("2026-03-03");
+  await finish.press("Enter");
+  await expect(rows).toHaveCount(1);
 });

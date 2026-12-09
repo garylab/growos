@@ -111,7 +111,7 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
 4. **AI Search Visibility** → add prompts (intent, topic, locale, samples per run) → *Run all active prompts*.
 5. **Competitors** → add competitors (names, aliases, website, pricing URLs to watch) → *Check watched pages now*.
 6. **Brand Intelligence** → *Collect mentions now*.
-7. **Growth Plan** → open a task to see its result mode. The scheduler verifies supported fixes from collected evidence. Tasks with target pages or keywords can also show before-and-after metrics once their completion date is known. For manual tasks, mark the work done and record a result note. Filter **Website code fixes** to export matching tasks as CSV.
+7. **Growth Plan** → open a task to see its result mode. The scheduler verifies supported fixes from collected evidence. Tasks with target pages or keywords can also show before-and-after metrics once their completion date is known. For manual tasks, mark the work done and record a result note. Use **Only mine** to see tasks assigned to you, or filter by category before exporting tasks as CSV.
 8. **Overview** → open *Landing page analytics* to review or import website analytics.
 9. **Settings** → add recurring schedules (Search Console daily, crawl weekly, AI visibility weekly, mentions daily).
 

@@ -1,6 +1,8 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
+export const tableHeaderIconClass = "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded align-middle text-muted-foreground/80 hover:bg-accent hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[active=true]:text-muted-foreground";
+
 export const Table = ({ className, containerClassName, ...p }: React.HTMLAttributes<HTMLTableElement> & { containerClassName?: string }) => (
   <div className={cn("workspace-table w-full overflow-auto bg-white dark:bg-slate-900 lg:contents", containerClassName)}>
     <table className={cn("w-full caption-bottom bg-white text-sm dark:bg-slate-900", className)} {...p} />

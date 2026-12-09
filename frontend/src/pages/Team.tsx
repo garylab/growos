@@ -1,4 +1,4 @@
-import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { useColumnFilters } from "@/components/ui/header-filter";
 import { fmtRelative } from "@/lib/time";
 import { useAccounts } from "@/components/layout/AccountSwitcher";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
@@ -69,7 +69,6 @@ export function TeamPage() {
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftRoles, setDraftRoles] = useState<Record<string, string>>({});
-  const [userFilter, setUserFilter] = useState("");
   const refresh = () => Promise.all([
     qc.invalidateQueries({ queryKey: ["members"] }), qc.invalidateQueries({ queryKey: ["users"] }),
   ]);
@@ -103,8 +102,9 @@ export function TeamPage() {
   }));
   const accounts = [...people.values()];
   const filters = useColumnFilters<AccountRow>();
-  const matchedAccounts = accounts.filter((row) => !userFilter || `${row.name ?? ""} ${row.email} ${row.assignments.map((a) => `${a.brand.brand_name} ${roleLabel(a.member.role)}`).join(" ")}`.toLowerCase().includes(userFilter.toLowerCase()));
-  const userRows = filters.apply(matchedAccounts, {
+  const userRows = filters.apply(accounts, {
+    search: row => [row.name, row.email, ...row.assignments.map(a => `${a.brand.brand_name || a.brand.name} ${roleLabel(a.member.role)}`)],
+    person: row => [row.name, row.email],
     access: row => row.role === "admin" ? "All brands Account administrator" : row.assignments.length
       ? row.assignments.map(a => `${a.brand.brand_name || a.brand.name} ${roleLabel(a.member.role)}`).join(" ") : "No brand access",
     status: row => `${row.is_active ? "healthy" : "disabled"} ${row.must_change_password ? "must change password" : ""}`,
@@ -140,12 +140,13 @@ export function TeamPage() {
         actions={isAdmin ? <Button onClick={() => setAdding(true)}>Add</Button> : undefined} />
       <ErrorBox error={brandsError || usersError || memberQueries.find((q) => q.error)?.error} />
       <section><RowSelection rows={userRows} rowKey={r => r.id}><CardContent>
-        <div className="mb-3 flex justify-end"><CsvExportButton filename="accounts.csv" actions={batchActions} rows={userRows} columns={USER_COLUMNS} /></div>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <SearchBox className="w-80" placeholder="Filter people or brands…" value={filters.values.search ?? ""} onSearch={value => filters.set("search", value)} />
+          <div className="ml-auto"><CsvExportButton filename="accounts.csv" actions={batchActions} rows={userRows} columns={USER_COLUMNS} /></div>
+        </div>
         {!accounts.length ? <EmptyState title="No people yet">{isAdmin ? "Add a person and choose which brands they can access." : "People from your brands will appear here."}</EmptyState> : (
           <Table>
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Person <HeaderFilter column="Person" active={!!userFilter} onClear={() => setUserFilter("")}>
-              <SearchBox placeholder="Filter people or brands…" value={userFilter} onSearch={setUserFilter} />
-            </HeaderFilter></TH><TH>Brand access {filters.control("access", "Brand access")}</TH>
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Person {filters.control("person", "Person")}</TH><TH>Brand access {filters.control("access", "Brand access")}</TH>
             <TH>Status {filters.control("status", "Status")}</TH><TH>Last signed in {filters.control("lastLogin", "Last signed in")}</TH><TH /></TR></THead>
             <TBody>{!userRows.length && <TR><TD colSpan={6} className="text-center text-muted-foreground">No matching people.</TD></TR>}
               {pagedUsers.items.map((user) => <UserRow key={user.id} user={user} isMe={me?.id === user.id} isAdmin={isAdmin}

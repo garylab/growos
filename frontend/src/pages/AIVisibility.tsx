@@ -220,12 +220,15 @@ function AnswersTab({ pid, prompts }: { pid: string; prompts: Prompt[] }) {
     when: o => [o.observed_at, fmtRelative(o.observed_at)], model: o => o.model_version ?? o.model,
     grounded: o => o.grounding_type, brand: o => o.error ? "error" : o.brand_mentioned ? `yes #${o.brand_position ?? ""}` : "no",
     mentions: o => o.mentions.map(m => `${m.entity_name}${m.position ? `#${m.position}` : ""}`),
-    citations: o => [o.citations.length, ...o.citations.map(c => c.domain)],
+    citations: o => o.citations.length, citedDomain: o => o.citations.map(c => c.domain),
   }));
   const paged = usePaged(rows);
   return (
     <RowSelection rows={rows} rowKey={r => r.id}><div className="space-y-3">
-      <div className="flex justify-end"><CsvExportButton filename="ai-answers.csv" rows={rows} columns={ANSWER_COLUMNS} /></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchBox className="w-72" placeholder="Filter by cited domain…" value={filters.values.citedDomain ?? ""} onSearch={value => filters.set("citedDomain", value)} />
+        <div className="ml-auto"><CsvExportButton filename="ai-answers.csv" rows={rows} columns={ANSWER_COLUMNS} /></div>
+      </div>
       <Table>
           <THead><TR>
             <TH className="w-10"><SelectAllRows /></TH>

@@ -22,7 +22,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
 import { SearchBox } from "@/components/ui/search-box";
 import { cn, delta, fmtInt, fmtNum, fmtPct } from "@/lib/utils";
-import { fmtDateTime } from "@/lib/time";
+import { fmtAbsolute, fmtDateTime, fmtRelative } from "@/lib/time";
 import { TimeAgo } from "@/components/ui/time";
 import { TargetKeywordsTab } from "@/pages/SeoTargetKeywords";
 
@@ -729,6 +729,7 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
     queryFn: () => api.get<Links>(`/brands/${pid}/seo/domains/${domain.id}/backlinks/links?${filters}`),
   });
   const rows = sort.apply(columns.apply(isPlaceholderData ? [] : data?.links, {
+    linkingPage: r => [r.referring_domain, r.page_title, r.url_from],
     anchor: r => r.anchor ?? "no anchor text", target: r => r.url_to,
     rating: r => r.domain_rating, first_seen: r => r.first_seen,
   }));
@@ -755,15 +756,14 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
   return (
     <RowSelection rows={rows} rowKey={r => JSON.stringify(r)}><div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
+        <SearchBox className="w-full sm:w-80" placeholder="Filter by domain, anchor or URL…" value={q} onSearch={setQ} />
         <span className="text-xs text-muted-foreground" role="status">{isPlaceholderData ? "Loading matching links…" : t ? <>{fmtInt(t.links)} links from {fmtInt(t.referring_domains)} site(s) · {fmtInt(t.dofollow)} dofollow · {fmtInt(t.distinct_anchors)} distinct anchors</> : "No matching backlinks."}</span>
         <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-backlinks.csv`} rows={rows} columns={linkColumns} /></div>
       </div>
       <Table containerClassName="rounded-none border-0">
         <THead><TR>
           <TH className="w-10"><SelectAllRows /></TH>
-          <TH>Linking page<HeaderFilter column="Linking page" active={!!q} onClear={() => setQ("")}>
-            <SearchBox placeholder="Filter by domain, anchor or URL…" value={q} onSearch={setQ} />
-          </HeaderFilter></TH>
+          <TH>Linking page{columns.control("linkingPage", "Linking page")}</TH>
           <TH>Anchor{columns.control("anchor", "Anchor")}</TH>
           <TH>Target{columns.control("target", "Target")}</TH>
           <TH>Type<HeaderFilter column="Type" active={!!follow} onClear={() => setFollow("")}>
@@ -812,7 +812,7 @@ interface Rankings {
 /** Where the target keywords actually sit, including the ones we rank nowhere for. */
 function RankingsTab({ pid, domain, engine, onEngineChange }: { pid: string; domain: Domain; engine: string; onEngineChange: (engine: string) => void }) {
   // One engine at a time: Google and Bing positions describe different result pages, so the API never pools them.
-  const [filter, setFilter] = useState({ q: "", status: "" });
+  const [filter, setFilter] = useState({ q: "", position: "", movement: "" });
   const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ["rankings", pid, domain.id, engine],
     queryFn: () => api.get<Rankings>(`/brands/${pid}/seo/domains/${domain.id}/rankings${engine ? `?provider_key=${engine}` : ""}`),
@@ -826,11 +826,11 @@ function RankingsTab({ pid, domain, engine, onEngineChange }: { pid: string; dom
   const ranked = useMemo(() => (data?.keywords ?? []).filter((row) => {
     if (engine && row.engine !== engine) return false;
     if (filter.q && !row.text.toLowerCase().includes(filter.q.toLowerCase())) return false;
-    if (filter.status === "ranking" && row.position == null) return false;
-    if (filter.status === "absent" && row.position != null) return false;
-    if (filter.status === "top10" && (row.position == null || row.position > 10)) return false;
-    if (filter.status === "new" && !row.is_new) return false;
-    if (filter.status === "lost" && !row.lost) return false;
+    if (filter.position === "ranking" && row.position == null) return false;
+    if (filter.position === "absent" && row.position != null) return false;
+    if (filter.position === "top10" && (row.position == null || row.position > 10)) return false;
+    if (filter.movement === "new" && !row.is_new) return false;
+    if (filter.movement === "lost" && !row.lost) return false;
     return true;
   }), [data?.keywords, filter, engine]);
   const columns: CsvColumn<RankRow>[] = [
@@ -894,10 +894,20 @@ function RankingsTab({ pid, domain, engine, onEngineChange }: { pid: string; dom
                   {providers.map(provider => <option key={provider} value={provider}>{provider}</option>)}
                 </Select>
               </HeaderFilter></TH>
-              {sort.header("position", "Position", <HeaderFilter column="Position" active={!!filter.status} onClear={() => setFilter({ ...filter, status: "" })}>
-                <Select value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}><option value="">All</option><option value="ranking">Ranking</option><option value="absent">Absent</option><option value="top10">Top 10</option><option value="new">New</option><option value="lost">Lost</option></Select>
+              {sort.header("position", "Position", <HeaderFilter column="Position" active={!!filter.position} onClear={() => setFilter({ ...filter, position: "" })}>
+                <Select aria-label="Position" value={filter.position} onChange={(e) => setFilter({ ...filter, position: e.target.value })}>
+                  <option value="">All</option><option value="ranking">Ranking</option><option value="absent">Absent</option><option value="top10">Top 10</option>
+                </Select>
               </HeaderFilter>, "text-right")}
-              {sort.header("change", "Change", filters.control("change", "Change"))}
+              {sort.header("change", "Change", <HeaderFilter column="Change" active={!!(filter.movement || filters.values.change)} onClear={() => {
+                setFilter({ ...filter, movement: "" });
+                filters.clear("change");
+              }}>
+                <Select aria-label="Ranking change" value={filter.movement} onChange={(e) => setFilter({ ...filter, movement: e.target.value })}>
+                  <option value="">All</option><option value="new">New</option><option value="lost">Lost</option>
+                </Select>
+                <SearchBox placeholder="Filter change…" value={filters.values.change ?? ""} onSearch={v => filters.set("change", v)} />
+              </HeaderFilter>)}
               <TH>Ranking URL{filters.control("url", "Ranking URL")}</TH>
               <TH>SERP features{filters.control("features", "SERP features")}</TH>
             </TR></THead>
@@ -947,20 +957,22 @@ function HistoryTab({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "critical", label: "Critical findings", value: (run) => run.findings_count.critical ?? 0 },
     { key: "warnings", label: "Warnings", value: (run) => run.findings_count.warning ?? 0 },
   ];
-  const filteredRuns = sort.apply(filters.apply(datedRuns, Object.fromEntries(columns.map(c => [c.key, c.value]))));
+  const filteredRuns = sort.apply(filters.apply(datedRuns, {
+    ...Object.fromEntries(columns.map(c => [c.key, c.value])),
+    finished: run => [run.finished_at, fmtRelative(run.finished_at), fmtAbsolute(run.finished_at)],
+  }));
   const pagedRuns = usePaged(filteredRuns, 10);
   const { data: cmp } = useQuery({ queryKey: ["compare", ra, rb], queryFn: () => api.get<{ pages_added: string[]; pages_removed: string[]; pages_changed: { url: string; changes: Record<string, { before: unknown; after: unknown }> }[]; findings_new: { code: string; url: string }[]; findings_resolved: { code: string; url: string }[]; score_delta: { overall: number } }>(`/brands/${pid}/seo/crawls/${ra}/compare/${rb}`), enabled: !!ra && !!rb && ra !== rb });
   return (
     <RowSelection rows={filteredRuns} rowKey={r => r.id}><div className="space-y-4">
       <div className="flex flex-wrap gap-2">
+        <SearchBox className="w-full sm:w-80" placeholder="Search crawl start or finish…" value={filter.q} onSearch={q => setFilter({ ...filter, q })} />
         <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-crawl-history.csv`} rows={filteredRuns} columns={columns} /></div>
       </div>
       <Table containerClassName="rounded-none border-0">
         <THead><TR>
           <TH className="w-10"><SelectAllRows /></TH>
-          <TH>Crawl<HeaderFilter column="Crawl" active={!!filter.q} onClear={() => setFilter({ ...filter, q: "" })}>
-            <SearchBox placeholder="Filter by crawl date…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
-          </HeaderFilter></TH>
+          <TH>Crawl{filters.control("finished", "Crawl")}</TH>
           {sort.header("urls", "URLs", filters.control("urls", "URLs"))}
           {sort.header("html", "HTML", filters.control("html", "HTML"))}
           {sort.header("overall", "Overall", <HeaderFilter column="Overall" active={!!filter.minScore} onClear={() => setFilter({ ...filter, minScore: "" })}>

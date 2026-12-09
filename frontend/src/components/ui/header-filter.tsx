@@ -4,6 +4,7 @@ import { Filter } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { SearchBox } from "./search-box";
+import { tableHeaderIconClass } from "./table";
 
 interface HeaderFilterProps {
   column: string;
@@ -21,8 +22,7 @@ export function HeaderFilter({ column, active, onClear, children }: HeaderFilter
         <button type="button" aria-label={label} aria-description={active ? "Filter applied" : undefined}
           data-tooltip={active ? `${label} (active)` : label}
           data-column-filter="" data-active={active} onClick={event => event.stopPropagation()}
-          className={cn("ml-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded align-middle hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            active && "bg-primary/10 text-primary")}>
+          className={cn(tableHeaderIconClass, "ml-0.5", active && "bg-muted")}>
           <Filter aria-hidden="true" className={cn("h-3.5 w-3.5", active && "fill-current")} />
         </button>
       </Popover.Trigger>

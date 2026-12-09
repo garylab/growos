@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
-import { TH } from "./table";
+import { TH, tableHeaderIconClass } from "./table";
 
 type Direction = "ascending" | "descending";
 type Sort = { key: string; direction: Direction };
@@ -32,7 +32,7 @@ export function useNumericSort<Row>(columns: Record<string, NumericValue<Row>>, 
       <TH key={key} className={className} aria-sort={direction}>
         {label}{filter}
         <button type="button" aria-label={`Sort by ${label}`} data-tooltip={`Sort by ${label}`}
-          className="inline-flex h-6 w-6 items-center justify-center rounded align-middle hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={tableHeaderIconClass} data-active={direction !== "none"}
           onClick={() => setSort(current => ({
             key, direction: current?.key === key ? (current.direction === "ascending" ? "descending" : "ascending") : firstDirection,
           }))}>

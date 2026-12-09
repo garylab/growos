@@ -134,8 +134,8 @@ function CodeFixesRedirect() {
   const brandPath = useBrandPath();
   const [params] = useSearchParams();
   const next = new URLSearchParams(params);
-  next.delete("item");
-  next.set("codeFixes", "1");
+  if (next.get("item") === "developer-fixes") next.delete("item");
+  next.delete("codeFixes");
   return <Navigate replace to={{ pathname: brandPath("/plan"), search: next.toString() }} />;
 }
 
@@ -237,13 +237,6 @@ export function PlanPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get("item");
   const location = useLocation();
-  const codeFixesOnly = searchParams.get("codeFixes") === "1";
-  const setCodeFixesOnly = (enabled: boolean) => setSearchParams(prev => {
-    const next = new URLSearchParams(prev);
-    next.delete("item");
-    if (enabled) next.set("codeFixes", "1"); else next.delete("codeFixes");
-    return next;
-  }, { replace: true });
   const statusF = searchParams.get("status") ?? "open";
   const setStatusF = (status: string) => setSearchParams(prev => {
     const next = new URLSearchParams(prev);
@@ -267,7 +260,7 @@ export function PlanPage() {
   const navigate = useNavigate();
   const brandPath = useBrandPath();
   const me = useAppStore((st) => st.user);
-  if (selectedId === "developer-fixes") return <CodeFixesRedirect />;
+  if (selectedId === "developer-fixes" || searchParams.has("codeFixes")) return <CodeFixesRedirect />;
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
@@ -280,7 +273,6 @@ export function PlanPage() {
   const categories = Array.from(new Set(all.map(categoryKey)));
   const passes = (i: PlanItem) => {
     if (mode && resultMode(i) !== mode) return false;
-    if (codeFixesOnly && !i.developer) return false;
     const cadence = frequencyKey(i);
     if (frequency && (frequency === "recurring" ? cadence === "once" : cadence !== frequency)) return false;
     if (category && categoryKey(i) !== category) return false;
@@ -323,8 +315,11 @@ export function PlanPage() {
       </div>
 
       {!empty && <div className="mb-3 flex flex-wrap items-center gap-2">
+        {me && <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={mineOnly} onChange={e => setMineOnly(e.target.checked)} /> Only mine
+        </label>}
         <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
-          <CsvExportButton filename={codeFixesOnly ? "website-code-fixes.csv" : "growth-plan.csv"} rows={rows} columns={PLAN_COLUMNS}
+          <CsvExportButton filename="growth-plan.csv" rows={rows} columns={PLAN_COLUMNS}
             actions={canEdit ? [
               { label: "Mark complete", allowed: i => !i.verification_source && (!isDone(i) || i.section === "routine"), run: async i => { await api.post(`/brands/${pid}/plan/items/${i.id}/complete`, {}); await refreshPlan(qc, pid); } },
               { label: "Skip", allowed: i => i.status !== "skipped", run: async i => { await api.post(`/brands/${pid}/plan/items/${i.id}/status`, { status: "skipped" }); await refreshPlan(qc, pid); } },
@@ -337,11 +332,8 @@ export function PlanPage() {
         <Table containerClassName="rounded-md border">
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
             {sort.header("id", "ID", extraFilters.control("id", "ID"))}
-            <TH>Task <HeaderFilter column="Task" active={Boolean(q || codeFixesOnly || mineOnly)}
-              onClear={() => { setQ(""); setMineOnly(false); setCodeFixesOnly(false); }}>
+            <TH>Task <HeaderFilter column="Task" active={!!q} onClear={() => setQ("")}>
               <SearchBox placeholder="Search tasks…" value={q} onSearch={setQ} />
-              <label className="flex items-center gap-2"><input type="checkbox" checked={codeFixesOnly} onChange={e => setCodeFixesOnly(e.target.checked)} /> Website code fixes</label>
-              {me && <label className="flex items-center gap-2"><input type="checkbox" checked={mineOnly} onChange={e => setMineOnly(e.target.checked)} /> only mine</label>}
             </HeaderFilter></TH>
             <TH>Frequency <HeaderFilter column="Frequency" active={!!frequency} onClear={() => setFrequency("")}>
               <Select aria-label="Frequency" value={frequency} onChange={e => setFrequency(e.target.value)}>
@@ -576,6 +568,7 @@ function DestinationsPanel({ pid }: { pid: string }) {
   if (q.trim()) params.set("q", q.trim());
   const { data, isLoading, isPlaceholderData } = useQuery({ queryKey: ["plan-listings", pid, audience, q], placeholderData: previous => previous, queryFn: () => api.get<Listings>(`/brands/${pid}/plan/listings?${params}`) });
   const fields = {
+    place: (d: Destination) => [d.name, d.description],
     type: (d: Destination) => d.type, rating: (d: Destination) => d.domain_rating ?? "—", pricing: (d: Destination) => d.pricing ?? "—",
   };
   const places = sort.apply(filters.apply(isPlaceholderData ? [] : data?.destinations, fields));
@@ -591,16 +584,17 @@ function DestinationsPanel({ pid }: { pid: string }) {
         <p className="text-xs text-muted-foreground">The submission list has not been synced yet. It refreshes automatically; check back shortly.</p>
       ) : (
         <RowSelection rows={destinations} rowKey={d => d.slug}>
-        <CsvExportButton filename="submission-destinations.csv" rows={destinations} columns={[
-          { key: "name", label: "Place", value: d => d.name }, { key: "type", label: "Type", value: d => d.type },
-          { key: "audience", label: "Audience", value: d => d.audience }, { key: "rating", label: "DR", value: d => d.domain_rating },
-          { key: "pricing", label: "Pricing", value: d => d.pricing }, { key: "url", label: "URL", value: link },
-        ]} />
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <SearchBox placeholder="Search places…" value={q} onSearch={setQ} />
+          <CsvExportButton filename="submission-destinations.csv" rows={destinations} columns={[
+            { key: "name", label: "Place", value: d => d.name }, { key: "type", label: "Type", value: d => d.type },
+            { key: "audience", label: "Audience", value: d => d.audience }, { key: "rating", label: "DR", value: d => d.domain_rating },
+            { key: "pricing", label: "Pricing", value: d => d.pricing }, { key: "url", label: "URL", value: link },
+          ]} />
+        </div>
         <Table containerClassName="rounded-md border bg-white dark:bg-slate-900">
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
-            <TH>Place <HeaderFilter column="Place" active={!!q} onClear={() => setQ("")}>
-              <SearchBox placeholder="Search places…" value={q} onSearch={setQ} />
-            </HeaderFilter></TH>
+            <TH>Place {filters.control("place", "Place")}</TH>
             <TH>Type {filters.control("type", "Type")}</TH>
             <TH>Audience <HeaderFilter column="Audience" active={!!audience} onClear={() => setAudience("")}>
               <Select aria-label="Audience" value={audience} onChange={e => setAudience(e.target.value)}>
