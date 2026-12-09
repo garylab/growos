@@ -92,6 +92,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const chatOpen = useAppStore(s => s.chatOpen);
   const setChatOpen = useAppStore(s => s.setChatOpen);
   const chatTrigger = useRef<HTMLButtonElement>(null);
+  const pageContent = useRef<HTMLDivElement>(null);
   const toggleStyle = "relative z-10 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground";
 
   const backToRoot = !entry && (
@@ -183,13 +184,15 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
               className={cn(toggleStyle, "float-right ml-2 inline-flex items-center gap-1.5 text-sm font-medium")} onClick={() => setChatOpen(!chatOpen)}>
               {chatOpen ? <PanelRightClose className="h-4 w-4" /> : <><MessageCircle aria-hidden="true" className="h-4 w-4" />Ask</>}
             </button>}
-            <ErrorBoundary key={location.pathname} search={location.search}>
-              <Outlet />
-            </ErrorBoundary>
+            <div ref={pageContent} className="contents">
+              <ErrorBoundary key={location.pathname} search={location.search}>
+                <Outlet />
+              </ErrorBoundary>
+            </div>
           </div>
         </main>
       </div>
-      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} trigger={chatTrigger} />}
+      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} trigger={chatTrigger} pageContent={pageContent} />}
     </div>
   );
 }

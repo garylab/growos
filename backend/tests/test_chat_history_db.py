@@ -30,7 +30,7 @@ def test_save_resume_retry_delete_and_isolate(monkeypatch):
     app.include_router(chat.router)
     app.dependency_overrides[get_principal] = lambda: Principal(user=user)
     calls = []
-    def events(db, brand, question, history):
+    def events(db, brand, question, history, page_context):
         calls.append(history)
         yield {"type": "done", "answer": "Saved answer", "sources": [{"label": "Plan", "path": "/plan"}]}
     monkeypatch.setattr(chat, "question_events", events)

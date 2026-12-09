@@ -6,6 +6,8 @@ import { api, ApiError, type Brand } from "@/lib/api";
 import { useAppStore } from "@/store/app";
 import { brandPath } from "@/hooks/useBrand";
 import { Button } from "@/components/ui/button";
+import { ChatReply } from "@/components/ChatReply";
+import { capturePageContext, type PageContext } from "@/lib/chat-page-context";
 
 interface Answer { conversation_id: string; answer: string; sources: { label: string; path: string }[] }
 type ChatEvent = { type: "start"; conversation_id: string } | { type: "report"; label: string } | { type: "text"; text: string }
@@ -43,7 +45,9 @@ interface Conversation { id: string; title: string; updated_at: string }
 interface ConversationDetail extends Conversation { exchanges: Exchange[] }
 const questions = ["Why did traffic change last month?", "What should I work on first?"];
 
-export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject<HTMLButtonElement> }) {
+export function BrandChat({ brand, trigger, pageContent }: {
+  brand: Brand; trigger: RefObject<HTMLButtonElement>; pageContent: RefObject<HTMLDivElement>;
+}) {
   const open = useAppStore(s => s.chatOpen);
   const setOpen = useAppStore(s => s.setChatOpen);
   const [compact, setCompact] = useState(() => !window.matchMedia("(min-width: 1024px)").matches);
@@ -57,7 +61,7 @@ export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject
   const [history, setHistory] = useState<Conversation[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [busy, setBusy] = useState(false);
-  const retry = useRef<{ question: string; id: string } | null>(null);
+  const retry = useRef<{ question: string; id: string; pageContext: PageContext } | null>(null);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState("");
   const [partial, setPartial] = useState("");
@@ -162,10 +166,12 @@ export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject
         // A random id also works on LAN deployments without HTTPS.
         const id = last?.question === question && !last.answer ? last.request_id : Array.from(
           crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-        retry.current = { question, id };
+        retry.current = { question, id, pageContext: capturePageContext(question, pageContent.current) };
       }
       const requestId = retry.current.id;
-      const response = await api.stream(base, { question, conversation_id: currentId ?? null, request_id: requestId }, controller.current.signal);
+      const response = await api.stream(base, {
+        question, conversation_id: currentId ?? null, request_id: requestId, page_context: retry.current.pageContext,
+      }, controller.current.signal);
       const result = await readAnswer(response, event => {
         if (event.type === "start") setActiveChat(scope, event.conversation_id);
         if (event.type === "text") setPartial(previous => previous + event.text);
@@ -224,17 +230,17 @@ export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject
       </div>}
       {exchanges.map((e, i) => <article key={i} className="mb-5 space-y-3">
         {questionBubble(e.question)}
-        <p className="whitespace-pre-wrap break-words leading-relaxed">{e.answer ?? "No reply saved."}</p>
+        <ChatReply text={e.answer ?? "No reply saved."} />
         <div aria-label="Reports consulted" className="flex flex-wrap gap-2">
           {e.sources.map(s => <Link key={s.label} to={brandPath(brand.slug, s.path)} onClick={() => compact && close()}
             className="rounded border px-2 py-1 text-xs text-primary hover:underline">{s.label}</Link>)}
         </div>
       </article>)}
-      {pending && <div className="space-y-3">{questionBubble(pending)}{partial ? <p className="whitespace-pre-wrap break-words leading-relaxed">{partial}</p>
+      {pending && <div className="space-y-3">{questionBubble(pending)}{partial ? <ChatReply text={partial} />
         : <p role="status" className="text-muted-foreground">{report ? `Checking ${report}…` : "Checking brand reports…"}</p>}</div>}
       <div ref={end} />
     </div>
-    <form className="shrink-0 space-y-2 border-t p-3" onSubmit={e => { e.preventDefault(); send(draft); }}>
+    <form className="shrink-0 space-y-2 p-3" onSubmit={e => { e.preventDefault(); send(draft); }}>
       <div className="flex items-end gap-2 rounded-lg border bg-background p-2 focus-within:ring-1 focus-within:ring-ring">
         <textarea ref={input} aria-label="Question about this brand" placeholder="Ask about this brand…" rows={2} maxLength={2000}
           className="min-w-0 flex-1 resize-none bg-transparent p-1 text-sm outline-none" value={draft} readOnly={!!pending || restore !== "ready"}

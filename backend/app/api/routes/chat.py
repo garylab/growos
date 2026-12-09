@@ -1,12 +1,10 @@
 import json
 import logging
 from uuid import UUID
-from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,23 +13,12 @@ from app.api.deps import Principal, get_brand, get_principal
 from app.core.db import get_db, get_sessionmaker
 from app.intelligence.brand_chat import answer_question, question_events
 from app.models import Brand, ChatConversation, ChatExchange
+from app.schemas.chat import ChatQuestion
 from app.services import chat_history as store
 from app.services.providers import ProviderNotConfigured
 from app.services.usage import BudgetExceeded
 
 router = APIRouter(prefix="/brands/{brand_id}/chat", tags=["brand chat"])
-
-
-class HistoryTurn(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=8000)
-
-
-class ChatQuestion(BaseModel):
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
-    conversation_id: UUID | None = None
-    request_id: UUID | None = None
-    history: list[HistoryTurn] = Field(default_factory=list, max_length=10)
 
 
 @router.get("/conversations")
@@ -67,7 +54,7 @@ def delete_chat(conversation_id: UUID, brand: Brand = Depends(get_brand), princi
     db.commit()
 
 
-def _stream(brand_id, question, history, turn_id, attempt, conversation_id):
+def _stream(brand_id, question, history, turn_id, attempt, conversation_id, page_context):
     def frame(event):
         return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
 
@@ -80,7 +67,7 @@ def _stream(brand_id, question, history, turn_id, attempt, conversation_id):
             if brand is None:
                 raise ValueError("Brand unavailable")
             db.info["account_id"] = brand.account_id
-            for event in question_events(db, brand, question, history):
+            for event in question_events(db, brand, question, history, page_context):
                 if event["type"] == "done":
                     complete = store.finish_exchange(db, turn_id, attempt, event)
                     if not complete:
@@ -116,12 +103,12 @@ def chat(body: ChatQuestion, request: Request, brand: Brand = Depends(get_brand)
     if not body.conversation_id and body.history:
         history = [m.model_dump() for m in body.history]
     if "text/event-stream" in request.headers.get("accept", ""):
-        return StreamingResponse(_stream(brand.id, body.question, history, turn_id, attempt, conversation.id),
+        return StreamingResponse(_stream(brand.id, body.question, history, turn_id, attempt, conversation.id, body.page_context),
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store, no-transform", "Content-Encoding": "identity"})
     complete = False
     try:
-        result = answer_question(db, brand, body.question, history)
+        result = answer_question(db, brand, body.question, history, body.page_context)
         complete = store.finish_exchange(db, turn_id, attempt, result)
         if not complete:
             raise HTTPException(409, "Chat removed or superseded.")

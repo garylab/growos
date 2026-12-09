@@ -1,18 +1,21 @@
+import json
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.adapters.ai.common import ChatTurn, ToolCall
-from app.api.deps import get_principal
+from app.api.deps import get_brand, get_principal
 from app.api.routes import chat
 from app.core.db import get_db
 from app.intelligence import brand_chat
+from app.schemas.chat import ChatPageContext
 
 
 def test_month_comparison_is_scoped_and_counts_only_dates_with_records():
@@ -76,6 +79,80 @@ def test_chat_rejects_non_members_before_contacting_analyst(monkeypatch):
         response = client.post(f"/brands/{uuid4()}/chat", json={"question": "Show traffic"})
     assert response.status_code == 403
     answer.assert_not_called()
+
+
+@pytest.mark.parametrize(("question", "tool_name", "stream", "with_markdown"), [
+    ("Explain the active row.", "get_current_page", True, True),
+    ("Where am I?", "get_current_page", False, False),
+    ("What should I work on first?", "get_plan", False, True),
+])
+def test_chat_route_uses_current_page_only_when_consulted(monkeypatch, question, tool_name, stream, with_markdown):
+    db = MagicMock()
+    brand = SimpleNamespace(id=uuid4(), slug="demo", brand_name="Demo", account_id=uuid4())
+    db.get.return_value = brand
+    convo = SimpleNamespace(id=uuid4())
+    turn = SimpleNamespace(id=uuid4(), status="pending", attempt=1)
+    context = {"url": "/brand/demo/seo/keywords?tab=targets#rows", "title": "Keywords",
+               "section": "Target keywords", "scroll_percent": 64}
+    markdown = "| Keyword | Rank |\n| --- | --- |\n| Red shoes | 4 |"
+    if with_markdown:
+        context["markdown"] = markdown
+
+    adapter = MagicMock()
+    def lookup(messages, *, tools):
+        assert "get_current_page" in [tool["name"] for tool in tools]
+        assert context["url"] in messages[-1]["content"] and question in messages[-1]["content"]
+        assert "Red shoes" not in str(messages)
+        return ChatTurn(None, [ToolCall("1", tool_name, {})], {}, {"role": "assistant"})
+
+    def reply(messages, *, tools):
+        data = json.loads(messages[-1]["content"])
+        if tool_name == "get_current_page":
+            assert data == context
+        else:
+            assert data == {"open_items": []} and "Red shoes" not in str(messages)
+        return ChatTurn("Answer", [], {}, {"role": "assistant"})
+
+    calls = iter([lookup, reply])
+    adapter.chat.side_effect = lambda messages, **kwargs: next(calls)(messages, **kwargs)
+    adapter.stream_chat.side_effect = lambda messages, **kwargs: iter(["Answer", reply(messages, **kwargs)])
+    adapter.tool_result_message.side_effect = lambda call, data: {"role": "tool", "content": data}
+    monkeypatch.setattr(brand_chat, "chat_connection_and_adapter",
+                        lambda *_: (SimpleNamespace(id=uuid4(), provider_key="openai"), adapter))
+    monkeypatch.setattr(brand_chat, "check_budget", MagicMock())
+    monkeypatch.setattr(brand_chat.ChatReports, "tool_get_plan", lambda self: {"open_items": []})
+    monkeypatch.setattr(chat.store, "begin_exchange", lambda *_: (convo, turn, []))
+    finish = MagicMock(return_value=True)
+    monkeypatch.setattr(chat.store, "finish_exchange", finish)
+    session = MagicMock()
+    session.return_value.__enter__.return_value = db
+    monkeypatch.setattr(chat, "get_sessionmaker", lambda: session)
+    app = FastAPI()
+    app.include_router(chat.router)
+    app.dependency_overrides[get_brand] = lambda: brand
+    app.dependency_overrides[get_principal] = lambda: SimpleNamespace(id=uuid4())
+    app.dependency_overrides[get_db] = lambda: db
+    with TestClient(app) as client:
+        response = client.post(f"/brands/{brand.id}/chat", json={"question": question, "page_context": context},
+                               headers={"Accept": "text/event-stream" if stream else "application/json"})
+    response.raise_for_status()
+    if stream:
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line]
+        assert [e["type"] for e in events] == ["start", "report", "text", "done"]
+        result = events[-1]
+    else:
+        result = response.json()
+    source = {"label": "Current page", "path": "/seo/keywords?tab=targets#rows"} if tool_name == "get_current_page" else {
+        "label": "Growth Plan", "path": "/plan"}
+    assert result["answer"] == "Answer" and result["sources"] == [source]
+    assert "markdown" not in finish.call_args.args[-1]
+
+
+@pytest.mark.parametrize("url", ["/brand/demo-2/overview", "/brand/demo/%2e%2e/admin"])
+def test_page_context_requires_the_active_brand_workspace(url):
+    page = ChatPageContext(url=url, title="Page", scroll_percent=15, markdown="Stale snapshot")
+    reports = brand_chat.ChatReports(MagicMock(), SimpleNamespace(slug="demo"), page)
+    assert reports.page_context is None and reports.read("get_current_page", {}) is None
 
 
 def test_record_search_scopes_and_escapes_keywords():

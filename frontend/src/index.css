@@ -62,6 +62,22 @@ html:has(.app-shell) { overflow: clip; overscroll-behavior: none; }
 
 .workspace { container-type: inline-size; }
 
+.chat-reply > * + * { @apply mt-2; }
+.chat-reply :is(h1, h2, h3, h4, h5, h6) { @apply font-semibold leading-snug; }
+.chat-reply h1 { @apply text-lg; }
+.chat-reply h2 { @apply text-base; }
+.chat-reply p { white-space: pre-line; }
+.chat-reply ul { @apply list-disc pl-5; }
+.chat-reply ol { @apply list-decimal pl-5; }
+.chat-reply li + li { @apply mt-1; }
+.chat-reply a { @apply text-primary underline underline-offset-2; }
+.chat-reply blockquote { @apply border-l-2 pl-3 text-muted-foreground; }
+.chat-reply pre { @apply overflow-x-auto rounded-md bg-muted p-3 text-xs; }
+.chat-reply :not(pre) > code { @apply rounded bg-muted px-1 py-0.5 text-xs; }
+.chat-reply table { @apply w-full border-collapse text-left; }
+.chat-reply :is(th, td) { @apply border px-2 py-1 align-top; }
+.chat-reply th { @apply bg-muted font-semibold; }
+
 @container (max-width: 48rem) {
   .workspace-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
   .workspace-table { display: block; }

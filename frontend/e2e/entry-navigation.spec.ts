@@ -1172,28 +1172,84 @@ test("brand chat answers follow-ups, keeps the conversation when collapsed and r
   await expect(page.getByRole("button", { name: "Ask", exact: true })).toHaveCount(0);
 });
 
+test("brand chat uses the latest workspace position and sends Markdown for page questions", async ({ page }) => {
+  await mockApp(page);
+  await page.setViewportSize({ width: 1360, height: 720 });
+  const snapshots: { url: string; title: string; section: string; scroll_percent: number; markdown?: string }[] = [];
+  const taskTitle = "Repair canonical links";
+  await page.route("**/api/brands/mockreal-id/plan", route => route.fulfill({ json: {
+    summary: {}, setup: [], business: [], strategy: [], routine: [], manual: [], members: [],
+    fix: [{ id: "links", seq: 7, title: taskTitle, section: "fix", category: "website", cadence: "once", status: "done" }],
+  } }));
+  await page.route("**/api/brands/mockreal-id/chat", route => {
+    snapshots.push(route.request().postDataJSON().page_context);
+    return route.fulfill({ json: { answer: `Chat reply ${snapshots.length}`, conversation_id: "saved-chat", sources: [] } });
+  });
+  await page.goto("/brand/mockreal/overview?access_token=test-only-secret");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  const question = page.getByRole("textbox", { name: "Question about this brand" });
+  await expect(page.getByRole("region", { name: "Brand chat" }).locator("form")).toHaveCSS("border-top-width", "0px");
+  async function ask(text: string) {
+    const count = snapshots.length + 1;
+    await question.fill(text);
+    await question.press("Enter");
+    await expect(page.getByText(`Chat reply ${count}`, { exact: true })).toBeVisible();
+    return snapshots[count - 1];
+  }
+
+  const general = await ask("Write a birthday greeting for my cousin.");
+  expect(general).toMatchObject({ url: "/brand/mockreal/overview", title: "Overview", scroll_percent: 0 });
+  expect(general.markdown).toBeUndefined();
+
+  const main = page.getByRole("main");
+  await main.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  const report = await ask("Explain the section I am looking at.");
+  expect(report.scroll_percent).toBe(100);
+  expect(report.section).toBeTruthy();
+  expect(report.markdown).toMatch(/^## Traditional search/m);
+  expect(report.markdown).not.toContain("Chat reply 1");
+
+  await page.getByRole("navigation").getByRole("link", { name: "Growth Plan" }).click();
+  await expect(page.getByRole("heading", { name: "Your growth plan" })).toBeVisible();
+  await main.getByText("Total", { exact: true }).click();
+  await expect(main.getByRole("button", { name: taskTitle })).toBeVisible();
+  const plan = await ask("Why repair canonical links?");
+  expect(plan.url).toBe("/brand/mockreal/plan?status=all");
+  expect(plan.markdown).toContain("# Your growth plan");
+  expect(plan.markdown).toContain(taskTitle);
+  expect(plan.markdown).not.toContain("## Traditional search");
+});
+
 test("mobile brand chat keeps a failed question available to retry", async ({ page }) => {
   await mockApp(page, { viewer: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  let attempts = 0;
-  await page.route("**/api/brands/mockreal-id/chat", route => ++attempts === 1
-    ? route.fulfill({ status: 502, json: { detail: "The analyst is unavailable." } })
-    : route.fulfill({ json: { answer: "Review plan item 3.", sources: [{ label: "Growth Plan", path: "/plan" }] } }));
+  const attempts: { request_id: string; page_context: { markdown?: string } }[] = [];
+  await page.route("**/api/brands/mockreal-id/chat", route => {
+    attempts.push(route.request().postDataJSON());
+    return attempts.length === 1
+      ? route.fulfill({ status: 502, json: { detail: "The analyst is unavailable." } })
+      : route.fulfill({ json: { answer: "Review plan item 3.", sources: [{ label: "Growth Plan", path: "/plan" }] } });
+  });
   await page.goto("/brand/mockreal/overview");
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "Brand chat" });
-  await drawer.getByRole("button", { name: "What should I work on first?" }).click();
+  await drawer.getByRole("textbox").fill("Summarize this page.");
+  await drawer.getByRole("button", { name: "Send question" }).click();
   await expect(drawer.getByRole("alert")).toHaveText("The analyst is unavailable.");
-  await expect(drawer.getByRole("textbox")).toHaveValue("What should I work on first?");
+  await expect(drawer.getByRole("textbox")).toHaveValue("Summarize this page.");
   await drawer.getByRole("button", { name: "Send question" }).click();
   await expect(drawer.getByText("Review plan item 3.")).toBeVisible();
+  expect(attempts[0].page_context.markdown).toContain("# Overview");
+  expect(attempts[1].request_id).toBe(attempts[0].request_id);
   await drawer.getByRole("button", { name: "Collapse brand chat" }).click();
   await expect(drawer).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("button", { name: "Ask", exact: true })).toBeVisible();
 });
 
-test("brand chat renders incoming text before the response finishes", async ({ page }) => {
+test("brand chat renders Markdown while streaming and when the response finishes", async ({ page }) => {
   await mockApp(page);
   await page.addInitScript(() => {
     const fetch = window.fetch.bind(window);
@@ -1214,12 +1270,25 @@ test("brand chat renders incoming text before the response finishes", async ({ p
   await page.getByRole("button", { name: "What should I work on first?" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Checking Growth Plan" })).toBeVisible();
   await page.evaluate(() => (window as any).sendChatChunk('data: {"type":"te'));
-  await page.evaluate(() => (window as any).sendChatChunk('xt","text":"Start here"}\n\n'));
-  await expect(page.getByText("Start here", { exact: true })).toBeVisible();
+  await page.evaluate(() => (window as any).sendChatChunk('xt","text":"## Next steps\\n\\n- **Review"}\n\n'));
+  const log = page.getByRole("log");
+  await expect(log.getByRole("heading", { name: "Next steps", level: 2 })).toBeVisible();
+  await page.evaluate(() => (window as any).sendChatChunk('data: {"type":"text","text":" the plan**"}\n\n'));
+  await expect(log.getByRole("listitem").locator("strong")).toHaveText("Review the plan");
   await expect(page.getByRole("textbox", { name: "Question about this brand" })).toHaveAttribute("readonly", "");
-  await page.evaluate(() => (window as any).sendChatChunk('data: {"type":"done","answer":"Start here.","sources":[{"label":"Growth Plan","path":"/plan"}]}\n\n'));
-  await expect(page.getByText("Start here.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("log").getByRole("link", { name: "Growth Plan" })).toBeVisible();
+  const answer = [
+    "## Next steps", "- **Review the plan**", "Compare [traffic](https://example.com/traffic) with `visits`.",
+    "| Channel | Visits |\n| --- | ---: |\n| Organic | 18 |",
+    '<input aria-label="Embedded control">', "[Unsupported link](data:text/plain,example)",
+  ].join("\n\n");
+  await page.evaluate(answer => (window as any).sendChatChunk("data: " + JSON.stringify({
+    type: "done", conversation_id: "saved-chat", answer, sources: [{ label: "Growth Plan", path: "/plan" }],
+  }) + "\n\n"), answer);
+  await expect(log.getByRole("link", { name: "Growth Plan" })).toBeVisible();
+  await expect(log.getByRole("link", { name: "traffic" })).toHaveAttribute("href", "https://example.com/traffic");
+  await expect(log.locator("code")).toHaveText("visits");
+  await expect(log.getByRole("table").getByRole("cell", { name: "18" })).toBeVisible();
+  await expect(log.locator("input, a[href^='data:']")).toHaveCount(0);
 });
 
 test("brand chat history survives reload and supports reopening, creating and deleting chats", async ({ page }) => {
@@ -1240,7 +1309,7 @@ test("brand chat history survives reload and supports reopening, creating and de
       history = history.filter(c => c.id !== old.id);
       return route.fulfill({ status: 204 });
     }
-    return route.fulfill({ json: { ...old, exchanges: [{ question: old.title, answer: "Organic traffic rose.",
+    return route.fulfill({ json: { ...old, exchanges: [{ question: old.title, answer: "**Organic traffic rose.**",
       sources: [{ label: "Website analytics", path: "/overview" }], status: "complete", request_id: "first" }] } });
   });
   await page.goto("/brand/mockreal/overview");
@@ -1259,7 +1328,7 @@ test("brand chat history survives reload and supports reopening, creating and de
   await page.getByRole("button", { name: /^Traffic last month/ }).click();
   await expect(page.getByText("Organic traffic rose.")).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Organic traffic rose.")).toBeVisible();
+  await expect(page.getByRole("log").locator("strong")).toHaveText("Organic traffic rose.");
   await expect(page.getByRole("log").getByRole("link", { name: "Website analytics" })).toBeVisible();
   await page.getByRole("button", { name: "History", exact: true }).click();
   page.once("dialog", dialog => dialog.accept());
