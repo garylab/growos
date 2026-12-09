@@ -1,4 +1,5 @@
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -13,7 +14,22 @@ type Metrics = { clicks: number; impressions: number; ctr: number; position: num
 type Change = { key: string; current: Metrics; previous: Metrics; click_change: number; impression_change: number; status: string };
 type Changes = { start: string; end: string; previous_start: string; previous_end: string; expected_days: number; observed_days: { previous: number; current: number }; visible_pages: { previous: number; current: number }; dimensions: Record<string, Change[]> };
 const signed = (n: number) => `${n > 0 ? "+" : ""}${fmtInt(n)}`;
-const position = (n: number | null) => n == null ? "—" : n.toFixed(1);
+const counts = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const compact = (n: number) => counts.format(n).toLowerCase();
+
+function MetricCell({ value, change, lowerIsBetter = false, format = compact }: {
+  value: string; change: number | null; lowerIsBetter?: boolean; format?: (n: number) => string;
+}) {
+  const Arrow = change != null && change < 0 ? ArrowDown : ArrowUp;
+  return <TD className="whitespace-nowrap tabular-nums">
+    <span className="font-medium">{value}</span>
+    {change != null && change !== 0 && <span className={`ml-2 inline-flex items-center gap-0.5 text-xs ${(change < 0) === lowerIsBetter
+      ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>
+      <Arrow aria-hidden="true" className="h-3.5 w-3.5 self-center" />
+      <span className="sr-only">{change > 0 ? "Increase" : "Decrease"} of </span>{format(Math.abs(change))}
+    </span>}
+  </TD>;
+}
 
 export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domainId: string; days?: number }) {
   const [dimension, setDimension] = useState("sections");
@@ -31,29 +47,40 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
   return <Card>
     <CardHeader><CardTitle>Why did search traffic change?</CardTitle></CardHeader>
     <RowSelection rows={rows} rowKey={r => r.key}><CardContent className="space-y-4">
-      <p className="text-sm text-muted-foreground">{c.start} – {c.end} compared with {c.previous_start} – {c.previous_end}. Equal {c.expected_days}-day periods, ending three days ago to allow for reporting delay.</p>
-      {incomplete && <p role="status" className="text-sm text-amber-700">Limited coverage: {c.observed_days.current}/{c.expected_days} days have page observations in the current period; {c.observed_days.previous}/{c.expected_days} in the previous period. Missing observations may mean no traffic or missing imports; changes may be incomplete.</p>}
-      <p className="text-sm">{top && <>The largest absolute click change by site section is <b>{top.key}</b>: <b>{signed(top.click_change)} clicks</b> and <b>{signed(top.impression_change)} impressions</b>. </>}Pages receiving impressions: <b>{fmtInt(c.visible_pages.previous)} → {fmtInt(c.visible_pages.current)}</b>.</p>
-      {data.totals && data.previous && data.totals.impressions > data.previous.impressions && data.totals.ctr < data.previous.ctr && <p className="text-sm">Visibility expanded while CTR fell ({fmtPct(data.previous.ctr)} → {fmtPct(data.totals.ctr)}). More appearances are not translating proportionally into clicks. Check the page and query mix before attributing this to ranking or title changes.</p>}
-      <div className="flex flex-wrap gap-2">
+      <p className="text-sm text-muted-foreground">{c.start} – {c.end} compared with {c.previous_start} – {c.previous_end}. {c.expected_days}-day windows with a three-day reporting lag.</p>
+      {incomplete && <p role="status" className="text-sm text-amber-700">Partial coverage · {c.observed_days.current}/{c.expected_days} days observed this period, {c.observed_days.previous}/{c.expected_days} last period. Changes may be incomplete.</p>}
+      <p className="text-sm">{top && <>Largest click change by section · <b>{top.key}</b> ({signed(top.click_change)} clicks, {signed(top.impression_change)} impressions). </>}Pages with impressions · <b>{fmtInt(c.visible_pages.current)}</b> ({signed(c.visible_pages.current - c.visible_pages.previous)}).</p>
+      {data.totals && data.previous && data.totals.impressions > data.previous.impressions && data.totals.ctr < data.previous.ctr && <p className="text-sm">Impressions rose while CTR fell to {fmtPct(data.totals.ctr)}. Check which pages and queries gained visibility.</p>}
+      <div className="flex flex-wrap items-center gap-2 pb-4">
         <Select aria-label="Traffic change breakdown" className="w-48 max-w-full" value={dimension} onChange={e => { setDimension(e.target.value); setLimit(20); }}>
           {Object.entries({ sections: "Site sections", pages: "Landing pages", queries: "Search terms", brand: "Branded / non-branded", countries: "Countries", devices: "Devices", hosts: "Hostnames" }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
         <Select aria-label="Sort traffic changes" className="w-56 max-w-full" value={sort} onChange={e => setSort(e.target.value)}><option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option></Select>
         <Input aria-label="Filter traffic changes" className="w-56 max-w-full" placeholder="Filter this breakdown…" value={filter} onChange={e => { setFilter(e.target.value); setLimit(20); }} />
-        <CsvExportButton filename={`search-changes-${dimension}-${c.start}.csv`} rows={rows} columns={[
+        <div className="ml-auto"><CsvExportButton filename={`search-changes-${dimension}-${c.start}.csv`} rows={rows} columns={[
           { key: "key", label: "Item", value: r => r.key },
           ...(["previous", "current"] as const).flatMap(period => (["clicks", "impressions", "ctr", "position"] as const).map(metric => ({ key: `${period}_${metric}`, label: `${period} ${metric}`, value: (r: Change) => r[period][metric] }))),
           { key: "click_change", label: "Click change", value: r => r.click_change }, { key: "impression_change", label: "Impression change", value: r => r.impression_change },
-        ]} />
+        ]} /></div>
       </div>
-      <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Item</TH><TH>Clicks: before → now</TH><TH>Change</TH><TH>Impressions: before → now</TH><TH>Change</TH><TH>CTR: before → now</TH><TH>Position: before → now</TH></TR></THead>
-        <TBody>{rows.slice(0, limit).map(r => <TR key={r.key}><TD><SelectRow row={r} /></TD><TD className="max-w-xs break-words">{r.key}{r.status !== "existing" && <div className="text-xs text-muted-foreground">{r.status}</div>}</TD><TD>{fmtInt(r.previous.clicks)} → {fmtInt(r.current.clicks)}</TD><TD>{signed(r.click_change)}</TD><TD>{fmtInt(r.previous.impressions)} → {fmtInt(r.current.impressions)}</TD><TD>{signed(r.impression_change)}</TD><TD>{fmtPct(r.previous.ctr)} → {fmtPct(r.current.ctr)}</TD><TD>{position(r.previous.position)} → {position(r.current.position)}</TD></TR>)}</TBody>
+      <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Item</TH><TH>Clicks</TH><TH>Impressions</TH><TH>CTR</TH><TH>Position</TH></TR></THead>
+        <TBody>{rows.slice(0, limit).map(r => <TR key={r.key}>
+          <TD><SelectRow row={r} /></TD>
+          <TD className="max-w-xs break-words">{r.key}{r.status !== "existing" && <div className="text-xs text-muted-foreground">{r.status}</div>}</TD>
+          <MetricCell value={compact(r.current.clicks)} change={r.click_change} />
+          <MetricCell value={compact(r.current.impressions)} change={r.impression_change} />
+          <MetricCell value={fmtPct(r.current.ctr)} change={r.current.ctr - r.previous.ctr} format={n => `${(n * 100).toFixed(1)} pp`} />
+          <MetricCell value={r.current.position?.toFixed(1) ?? "—"} lowerIsBetter
+            change={r.current.position != null && r.previous.position != null ? r.current.position - r.previous.position : null}
+            format={n => n.toFixed(1)} />
+        </TR>)}</TBody>
       </Table>
       {!rows.length && <p className="text-sm text-muted-foreground">No matching observations for this breakdown.</p>}
       {rows.length > limit && <button className="text-sm text-primary underline" onClick={() => setLimit(limit + 50)}>Show more ({rows.length - limit} remaining)</button>}
-      <p className="text-xs text-muted-foreground">These are measured contributors, not proof of cause. “Newly observed” means no impressions in the previous period, not necessarily a new page. Search terms, countries and devices exclude anonymized queries and may not reconcile to page totals. Brand matching uses the configured brand name and aliases. Lower position is better.</p>
-      <p className="text-xs text-muted-foreground">To investigate causes, compare these pages and searches with publication dates, crawl changes and tracked actions in Results. Use website analytics to check whether extra search traffic also produces engagement and conversions.</p>
+      <p className="text-xs text-muted-foreground">Arrows show change from the previous period. CTR changes use percentage points. Lower position is better. “Newly observed” means the item had no prior impressions.</p>
+      {["queries", "countries", "devices"].includes(dimension) && <p className="text-xs text-muted-foreground">Anonymized searches are excluded, so totals may differ from page totals.</p>}
+      {dimension === "brand" && <p className="text-xs text-muted-foreground">Brand matching uses the configured name and aliases.</p>}
+      <p className="text-xs text-muted-foreground">Investigate changes using publication dates, crawl history and tracked actions. Check engagement and conversions in analytics.</p>
     </CardContent></RowSelection>
   </Card>;
 }
