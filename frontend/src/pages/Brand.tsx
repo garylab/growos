@@ -82,7 +82,7 @@ export function BrandPage() {
     <div>
       <PageHeader title={BRAND_TAB_META[tab]?.title ?? "Brand Monitoring"} info={BRAND_TAB_META[tab]?.info ?? "Public mentions of your brand and competitors from Hacker News, Bluesky and any RSS/Atom feeds you configure."} />
       <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <Metric label="Mentions collected" value={total} source={summary?.last_collected_at ? `last run ${fmtRelative(summary.last_collected_at)}` : "never collected"} />
+        <Metric label="Total mentions" value={total} source={summary?.last_collected_at ? `last run ${fmtRelative(summary.last_collected_at)}` : "never collected"} />
         <Metric label="Brand mentions" value={brand.reduce((a, e) => a + e.total, 0)} source={brand.length ? `${brand.reduce((a, e) => a + e.positive, 0)} positive · ${brand.reduce((a, e) => a + e.negative, 0)} negative` : ""} hint={summary?.definitions.sentiment} />
         <Metric label="With customer intent" value={Object.entries(summary?.intents ?? {}).filter(([k]) => k !== "none").reduce((a, [, v]) => a + v, 0)} source={Object.entries(summary?.intents ?? {}).filter(([k]) => k !== "none").map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ")} hint={summary?.definitions.intent} />
         <Metric label="Sources" value={Object.keys(summary?.sources ?? {}).length} source={Object.entries(summary?.sources ?? {}).map(([k, v]) => `${k} ${v}`).join(" · ")} />

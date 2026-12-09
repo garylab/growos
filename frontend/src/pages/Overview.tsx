@@ -90,12 +90,12 @@ export function Overview() {
       {nothingConfigured && (
         <div className="mb-6">
           <EmptyState title="No data collected yet">
-            Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>, then connect providers under <Link className="text-primary underline" to="/integrations/configurations">Integrations</Link>.
+            Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>, then connect providers under <Link className="text-primary underline" to="/configurations">Configurations</Link>.
           </EmptyState>
         </div>
       )}
 
-      <SectionHeading info="Three indices out of 100, built only from data actually collected.">Brand scorecard</SectionHeading>
+      <SectionHeading info="Three indices out of 100, built only from data actually collected.">Scorecard</SectionHeading>
       <div className="mb-6"><ScorecardSection pid={pid} /></div>
 
       <SectionHeading info="First-party data from Google Search Console, last 28 days vs the previous 28 days.">Traditional search</SectionHeading>
@@ -103,12 +103,12 @@ export function Overview() {
         {primary?.search?.available ? (
           <>
             <Metric label="Clicks" value={fmtInt(primary.search.totals?.clicks)} change={delta(primary.search.totals?.clicks, primary.search.previous?.clicks)} source="GSC · vs previous 28 days" hint="Clicks from Google Search results to your site." />
-            <Metric label="Impressions" value={fmtInt(primary.search.totals?.impressions)} change={delta(primary.search.totals?.impressions, primary.search.previous?.impressions)} source="GSC" hint="Times a page appeared in search results." />
+            <Metric label="Impressions" value={fmtInt(primary.search.totals?.impressions)} change={delta(primary.search.totals?.impressions, primary.search.previous?.impressions)} hint="Times a page appeared in search results." />
             <Metric label="CTR" value={fmtPct(primary.search.totals?.ctr)} change={delta(primary.search.totals?.ctr, primary.search.previous?.ctr)} source="clicks / impressions" />
             <Metric label="Avg. position" value={fmtNum(primary.search.totals?.position)} change={primary.search.previous?.position && primary.search.totals?.position ? -(delta(primary.search.totals.position, primary.search.previous.position) ?? 0) : null} source="impression-weighted" hint="Lower is better. The change indicator is inverted, so an upward trend means improvement." />
           </>
         ) : (
-          <Card className="col-span-full"><CardContent className="py-6 text-sm text-muted-foreground"><Link className="text-primary underline" to="/integrations/connections">Connect Google Search Console</Link> to see search performance.</CardContent></Card>
+          <Card className="col-span-full"><CardContent className="py-6 text-sm text-muted-foreground"><Link className="text-primary underline" to="/connections">Connect Google Search Console</Link> to see search performance.</CardContent></Card>
         )}
       </div>
       {primary?.search?.available && primary.search.daily && primary.search.daily.length > 1 && (
@@ -131,7 +131,7 @@ export function Overview() {
           <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
             <Metric label="Sessions" value={fmtInt(primary.analytics.totals?.sessions)} change={delta(primary.analytics.totals?.sessions, primary.analytics.previous?.sessions)} source="GA4 · vs previous 28 days" />
             <Metric label="Page views" value={fmtInt(primary.analytics.totals?.page_views)} change={delta(primary.analytics.totals?.page_views, primary.analytics.previous?.page_views)} source={`${(primary.analytics.totals?.pages_per_session ?? 0).toFixed(1)} per session`} hint="GA4 screen/page views. Zero until the next Analytics sync if this brand was last synced before page views were collected." />
-            <Metric label="Conversions (key events)" value={fmtInt(primary.analytics.totals?.conversions)} change={delta(primary.analytics.totals?.conversions, primary.analytics.previous?.conversions)} source="GA4" />
+            <Metric label="Conversions (key events)" value={fmtInt(primary.analytics.totals?.conversions)} change={delta(primary.analytics.totals?.conversions, primary.analytics.previous?.conversions)} />
             <Metric label="Conversion rate" value={fmtPct(primary.analytics.totals?.conversion_rate)} change={delta(primary.analytics.totals?.conversion_rate, primary.analytics.previous?.conversion_rate)} source="conversions / sessions" />
             <Metric label="Avg. engagement" value={fmtDuration(primary.analytics.totals?.avg_engagement_seconds)} change={delta(primary.analytics.totals?.avg_engagement_seconds, primary.analytics.previous?.avg_engagement_seconds)} source={`${fmtPct(primary.analytics.totals?.engagement_rate, 0)} of sessions engaged`} hint="GA4 average engagement time per session: total engagement time ÷ sessions." />
           </div>

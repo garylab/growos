@@ -71,7 +71,6 @@ function NavEntry({ item, onNavigate }: { item: NavItem; onNavigate: () => void 
 
 export function AppShell({ entry = false }: { entry?: boolean }) {
   const location = useLocation();
-  const showAccountSwitcher = entry && ENTRY_NAV.some(item => (item.tabs && sectionTab(location.pathname, item) !== null) || item.to === (location.pathname.replace(/\/$/, "") || "/"));
   const { data: brands } = useBrands();
   const brandId = useBrandId();
   const currentBrand = brands?.find(b => b.id === brandId);
@@ -92,6 +91,8 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const chatTrigger = useRef<HTMLButtonElement>(null);
   const toggleStyle = "relative z-10 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground";
 
+  const wordmark = <>GrowOS{!entry && <> <span className="font-extralight text-muted-foreground">Brand</span></>}</>;
+
   return (
     <div className="app-shell fixed inset-0 flex overflow-clip">
       {/* Backdrop for the mobile drawer */}
@@ -106,9 +107,11 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
       >
         <div className="flex items-start gap-2 px-3 py-4">
           <Link to="/" title="Home" aria-label="Back to brands" onClick={() => setNavOpen(false)} className="rounded-md py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Home className="h-5 w-5" /></Link>
-          <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
+          <div className="flex min-w-0 flex-col items-start gap-1.5 [&>div]:max-w-full">
+            <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{wordmark}</Link>
+            {entry && <AccountSwitcher />}
+          </div>
           <div className="ml-auto flex items-center gap-1">
-            {showAccountSwitcher && <AccountSwitcher />}
             <button className="py-1.5 lg:hidden text-muted-foreground hover:text-foreground" aria-label="Close menu" onClick={() => setNavOpen(false)}><PanelLeftClose className="h-4 w-4" /></button>
           </div>
         </div>
@@ -140,10 +143,12 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <header className="flex shrink-0 items-center gap-3 border-b bg-white px-3 py-1 dark:bg-slate-900 lg:hidden">
           <Link to="/" title="Home" aria-label="Back to brands" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><Home className="h-5 w-5" /></Link>
-          <Link to="/" className="rounded font-bold tracking-tight">GrowOS</Link>
+          <div className="flex min-w-0 flex-col items-start gap-1.5 [&>div]:max-w-full">
+            <Link to="/" className="rounded font-bold tracking-tight">{wordmark}</Link>
+            {entry && <AccountSwitcher />}
+          </div>
           <div className="ml-auto flex items-center gap-2">
             <NotificationBell />
-            {showAccountSwitcher && <AccountSwitcher />}
           </div>
         </header>
         <main className="workspace min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">

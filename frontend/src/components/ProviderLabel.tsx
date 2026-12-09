@@ -1,8 +1,9 @@
 import {
-  siBluesky, siClaude, siGoogle, siGooglechrome, siGooglegemini, siInstagram, siLighthouse, siMastodon,
+  siBluesky, siClaude, siGoogle, siGoogleanalytics, siGooglesearchconsole, siGooglechrome, siGooglegemini, siInstagram, siLighthouse, siMastodon,
   siOllama, siOpenrouter, siPagespeedinsights, siPerplexity, siReddit, siRss, siSemrush, siX,
   siYcombinator, siYoutube, type SimpleIcon,
 } from "simple-icons";
+import microsoftBing from "@/assets/simple-icons-11.15.0-microsoftbing.json";
 import openAI from "@/assets/simple-icons-14.15.0-openai.json";
 import { Braces, ChartNoAxesColumn, Database, Gauge, Globe, Link2, Monitor, Rss, Search, type LucideIcon } from "lucide-react";
 
@@ -19,6 +20,7 @@ const labels: Record<string, [LucideIcon, string]> = {
 };
 
 const logos: Record<string, Pick<SimpleIcon, "path" | "hex">> = {
+  bing_webmaster: microsoftBing, google_analytics_4: siGoogleanalytics, google_search_console: siGooglesearchconsole,
   bluesky: siBluesky, claude: siClaude, gemini: siGooglegemini, google: siGoogle,
   crux: siGooglechrome, pagespeed_insights: siPagespeedinsights, "hacker news": siYcombinator,
   instagram: siInstagram, lighthouse_cli: siLighthouse, mastodon: siMastodon, ollama: siOllama, openai: openAI,
@@ -27,14 +29,13 @@ const logos: Record<string, Pick<SimpleIcon, "path" | "hex">> = {
 };
 
 const localLogos: Record<string, string> = {
-  google_analytics_4: "google.svg", google_search_console: "google.svg", bing_webmaster: "microsoft.svg",
   ahrefs: "ahrefs.jpg", apify: "apify.png", dataforseo: "dataforseo.jpg",
   serpapi: "serpapi.jpg", siteone: "siteone-crawler.svg",
 };
 
 export function ProviderLabel({ id, name, brand, fullName }: { id: string; name: string; brand?: string; fullName?: boolean }) {
   const label = labels[id];
-  const logo = brand ? logos[id.toLowerCase()] ?? logos[brand.toLowerCase()] : undefined;
+  const logo = logos[id.toLowerCase()] ?? logos[brand?.toLowerCase() ?? ""];
   const localLogo = localLogos[id.toLowerCase()] ?? localLogos[brand?.toLowerCase() ?? ""];
   if (!label && !logo && !localLogo) return <span className="break-words">{name}</span>;
   const Icon = label?.[0];

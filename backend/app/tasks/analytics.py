@@ -20,7 +20,7 @@ def sync_analytics(ctx: TaskContext) -> dict[str, Any]:
     if domain is None:
         raise ValueError("Domain not found")
     if not domain.ga4_property:
-        raise ValueError("This domain has no GA4 property configured (pick one under Integrations → Website data sources)")
+        raise ValueError("This domain has no GA4 property configured (pick one under Connections)")
     adapter, conn = website_adapter(ctx.db, "google_analytics_4", domain.ga4_connection_id)
     days = int(ctx.params.get("days", 28))
     if ctx.params.get("start_date") and ctx.params.get("end_date"):

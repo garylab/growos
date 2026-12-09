@@ -117,10 +117,10 @@ export function JobsPage() {
 
   return (
     <RowSelection rows={filtered} rowKey={r => r.run_id}><div>
-      <PageHeader title="Jobs" info="Each row is one pipeline: the jobs started together by a run, a schedule or a setup step. Open a row to see its stages, progress and logs. Running pipelines refresh automatically." actions={
+      <PageHeader title="Jobs" info="Jobs started together form a pipeline. Open one for stages and logs. Active pipelines refresh automatically." actions={
         <Dialog>
           <DialogTrigger asChild><Button variant="outline"><CalendarClock className="h-4 w-4" /> Schedules</Button></DialogTrigger>
-          <DialogContent title="Recurring schedules" description="Choose how often each task runs automatically. Select Never to turn a task off without removing its history." className="max-w-5xl">
+          <DialogContent title="Recurring schedules" description="Select Never to pause a task and keep its history." className="max-w-5xl">
             <RecurringSchedules />
           </DialogContent>
         </Dialog>
@@ -140,7 +140,7 @@ export function JobsPage() {
         <div className="ml-auto"><CsvExportButton filename="job-runs.csv" rows={filtered} columns={RUN_COLUMNS} /></div>
       </div>
       {isLoading ? <Loading />
-        : !runs?.length ? <EmptyState title="No jobs yet">Pipelines appear here as soon as you run a crawl, a sync or an AI visibility run.</EmptyState>
+        : !runs?.length ? <EmptyState title="No jobs yet">Start a crawl, sync or AI visibility run.</EmptyState>
         : !filtered.length ? <EmptyState title="Nothing matches those filters" />
         : <>
             <Table containerClassName="rounded-none border-0">

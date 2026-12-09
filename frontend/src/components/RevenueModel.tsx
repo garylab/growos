@@ -84,7 +84,7 @@ function RevenueForm({ pid, revenue: r, economics }: { pid: string; revenue: Rev
             <div className="grid grid-cols-2 gap-2"><Input aria-label="Low revenue multiple" type="number" step="0.5" min={0} value={form.revenue_multiple_low} onChange={(e) => setForm({ ...form, revenue_multiple_low: e.target.value })} /><Input aria-label="High revenue multiple" type="number" step="0.5" min={0} value={form.revenue_multiple_high} onChange={(e) => setForm({ ...form, revenue_multiple_high: e.target.value })} /></div>
           </ModelField>
           <div className="col-span-2 flex justify-end">
-            <Button type="submit" disabled={save.isPending}>Save model</Button>
+            <Button type="submit" disabled={save.isPending}>Save</Button>
           </div>
         </form>
         <ErrorBox error={save.error} />

@@ -43,7 +43,7 @@ export function NotificationsPage() {
     <PageHeader title="Notifications" actions={!!data?.unread && <Button variant="outline" size="sm" disabled={read.isPending} onClick={() => read.mutate(null)}>Mark all read</Button>} />
     <ErrorBox error={error || read.error} />
     {isLoading && <Loading />}
-    {data && (total === 0 ? <EmptyState title="No notifications yet">Weekly summaries and alerts show up here.</EmptyState> : <>
+    {data && (total === 0 ? <EmptyState title="No notifications yet">Includes weekly summaries and alerts.</EmptyState> : <>
       <ul className="divide-y rounded-lg border bg-card">
         {data.items.map(n => {
           const brand = brands?.find(b => b.id === n.brand_id);

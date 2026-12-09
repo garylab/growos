@@ -77,7 +77,7 @@ class BingWebmasterAdapter(ProviderAdapter):
         elif key:
             params["apikey"] = key
         else:
-            raise ProviderError("Bing Webmaster Tools needs an API key. Add it under Integrations.")
+            raise ProviderError("Bing Webmaster Tools needs an API key. Add it under Connections.")
         try:
             resp = httpx.get(f"{API}/{method}", params=params, headers=headers, timeout=60)
         except httpx.HTTPError as exc:

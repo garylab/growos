@@ -27,12 +27,12 @@ export function SettingsPage() {
       <PageHeader title="Settings" />
       <div className="grid gap-8 lg:grid-cols-2">
         <Card><CardHeader><CardTitle>Brand</CardTitle></CardHeader><CardContent className="space-y-5">
-          <Field label="Brand logo"><BrandLogoEditor brand={brand} /></Field>
+          <Field label="Logo"><BrandLogoEditor brand={brand} /></Field>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-            <Field label="Brand name"><Input required value={f.brand_name ?? ""} onChange={(e) => setForm({ ...f, brand_name: e.target.value })} /></Field>
+            <Field label="Name"><Input required value={f.brand_name ?? ""} onChange={(e) => setForm({ ...f, brand_name: e.target.value })} /></Field>
             <Field label="Website URL"><Input type="url" required={!!primary} placeholder="https://example.com" value={f.website ?? ""} onChange={e => setForm({ ...f, website: e.target.value })} /></Field>
-            <Field label="Brand aliases (comma separated)"><Input value={f.aliases ?? ""} onChange={(e) => setForm({ ...f, aliases: e.target.value })} /></Field>
-            <Field label="Description (used by the AI analyst)"><Textarea rows={3} value={f.description ?? ""} onChange={(e) => setForm({ ...f, description: e.target.value })} /></Field>
+            <Field label="Aliases" help="Separate alternate names or spellings with commas."><Input value={f.aliases ?? ""} onChange={(e) => setForm({ ...f, aliases: e.target.value })} /></Field>
+            <Field label="Description" help="Used by the AI analyst."><Textarea rows={3} value={f.description ?? ""} onChange={(e) => setForm({ ...f, description: e.target.value })} /></Field>
             <div className="grid grid-cols-2 gap-3"><LocaleSelect kind="country" value={f.default_country} onChange={value => setForm({ ...f, default_country: value })} /><LocaleSelect kind="language" value={f.default_language} onChange={value => setForm({ ...f, default_language: value })} /></div>
             <ErrorBox error={save.error} /><Button type="submit" disabled={save.isPending}>Save</Button>
           </form>
@@ -69,7 +69,7 @@ function UsageBudgetCard({ pid, settings }: { pid: string; settings: Record<stri
         {pct != null && <div className="h-2 w-full rounded bg-slate-100 dark:bg-slate-800 overflow-hidden"><div className={"h-2 " + (pct >= 1 ? "bg-red-500" : pct >= 0.8 ? "bg-amber-500" : "bg-primary")} style={{ width: `${Math.min(100, pct * 100)}%` }} /></div>}
         <form className="flex gap-2 items-end" onSubmit={(e) => { e.preventDefault(); saveBudget.mutate(); }}>
           <Field label="Monthly token budget (0 = unlimited)"><Input type="number" min={0} step={1000} value={budget} placeholder={String(budgetValue)} onChange={(e) => setBudget(e.target.value)} /></Field>
-          <Button type="submit" disabled={saveBudget.isPending}>Save budget</Button>
+          <Button type="submit" disabled={saveBudget.isPending}>Save</Button>
         </form>
         <label className="flex items-center gap-2 pt-2 text-sm"><input type="checkbox" checked={digest} onChange={(e) => { setDigest(e.target.checked); saveDigest.mutate(e.target.checked); }} /> Email members a weekly summary (Mondays)</label>
       </CardContent>

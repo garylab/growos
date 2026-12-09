@@ -21,7 +21,7 @@ def sync_search_console(ctx: TaskContext) -> dict[str, Any]:
     if domain is None:
         raise ValueError("Domain not found")
     if not domain.gsc_property:
-        raise ValueError("This domain has no Search Console property configured (pick one under Integrations → Website data sources)")
+        raise ValueError("This domain has no Search Console property configured (pick one under Connections)")
     adapter, conn = website_adapter(ctx.db, "google_search_console", domain.gsc_connection_id)
     days = int(ctx.params.get("days", 28))
     if ctx.params.get("start_date") and ctx.params.get("end_date"):

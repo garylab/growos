@@ -127,8 +127,8 @@ export function TeamPage() {
   if (brandsLoading || usersLoading || memberQueries.some((q) => q.isLoading)) return <Loading />;
   return (
     <div>
-      <PageHeader title="Team" info="Manage people and their access to each brand."
-        actions={isAdmin ? <Button onClick={() => setAdding(true)}>Add person</Button> : undefined} />
+      <PageHeader title="Team"
+        actions={isAdmin ? <Button onClick={() => setAdding(true)}>Add</Button> : undefined} />
       <ErrorBox error={brandsError || usersError || memberQueries.find((q) => q.error)?.error} />
       <section><RowSelection rows={userRows} rowKey={r => r.id}><CardContent>
         <div className="mb-3 flex flex-wrap gap-2"><SearchBox className="w-full sm:w-80" placeholder="Filter people or brands…" value={userFilter} onSearch={setUserFilter} /><div className="ml-auto"><CsvExportButton filename="accounts.csv" actions={batchActions} rows={userRows} columns={USER_COLUMNS} /></div></div>
@@ -147,7 +147,7 @@ export function TeamPage() {
         <Pagination state={pagedUsers} label="people" />
       </CardContent></RowSelection></section>
       <Dialog open={adding} onOpenChange={setAdding}>
-        <DialogContent title="Add a person" description="Choose the person’s account role and access.">
+        <DialogContent title="Add a person">
           <NewUserForm brands={brands} onDone={() => { setAdding(false); refresh(); }} />
         </DialogContent>
       </Dialog>
@@ -237,7 +237,7 @@ function NewUserForm({ brands, onDone }: { brands: Brand[]; onDone: () => void }
       </fieldset>}
       {canSetPassword && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.must_change_password} onChange={(e) => setForm({ ...form, must_change_password: e.target.checked })} /> Ask them to change the password at first sign-in</label>}
       <ErrorBox error={create.error} />
-      <Button type="submit" disabled={create.isPending}>Add person</Button>
+      <Button type="submit" disabled={create.isPending}>Add</Button>
     </form>
   );
 }

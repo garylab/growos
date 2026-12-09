@@ -55,7 +55,7 @@ def pick_generator(db: Session, brand_id: uuid.UUID, provider_key: str | None = 
         conns = [c for c in conns if c.provider_key == provider_key]
     if not conns:
         raise ProviderNotConfigured(
-            "Configure OpenAI, Claude, Gemini, OpenRouter or an OpenAI-compatible provider under Integrations to enable writing.")
+            "Configure OpenAI, Claude, Gemini, OpenRouter or an OpenAI-compatible provider under Configurations to enable writing.")
     preferred = [c for c in conns if is_preferred_analyst(c)]
     return (preferred or conns)[0]
 

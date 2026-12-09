@@ -107,16 +107,16 @@ export function AIVisibilityPage() {
         info={GEO_TAB_META[tab]?.info ?? "How often AI assistants mention your brand and competitors for the prompts your customers ask."}
         actions={<>
           {tab === "ai-traffic" && <Select className="w-36" value={trafficDays} onChange={(e) => setTrafficDays(Number(e.target.value))}>{[28, 90, 180, 365].map((n) => <option key={n} value={n}>Last {n} days</option>)}</Select>}
-          {canEdit && tab === "prompts" && <Button variant="outline" onClick={() => setAdding(true)}>Add prompts</Button>}
+          {canEdit && tab === "prompts" && <Button variant="outline" onClick={() => setAdding(true)}>Add</Button>}
         </>}
       />
       {tab === "visibility" && <VisibilityTab pid={pid} />}
       {tab === "ai-traffic" && <AITrafficTab pid={pid} days={trafficDays} />}
       {tab === "answers" && <AnswersTab pid={pid} prompts={prompts ?? []} />}
       {tab === "influencing-sources" && <SourcesTab pid={pid} />}
-      {tab === "prompts" && <PromptsTab pid={pid} prompts={prompts ?? []} onAdd={() => setAdding(true)} />}
+      {tab === "prompts" && <PromptsTab pid={pid} prompts={prompts ?? []} />}
       {tab === "runs" && <RunsTab pid={pid} />}
-      <Dialog open={adding} onOpenChange={setAdding}><DialogContent title="Add prompts" description="One prompt per line. Write them the way a potential customer would ask an AI assistant."><AddPrompts pid={pid} onDone={() => setAdding(false)} /></DialogContent></Dialog>
+      <Dialog open={adding} onOpenChange={setAdding}><DialogContent title="Add prompts" description="Use questions your customers would ask an AI assistant."><AddPrompts pid={pid} onDone={() => setAdding(false)} /></DialogContent></Dialog>
     </div>
   );
 }
@@ -130,7 +130,7 @@ function VisibilityTab({ pid }: { pid: string }) {
   const promptRows = useMemo(() => (data?.by_prompt ?? []).filter((row) => !filter || `${row.prompt} ${row.provider} ${row.intent ?? ""} ${row.topic ?? ""}`.toLowerCase().includes(filter.toLowerCase())), [data?.by_prompt, filter]);
   const pagedPrompts = usePaged(promptRows);
   if (isLoading) return <Loading />;
-  if (!data?.summary.run_id) return <EmptyState title="No sampling run yet">Add prompts, configure an AI provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations</Link>, then run them.</EmptyState>;
+  if (!data?.summary.run_id) return <EmptyState title="No sampling run yet">Add prompts, configure an AI provider under <Link className="text-primary underline" to="/configurations">Configurations</Link>, then run them.</EmptyState>;
   const s = data.summary, p = data.previous;
   const comps = Object.entries(s.competitors);
   const competitorSeries = [
@@ -214,7 +214,7 @@ function AITrafficTab({ pid, days }: { pid: string; days: number }) {
   const { data, isLoading } = useQuery({ queryKey: ["ai-traffic", pid, days], queryFn: () => api.get<AITraffic>(`/brands/${pid}/geo/ai-traffic?days=${days}`) });
   if (isLoading) return <Loading />;
   const d = data?.domains?.[0];
-  if (!d?.available) return <EmptyState title="No analytics data yet">{d?.reason ?? "Connect Google Analytics 4 under Integrations, then sync it."}</EmptyState>;
+  if (!d?.available) return <EmptyState title="No analytics data yet">{d?.reason ?? "Connect Google Analytics 4 under Connections, then sync it."}</EmptyState>;
   const vis = data?.visibility;
   const assistants = d.by_assistant.filter((row) => !filter || `${row.assistant} ${row.sources.join(" ")}`.toLowerCase().includes(filter.toLowerCase()));
   const landingPages = d.landing_pages.filter((row) => !filter || row.landing_page.toLowerCase().includes(filter.toLowerCase()));
@@ -300,7 +300,7 @@ function AddCompetitorButton({ pid, domain, competitors }: { pid: string; domain
   );
 }
 
-function PromptsTab({ pid, prompts, onAdd }: { pid: string; prompts: Prompt[]; onAdd: () => void }) {
+function PromptsTab({ pid, prompts }: { pid: string; prompts: Prompt[] }) {
   const { canEdit } = useBrandAccess();
   const [filter, setFilter] = useState("");
   const qc = useQueryClient();
@@ -310,8 +310,7 @@ function PromptsTab({ pid, prompts, onAdd }: { pid: string; prompts: Prompt[]; o
   const paged = usePaged(rows);
   if (!prompts.length) return (
     <EmptyState title="No prompts yet">
-      {canEdit ? "Add customer questions or generate suggestions using Run in the sidebar." : "No prompts have been added to this brand."}
-      {canEdit && <div className="mt-3 flex justify-center"><Button onClick={onAdd}>Add prompts</Button></div>}
+      {canEdit && "Enter customer questions or use Run to generate suggestions."}
     </EmptyState>
   );
   return (
@@ -336,7 +335,7 @@ function AddPrompts({ pid, onDone }: { pid: string; onDone: () => void }) {
         <Field label="Language"><Input value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })} /></Field>
         <Field label="Country"><Input value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} /></Field>
       </div>
-      <Field label="Samples per run (repeated sampling per provider)"><Input type="number" min={1} max={10} value={form.samples} onChange={(e) => setForm({ ...form, samples: Number(e.target.value) })} /></Field>
+      <Field label="Samples per provider per run"><Input type="number" min={1} max={10} value={form.samples} onChange={(e) => setForm({ ...form, samples: Number(e.target.value) })} /></Field>
       <ErrorBox error={add.error} />
       <Button type="submit" disabled={add.isPending}>Add</Button>
     </form>

@@ -89,7 +89,7 @@ export function ScorecardSection({ pid }: { pid: string }) {
 
       {hasHistory && (
         <Card className="mb-6">
-          <CardHeader><CardTitle info="Snapshots taken as data is collected. Compare against your own past, not other companies. The scale starts at zero and adjusts to the selected lines.">Score history</CardTitle></CardHeader>
+          <CardHeader><CardTitle info="Compare this brand’s scores over time. The scale starts at zero and adjusts to the selected scores.">Score history</CardTitle></CardHeader>
           <CardContent>
             <ResponsiveContainer width="100%" height={240}>
               <LineChart data={data.history}>

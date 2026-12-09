@@ -66,7 +66,7 @@ export function TargetKeywordsTab({ pid }: { pid: string }) {
         <CardTitle info="Ideas found through keyword discovery. They are not tracked or priced until promoted.">Inspiration</CardTitle>
         {canEdit && <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={suggest} disabled={enqueue.isPending} title="Propose keywords from your own website: Search Console demand, your page copy, then an AI reading of the site.">Suggest from website</Button>
-          <Button size="sm" variant="outline" onClick={() => enqueue.mutate({ task_type: "discover_keywords", params: {} })} disabled={enqueue.isPending} title="Expand your target keywords into ideas using Google autocomplete, People Also Ask and Trends.">Discover keywords</Button>
+          <Button size="sm" variant="outline" onClick={() => enqueue.mutate({ task_type: "discover_keywords", params: {} })} disabled={enqueue.isPending} title="Expand your target keywords into ideas using Google autocomplete, People Also Ask and Trends.">Discover</Button>
         </div>}
         </div>
         <div className="flex-1">
@@ -74,12 +74,12 @@ export function TargetKeywordsTab({ pid }: { pid: string }) {
         </div>
       </section>
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent title="Add target keywords" description="Add one keyword per line and choose their priority." className="max-w-lg">
+        <DialogContent title="Add target keywords" className="max-w-lg">
           <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); add.mutate(); }}>
-            <Textarea rows={5} autoFocus placeholder="One keyword per line" value={form.text} onChange={(event) => setForm({ ...form, text: event.target.value })} />
+            <Textarea rows={5} autoFocus aria-label="Keywords" placeholder="One keyword per line" value={form.text} onChange={(event) => setForm({ ...form, text: event.target.value })} />
             <div className="flex items-center justify-between gap-3">
               <Select className="w-40" value={form.importance} onChange={(event) => setForm({ ...form, importance: Number(event.target.value) })}>{[1, 2, 3, 4, 5].map((importance) => <option key={importance} value={importance}>Priority {importance}</option>)}</Select>
-              <Button type="submit" disabled={add.isPending || !form.text.trim()}>Add keywords</Button>
+              <Button type="submit" disabled={add.isPending || !form.text.trim()}>Add</Button>
             </div>
           </form>
         </DialogContent>
@@ -138,7 +138,7 @@ function KeywordTable({ pid, keywords, onDelete }: { pid: string; keywords: Keyw
   if (!keywords.length) return <p className="text-sm text-muted-foreground">No target keywords yet.</p>;
   return <RowSelection rows={rows} rowKey={r => r.id}>
     {data?.available ? <p className="text-xs text-muted-foreground">{data.provider} · {data.observed_on} · {fmtInt(data.totals!.total_volume)} searches/mo across {data.totals!.keywords} priced keyword(s){data.totals!.unpriced > 0 && ` · ${data.totals!.unpriced} not priced yet`}</p>
-      : !data?.connected_provider && <p className="text-xs text-muted-foreground">Connect a provider under Integrations → Keyword & SERP data to see volume, difficulty and CPC.</p>}
+      : !data?.connected_provider && <p className="text-xs text-muted-foreground">Connect a provider under Configurations → Keyword & SERP data to see volume, difficulty and CPC.</p>}
     <div className="mb-3 flex gap-2"><SearchBox className="w-56 max-w-full" placeholder="Filter keywords…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="target-keywords.csv" actions={canEdit ? [{ label: "Remove", confirm: true, run: row => onDelete(row.id) }] : []} rows={rows} columns={columns} /></div></div>
     <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Keyword</TH><TH className="text-right">Volume</TH><TH className="text-right">Difficulty</TH><TH className="text-right">CPC</TH><TH>Intent</TH><TH className="text-right">Priority</TH><TH /></TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
       <TD className="text-sm">{keyword.text}<div className="text-xs text-muted-foreground">{keyword.language}-{keyword.country}</div></TD>

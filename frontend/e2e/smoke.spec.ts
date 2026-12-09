@@ -19,6 +19,6 @@ test("entry pages and brand navigation load", async ({ page }) => {
     await page.getByRole("link", { name: "Back to brands" }).first().click();
     await expect(page).toHaveURL(/\/$/);
   } else {
-    await expect(page.getByRole("button", { name: "Add brand" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add" })).toBeVisible();
   }
 });

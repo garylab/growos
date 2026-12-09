@@ -322,7 +322,7 @@ def brand_influence(brand: Brand, f: dict[str, Any]) -> Index:
         "saturate(referring domains, half=150) x growth factor (0.85-1.15)",
         "Distinct sites linking to you, as your connected backlink index sees it. Indexes disagree, so compare this "
         "against your own history rather than against a competitor's number from another tool." if bl else
-        "Connect a backlink provider under Integrations to score this."))
+        "Connect a backlink provider under Configurations to score this."))
     sig = f.get("signals") or {}
     if sig:
         have = [bool(sig.get("has_logo")), bool(sig.get("has_organization_schema")), bool(sig.get("social_links")),

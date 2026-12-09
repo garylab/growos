@@ -56,7 +56,7 @@ export function CompetitorsPage() {
         title={COMPETITOR_TAB_META[tab]?.title ?? "Competitors"}
         info={COMPETITOR_TAB_META[tab]?.info ?? "Who you are compared against in AI answers and search, plus change detection on their pricing and feature pages."}
         actions={<>
-          {canEdit && tab === "competitors" && <Button onClick={() => setEditing("new")}>Add competitor</Button>}
+          {canEdit && tab === "competitors" && <Button onClick={() => setEditing("new")}>Add</Button>}
           {canEdit && tab === "watched-pages" && <Button onClick={() => setAddingWatch(true)}>Add</Button>}
         </>}
       />
@@ -96,7 +96,7 @@ function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; c
   const paged = usePaged(rows);
   if (!competitors.length) return (
     <EmptyState title="No competitors yet">
-      {canEdit ? "Add competitors manually or discover them using Run in the sidebar." : "No competitors have been added to this brand."}
+      {canEdit && "Use Run to discover competitors."}
     </EmptyState>
   );
   return (
@@ -358,7 +358,7 @@ function KeywordGap({ pid }: { pid: string }) {
     return <EmptyState title="No ranking data yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Sync ranked keywords” — one call per site.</>
-        : <>Connect a provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations → Keyword & SERP data</Link>, then sync.</>}
+        : <>Connect a provider under <Link className="text-primary underline" to="/configurations">Configurations → Keyword & SERP data</Link>, then sync.</>}
     </EmptyState>;
   }
   const t = data.totals!;

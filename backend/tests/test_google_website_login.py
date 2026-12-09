@@ -33,7 +33,7 @@ def test_combined_consent_reuses_one_login(monkeypatch):
             query = parse_qs(urlsplit(authorization["auth_url"]).query)
             assert set(query["scope"][0].split()) == {"openid", *scopes}
             redirect = integrations._finish_oauth(db, "google", query["state"][0], "code", None)
-            assert redirect.headers["location"] == "/integrations/connections?connected=google"
+            assert redirect.headers["location"] == "/connections?connected=google"
         services = db.scalars(select(ProviderConnection).where(ProviderConnection.account_id == account)).all()
         assert len(services) == 2
         parent, = [c for c in services if c.google_grant_id is None]

@@ -91,7 +91,7 @@ def sync_backlinks(ctx: TaskContext) -> dict[str, Any]:
     elif requested == APIFY_BACKUP:
         providers = [key for key in providers if key in APIFY_PRIMARIES or key == APIFY_BACKUP]
     if not providers:
-        raise ValueError("No backlink provider is connected — add one under Integrations → Backlinks")
+        raise ValueError("No backlink provider is connected — add one under Configurations → Backlinks")
     if requested and FEATURE not in provider_features(requested):
         raise ValueError(f"{requested} cannot list referring domains. Providers that can: "
                          f"{', '.join(providers_with_feature(FEATURE))}.")

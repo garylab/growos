@@ -56,7 +56,7 @@ export function Login({ googleError }: { googleError?: string | null } = {}) {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle>GrowOS</CardTitle>
-          <CardDescription>{googleEnabled ? "Your first Google sign-in creates your personal account." : tokenMode ? "Sign in with the installation access token." : "Sign in with your email and password."}</CardDescription>
+          {(googleEnabled || tokenMode) && <CardDescription>{googleEnabled ? "Your first Google sign-in creates your account." : "Use the installation access token."}</CardDescription>}
         </CardHeader>
         <CardContent>
           {googleEnabled && (

@@ -56,7 +56,7 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
           {Object.entries({ sections: "Site sections", pages: "Landing pages", queries: "Search terms", brand: "Branded / non-branded", countries: "Countries", devices: "Devices", hosts: "Hostnames" }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
         <Select aria-label="Sort traffic changes" className="w-56 max-w-full" value={sort} onChange={e => setSort(e.target.value)}><option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option></Select>
-        <Input aria-label="Filter traffic changes" className="w-56 max-w-full" placeholder="Filter this breakdown…" value={filter} onChange={e => { setFilter(e.target.value); setLimit(20); }} />
+        <Input aria-label="Filter traffic changes" className="w-56 max-w-full" placeholder="Filter…" value={filter} onChange={e => { setFilter(e.target.value); setLimit(20); }} />
         <div className="ml-auto"><CsvExportButton filename={`search-changes-${dimension}-${c.start}.csv`} rows={rows} columns={[
           { key: "key", label: "Item", value: r => r.key },
           ...(["previous", "current"] as const).flatMap(period => (["clicks", "impressions", "ctr", "position"] as const).map(metric => ({ key: `${period}_${metric}`, label: `${period} ${metric}`, value: (r: Change) => r[period][metric] }))),

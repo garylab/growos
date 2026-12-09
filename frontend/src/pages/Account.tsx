@@ -35,7 +35,7 @@ export function AccountPage() {
         e.preventDefault();
         if (canEdit && value.trim()) save.mutate(value.trim());
       }}>
-        <Label htmlFor="account-display-name">Account display name</Label>
+        <Label htmlFor="account-display-name">Display name</Label>
         <Input id="account-display-name" value={value} maxLength={200} required
           readOnly={!canEdit} disabled={save.isPending} onChange={e => setDraft(e.target.value)} />
         <ErrorBox error={save.error} />

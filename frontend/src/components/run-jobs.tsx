@@ -41,7 +41,7 @@ function JobPicker({ pid, runDisabled, jobsRunning, onDone }: { pid: string; run
         : isError ? <div role="alert" className="py-8 text-center text-sm"><p>Could not load available jobs.</p><Button className="mt-3" variant="outline" onClick={() => refetch()}>Try again</Button></div>
         : items.length ? <JobWorkflow items={items} checked={checked} disabled={run.isPending}
           onChange={(task, value) => setChoices((current) => ({ ...current, [task]: value }))} />
-        : <p className="py-12 text-center text-sm text-muted-foreground">No runnable jobs. Add a website or connect providers under Integrations.</p>}
+        : <p className="py-12 text-center text-sm text-muted-foreground">No runnable jobs. Add a website or set up providers in Connections or Configurations.</p>}
     </div>
     <hr className="my-4 shrink-0 border-t" />
     {run.isError && <p role="alert" className="mt-3 shrink-0 text-sm text-destructive">Could not start jobs. {run.error.message}</p>}

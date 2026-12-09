@@ -147,7 +147,7 @@ def _same_settings(db: Session, provider_key: str, config: dict[str, Any],
 
 def _check_scope(brand_id: uuid.UUID | None) -> None:
     if brand_id is not None:
-        raise HTTPException(400, "Set up provider connections at the account level under Integrations.")
+        raise HTTPException(400, "Set up provider connections at the account level under Connections.")
 
 
 @router.get("/providers")
@@ -793,7 +793,7 @@ def _finish_oauth(db, vendor, state, code, error):
         raise HTTPException(400, "Invalid or expired OAuth state. Click Connect again.")
     db.commit()
     db.info["account_id"] = st.account_id
-    return_path = "/integrations/connections"
+    return_path = "/connections"
     if error or not code:
         return RedirectResponse(url=f"{return_path}?error=access_denied", status_code=302)
     if st.connection_id:

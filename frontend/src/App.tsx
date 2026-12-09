@@ -83,8 +83,8 @@ function Gate() {
         <Route path="/team" element={<TeamPage />} />
         <Route element={<AccountAdminOnly />}>
           <Route path="/setup" element={<Setup />} />
-          <Route path="/integrations/configurations" element={<ConfigurationsPage />} />
-          <Route path="/integrations/connections" element={<ConnectionsPage />} />
+          <Route path="/configurations" element={<ConfigurationsPage />} />
+          <Route path="/connections" element={<ConnectionsPage />} />
         </Route>
         <Route path="/account/notifications" element={<NotificationsPage />} />
         <Route path="/account" element={<AccountPage />} />

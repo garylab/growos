@@ -81,7 +81,7 @@ Google only issues tokens to a registered OAuth client, so create one per deploy
    `<PUBLIC_BASE_URL>/api/integrations/google/oauth/callback` (for example `https://growos.example.com/api/integrations/google/oauth/callback`).
 4. Put the client ID and secret into `.env` as `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`, then `docker compose up -d`.
 
-Under **Integrations → Connections**, choose **Connect New** on **Google GA4 & Search Console** to authorize both read-only services in one sign-in. Select the Analytics property and Search Console site separately for each brand. Existing permissions continue to work, and Reconnect requests both scopes. To use a service account, grant its email access to the Google property, choose **Add**, and paste its service account key JSON.
+Under **Connections**, choose **Connect** on **Google GA4 & Search Console** to authorize both read-only services in one sign-in. Select the Analytics property and Search Console site separately for each brand. Existing permissions continue to work, and Reconnect requests both scopes. To use a service account, grant its email access to the Google property, choose **Add**, and paste its service account key JSON.
 
 ### Bing Webmaster Tools OAuth
 

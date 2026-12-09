@@ -212,7 +212,7 @@ export function ConfigurationsPage() {
     onSuccess: () => { setDeleting(null); return refresh(); },
   });
   return <>
-    <PageHeader title="Configurations" info="Saved credentials take priority over environment variables. Multiple saved credentials rotate between provider uses." />
+    <PageHeader title="Configurations" info="Saved credentials override environment variables and rotate with each use." />
     <ErrorBox error={lists.error || providers.error} />
     {lists.isLoading && <Loading />}
     {lists.data && <Table><THead><TR><TH>Provider</TH><TH>Environment variables</TH><TH>Credentials</TH><TH className="w-px text-right">Configuration</TH></TR></THead>

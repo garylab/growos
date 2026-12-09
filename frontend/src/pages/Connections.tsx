@@ -83,7 +83,7 @@ export function ConnectionsPage() {
           const name = isGoogle ? googleName : provider.name;
           const saved = (connections ?? []).filter(c => !c.google_grant_id && (isGoogle ? GOOGLE.includes(c.provider_key) : c.provider_key === p.key));
           return <div key={p.key} className="min-w-0 space-y-2 rounded-md border p-3">
-            <h2 className="w-full font-medium"><ProviderLabel id={p.key} name={name} fullName /></h2>
+            <h2 className="w-full font-medium"><ProviderLabel id={isGoogle ? "google" : p.key} name={name} fullName /></h2>
             {saved.length === 0 && <p className="text-sm text-muted-foreground">No connected accounts</p>}
             {saved.length > 0 && <ul aria-label={`${name} connections`} className="divide-y">
               {saved.map(conn => <ConnectionRow key={conn.id} conn={conn} peer={(connections ?? []).find(c => c.google_grant_id === conn.id)} provider={provider}
@@ -163,7 +163,7 @@ function OAuthButton({ endpoint, disabled, iconOnly, reconnect }: {
       throw error;
     }
   } });
-  const label = reconnect ? "Reconnect" : "Connect New";
+  const label = reconnect ? "Reconnect" : "Connect";
   const Icon = reconnect ? RefreshCw : Link2;
   return <>
     <Button size={iconOnly ? "icon" : "sm"} variant={iconOnly ? "ghost" : "outline"} className={iconOnly ? "h-8 w-8" : undefined}

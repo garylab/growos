@@ -54,7 +54,7 @@ def _no_provider(ctx: TaskContext, brand_id: uuid.UUID, feature: str) -> None:
         able = providers_with_feature(feature, category="search_data")
         raise ValueError(f"None of the connected keyword providers ({', '.join(connected)}) can {label}. "
                          f"Providers that can: {', '.join(able)}.")
-    raise ValueError("No keyword provider is connected — add one under Integrations → Keyword & SERP data")
+    raise ValueError("No keyword provider is connected — add one under Configurations → Keyword & SERP data")
 
 
 def _provider(ctx: TaskContext, brand_id: uuid.UUID, feature: str):

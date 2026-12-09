@@ -369,7 +369,7 @@ function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: n
   if (!data?.available) {
     return (
       <div className="space-y-4">
-        <EmptyState title="Search Console data not available">{data?.reason}. <Link className="text-primary underline" to="/integrations/connections">Manage the Search Console connection and website property in Integrations</Link>, then use <b>Run</b> in the sidebar.</EmptyState>
+        <EmptyState title="Search Console data not available">{data?.reason}. <Link className="text-primary underline" to="/connections">Manage the Search Console connection and website property in Connections</Link>, then use <b>Run</b> in the sidebar.</EmptyState>
         <BingPanel pid={pid} domain={domain} days={days} />
       </div>
     );
@@ -441,21 +441,21 @@ function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Do
       </div>
         {!data.available ? (
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">{data.reason}. <Link className="text-primary underline" to="/integrations/connections">Manage the Bing connection and verified site URL in Integrations</Link>, then use <b>Run</b> in the sidebar.</p>
+            <p className="text-sm text-muted-foreground">{data.reason}. <Link className="text-primary underline" to="/connections">Manage the Bing connection and verified site URL in Connections</Link>, then use <b>Run</b> in the sidebar.</p>
 
           </div>
         ) : (
           <>
             <div className="workspace-metrics grid grid-cols-3 gap-4">
-              <Metric className={BORDERLESS_METRIC} label="Bing clicks" value={fmtInt(data.totals?.clicks)} source={`last ${days} days`} />
-              <Metric className={BORDERLESS_METRIC} label="Bing impressions" value={fmtInt(data.totals?.impressions)} source={`last ${days} days`} />
-              <Metric className={BORDERLESS_METRIC} label="Bing CTR" value={fmtPct(data.totals?.ctr)} />
+              <Metric className={BORDERLESS_METRIC} label="Clicks" value={fmtInt(data.totals?.clicks)} source={`last ${days} days`} />
+              <Metric className={BORDERLESS_METRIC} label="Impressions" value={fmtInt(data.totals?.impressions)} source={`last ${days} days`} />
+              <Metric className={BORDERLESS_METRIC} label="CTR" value={fmtPct(data.totals?.ctr)} />
             </div>
             <RowSelection rows={rows} rowKey={r => JSON.stringify([r.type, r.key])}>
             <CsvExportButton filename={`${domain.hostname}-bing-search-performance.csv`} rows={rows} columns={BING_EXPORT_CSV_COLUMNS} />
             <div className="grid lg:grid-cols-2 gap-4">
-              <BingRows title="Top Bing queries" rows={rows.filter(row => row.type === "Query")} />
-              <BingRows title="Top Bing pages" rows={rows.filter(row => row.type === "Page")} />
+              <BingRows title="Top queries" rows={rows.filter(row => row.type === "Query")} />
+              <BingRows title="Top pages" rows={rows.filter(row => row.type === "Page")} />
             </div>
             </RowSelection>
             {data.aggregate_window && <p className="text-xs text-muted-foreground">{data.aggregate_window.note}{data.aggregate_window.as_of ? ` Stamped ${data.aggregate_window.as_of}.` : ""}</p>}
@@ -590,7 +590,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
       <EmptyState title="No backlink data yet">
         {data?.connected_provider
           ? <>Connected to <b>{data.connected_provider}</b>. Use <b>Run</b> in the sidebar to fetch referring domains.</>
-          : <>Connect a provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations → Configurations</Link> (DataForSEO, Ahrefs or Semrush), then sync.</>}
+          : <>Connect a provider under <Link className="text-primary underline" to="/configurations">Configurations</Link> (DataForSEO, Ahrefs or Semrush), then sync.</>}
       </EmptyState>
     );
   }
@@ -774,7 +774,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
     return <EmptyState title="No rank checks yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Check rankings” — one SERP call per keyword, capped at 50 per run.</>
-        : <>Connect a provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations → Keyword & SERP data</Link>, then check rankings.</>}
+        : <>Connect a provider under <Link className="text-primary underline" to="/configurations">Configurations → Keyword & SERP data</Link>, then check rankings.</>}
     </EmptyState>;
   }
   const t = data.totals!;

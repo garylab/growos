@@ -28,6 +28,12 @@ export function useAccounts() {
 export function AccountSwitcher() {
   const { data: accounts } = useAccounts();
   const selected = useAppStore(s => s.accountId);
+  const user = useAppStore(s => s.user);
+  const { data: settings } = useQuery({
+    queryKey: ["account-settings", user?.id, selected],
+    queryFn: () => api.get<{ display_name: string }>("/account"),
+    enabled: !user,
+  });
   const [open, setOpen] = useState(false);
   const tooltipId = useId();
   const [showTip, setShowTip] = useState(false);
@@ -44,9 +50,13 @@ export function AccountSwitcher() {
       }
     },
   });
-  if (!accounts || accounts.length < 2) return null;
-  const current = accounts.find(a => a.id === selected) ?? own;
-  return <>
+  const current = accounts?.find(a => a.id === selected) ?? own;
+  const name = current?.name || current?.email || settings?.display_name;
+  if (!name) return null;
+  const label = <span className="truncate text-sm text-muted-foreground" title={name}>{name}</span>;
+  if (!accounts || accounts.length < 2) return <div className="flex">{label}</div>;
+  return <div className="flex min-w-0 items-center gap-1">
+    {label}
     <div className="relative shrink-0" onMouseEnter={() => setShowTip(true)} onMouseLeave={() => setShowTip(false)}>
       <button type="button" aria-label="Switch account" aria-haspopup="dialog" aria-expanded={open}
         aria-describedby={showTip && !open ? tooltipId : undefined}
@@ -57,7 +67,7 @@ export function AccountSwitcher() {
         <ArrowLeftRight className="h-4 w-4" />
       </button>
       {showTip && !open && <div id={tooltipId} role="tooltip"
-        className="absolute right-0 top-full z-50 w-max max-w-48 rounded-md bg-slate-900 px-3 py-2 text-xs text-white shadow-md dark:bg-slate-700">
+        className="absolute left-1/2 -translate-x-1/2 top-full z-50 w-max max-w-48 rounded-md bg-slate-900 px-3 py-2 text-xs text-white shadow-md dark:bg-slate-700">
         Switch account
       </div>}
     </div>
@@ -89,5 +99,5 @@ export function AccountSwitcher() {
         <ErrorBox error={leave.error} />
       </DialogContent>
     </Dialog>
-  </>;
+  </div>;
 }

@@ -91,12 +91,12 @@ def setup_items(db: Session, brand: Brand) -> list[Draft]:
     if not any(D.gsc_available(db, d.id) for d in domains):
         out.append(Draft("setup:search_console", "setup", "setup", "Connect Google Search Console",
                          "It is the only first-party source of which searches bring people to your site; most content tasks are derived from it.",
-                         ["Integrations → Google Search Console → Connect with Google", "SEO Performance → Search performance → confirm the property → Sync"],
+                         ["Connections → Google Search Console → Connect with Google", "SEO Performance → Search performance → confirm the property → Sync"],
                          impact=95, effort=1))
     if not any(D.analytics_landing_pages(db, d.id, 90) for d in domains):
         out.append(Draft("setup:analytics", "setup", "setup", "Connect Google Analytics 4",
                          "Knowing which pages bring sessions but no sign-ups shows where sales are lost.",
-                         ["Integrations → Google Analytics 4 → Connect with Google", "Actions & Results → Website analytics → set the property → Sync GA4"],
+                         ["Connections → Google Analytics 4 → Connect with Google", "Actions & Results → Website analytics → set the property → Sync GA4"],
                          impact=70, effort=1))
     if not D.competitors(db, brand.id):
         out.append(Draft("setup:competitors", "setup", "setup", "Add 3-5 competitors",
@@ -121,7 +121,7 @@ def setup_items(db: Session, brand: Brand) -> list[Draft]:
                          impact=75, effort=1, suggestions={"prompts": sugg}))
     if not list_connections_for(db, brand.id, "ai"):
         out.append(Draft("setup:ai_provider", "setup", "ai_visibility", "Connect an AI provider (OpenAI or Gemini)",
-                         "Needed to run AI visibility prompts and the AI analyst.", ["Integrations → OpenAI / Gemini → add API key"], impact=75, effort=1))
+                         "Needed to run AI visibility prompts and the AI analyst.", ["Configurations → OpenAI / Gemini → add API key"], impact=75, effort=1))
     return out
 
 
@@ -333,7 +333,7 @@ def _coverage_rules(db: Session, brand: Brand, domain) -> list[Draft]:
                          "every other decision in this plan becomes guesswork.",
                          ["Add Google Analytics 4 (or Umami/Plausible if you prefer self-hosted) to every page",
                           "Define a key event for the action that matters: signup, purchase, booking",
-                          "Connect it under Integrations so the plan can see conversions per page",
+                          "Connect it under Connections so the plan can see conversions per page",
                           "If you already have tracking that loads only after the page becomes interactive, confirm it fires and tick this off"],
                          impact=80, effort=2, suggestions={"page": (checked[0].url if checked else domain.base_url),
                                                             "detected": {"analytics_tags_found": sig.get("analytics") or []},
@@ -390,7 +390,7 @@ def _coverage_rules(db: Session, brand: Brand, domain) -> list[Draft]:
                          f"Raise the crawl limit — the audit stopped after {crawl_limit} URLs",
                          "The site is bigger than the current crawl limit, so parts of it are never audited and the plan can only "
                          "judge what it has seen.",
-                         [f"Integrations → SiteOne Crawler → raise Max URLs above {crawl_limit}",
+                         [f"Configurations → SiteOne Crawler → raise Max URLs above {crawl_limit}",
                           "Re-run the audit from SEO Performance",
                           "If the extra URLs are low-value (filters, parameters, duplicates), exclude them instead"],
                          impact=45, effort=1,
@@ -707,7 +707,7 @@ def _opportunity_rules(db: Session, brand: Brand, domain) -> list[Draft]:
                          ["Decide the one action that means 'a customer': sign-up, purchase, booking, lead form, call",
                           "Mark it as a conversion in your analytics: GA4 -> mark a key event; Umami/Plausible/Matomo -> "
                           "define a goal or custom event; or fire a server-side event on success",
-                          "Connect that analytics source under Integrations so GrowOS can read conversions",
+                          "Connect that analytics source under Connections so GrowOS can read conversions",
                           "Re-check after a few days of data"],
                          impact=85, effort=2, confidence=0.8,
                          suggestions={"sessions_28d": sessions28, "conversions_28d": conv28},

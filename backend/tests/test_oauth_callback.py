@@ -43,7 +43,7 @@ def test_oauth_cancellation_returns_to_the_account_integrations_page():
     db = MagicMock()
     db.scalar.return_value = SimpleNamespace(account_id=INITIAL_ACCOUNT)
     response = google_oauth_callback(state="test-state", error="access_denied", db=db)
-    assert response.headers["location"] == "/integrations/connections?error=access_denied"
+    assert response.headers["location"] == "/connections?error=access_denied"
     db.commit.assert_called_once()
     db.add.assert_not_called()
 

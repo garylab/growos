@@ -130,7 +130,9 @@ const APP_PAGES: { label: string; route: (step: string) => string }[] = [
       : /lighthouse|page performance|core web vitals/i.test(s) ? "/seo/page-performance" : "/seo/audit-and-pages") },
   { label: "SEO Intelligence", route: (s) => (/search console|search performance|property|sync/i.test(s) ? "/seo/search-performance"
       : /lighthouse|page performance|core web vitals/i.test(s) ? "/seo/page-performance" : "/seo/audit-and-pages") },
-  { label: "Integrations", route: () => "/integrations/configurations" },
+  { label: "Connections", route: () => "/connections" },
+  { label: "Configurations", route: () => "/configurations" },
+  { label: "Integrations", route: s => /analytics|search console|bing/i.test(s) ? "/connections" : "/configurations" },
   { label: "Competitors", route: (s) => (/change/i.test(s) ? "/competitors/page-changes" : "/competitors/competitors") },
   { label: "Settings", route: () => "/settings" },
 ];
@@ -764,7 +766,7 @@ function ContentPanel({ pid, item }: { pid: string; item: PlanItem }) {
             </Select>
           )}
           <Textarea readOnly={!canEdit} rows={2} placeholder="Anything specific to include? (optional)" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          {writers && writers.writers.length === 0 && <p className="text-xs text-amber-700 dark:text-amber-300">No AI provider configured. Add one under Integrations.</p>}
+          {writers && writers.writers.length === 0 && <p className="text-xs text-amber-700 dark:text-amber-300">No AI provider configured. Add one under Configurations.</p>}
           <Button size="sm" onClick={() => generate.mutate()} disabled={generate.isPending || !form.topic}><SparkIcon className="h-3 w-3" /> {generate.isPending ? "Writing…" : "Generate draft"}</Button>
           {generate.isSuccess && <span className="ml-2 text-xs text-muted-foreground">Writing…</span>}
           <ErrorBox error={generate.error} />
@@ -804,7 +806,7 @@ function DraftCard({ pid, draft, itemId }: { pid: string; draft: ContentDraft; i
           <Textarea readOnly={!canEdit} rows={10} className="font-mono text-xs" value={body} onChange={(e) => setBody(e.target.value)} />
           <div className="flex flex-wrap gap-1">
             <Button size="sm" variant="outline" onClick={() => copy(body)}>Copy text</Button>
-            {canEdit && <Button size="sm" variant="outline" onClick={() => save.mutate({ body })} disabled={body === draft.body}>Save edits</Button>}
+            {canEdit && <Button size="sm" variant="outline" onClick={() => save.mutate({ body })} disabled={body === draft.body}>Save</Button>}
             {a.srt && <Button size="sm" variant="outline" onClick={() => copy(a.srt)}>Copy captions (SRT)</Button>}
             {canEdit && draft.status !== "published" && <Button size="sm" variant="ghost" onClick={() => save.mutate({ status: "published" })}>Mark published</Button>}
             {canEdit && <Button size="sm" variant="ghost" onClick={() => del.mutate()}>Delete</Button>}
