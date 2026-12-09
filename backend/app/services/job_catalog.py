@@ -40,7 +40,7 @@ def build_catalog(db: Session, brand: Brand) -> list[dict[str, Any]]:
             c.provider_key == "bing_webmaster" for c in list_connections_for(db, brand.id, "search_performance"))),
         ("sync_analytics", "Website analytics (GA4)", FREE, "domain", any(d.ga4_property for d in domains)),
         ("build_growth_plan", "Rebuild growth plan", FREE, "brand", True),
-        ("measure_outcomes", "Re-measure action results", FREE, "brand", True),
+        ("measure_outcomes", "Verify tasks and measure results", FREE, "brand", True),
         ("snapshot_scorecard", "Scorecard snapshot", FREE, "brand", True),
         ("run_ai_visibility", "AI visibility sampling (LLM tokens)", PAID, "brand",
          any(c.visibility_models != [] for c in list_connections_for(db, brand.id, "ai")) and active_prompts > 0),

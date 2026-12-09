@@ -65,7 +65,7 @@ function RunRow({ run, expanded, onToggle }: { run: JobRun; expanded: boolean; o
             <Chevron aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
             <span className="min-w-0">
               <span className="block text-sm font-medium">{run.label}</span>
-              <span className="block max-w-xl truncate text-xs text-muted-foreground" title={runSummary(run)}>{runSummary(run)}</span>
+              <span className="block max-w-xl truncate text-xs text-muted-foreground" data-tooltip={runSummary(run)}>{runSummary(run)}</span>
             </span>
           </button>
         </TD>

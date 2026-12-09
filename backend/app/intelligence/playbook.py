@@ -21,8 +21,11 @@ from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
 from app.intelligence.scoring import EFFORT_FACTOR, clamp, expected_ctr, priority_score
-from app.models import (ActionRecord, AIAnswerObservation, BrandMention, CollectionJob, PageSnapshot, PlanItem, Brand,
+from app.models import (AIAnswerObservation, BrandMention, CollectionJob, PageSnapshot, PlanItem, Brand,
                         PromptDefinition, SearchObservation)
+from app.services.manual_tasks import lock_plan_writes, next_plan_seq
+from app.services.plan_tracking import complete_actions_for_item, sync_reopened_action_status
+from app.services.plan_verification import duplicate_pages, keep_verification_urls, verify_plan_completions
 from app.services.providers import list_connections_for
 
 CADENCE_DAYS = {"daily": 1, "weekly": 7, "monthly": 30}
@@ -96,13 +99,13 @@ def setup_items(db: Session, brand: Brand) -> list[Draft]:
     if not any(D.analytics_landing_pages(db, d.id, 90) for d in domains):
         out.append(Draft("setup:analytics", "setup", "setup", "Connect Google Analytics 4",
                          "Knowing which pages bring sessions but no sign-ups shows where sales are lost.",
-                         ["Connections → Google Analytics 4 → Connect with Google", "Actions & Results → Website analytics → set the property → Sync GA4"],
+                         ["Connections → Google Analytics 4 → choose your website’s GA4 property", "Jobs → sync website analytics"],
                          impact=70, effort=1))
-    if not D.competitors(db, brand.id):
+    if len(D.competitors(db, brand.id)) < 3:
         out.append(Draft("setup:competitors", "setup", "setup", "Add 3-5 competitors",
                          "Competitor names are needed to see who AI assistants and communities recommend instead of you.",
                          ["Competitors → Add competitor (name, aliases, website, pricing page URL to watch)"], impact=80, effort=1))
-    if len(D.target_keywords(db, brand.id)) < 5:
+    if len(D.target_keywords(db, brand.id)) < 10:
         sugg = []
         for d in domains:
             sugg += [q["query"] for q in D.gsc_top_queries(db, d.id, 90, 15)]
@@ -111,7 +114,7 @@ def setup_items(db: Session, brand: Brand) -> list[Draft]:
                          ["Settings → Target keywords → add the phrases customers use when they look for what you sell"],
                          impact=70, effort=1, suggestions={"keywords": list(dict.fromkeys(sugg))[:15]}))
     prompts = db.scalars(select(PromptDefinition).where(PromptDefinition.brand_id == brand.id, PromptDefinition.is_active.is_(True))).all()
-    if len(prompts) < 5:
+    if len(prompts) < 10:
         base = [k.text for k in D.target_keywords(db, brand.id)][:5] or [brand.name]
         sugg = [f"What is the best tool for {k}?" for k in base[:3]] + [f"{brand.brand_name} alternatives", f"Is {brand.brand_name} worth it?",
                                                                        f"How do I {base[0]}?" if base else f"How do I get started with {brand.brand_name}?"]
@@ -121,7 +124,7 @@ def setup_items(db: Session, brand: Brand) -> list[Draft]:
                          impact=75, effort=1, suggestions={"prompts": sugg}))
     if not list_connections_for(db, brand.id, "ai"):
         out.append(Draft("setup:ai_provider", "setup", "ai_visibility", "Connect an AI provider (OpenAI or Gemini)",
-                         "Needed to run AI visibility prompts and the AI analyst.", ["Configurations → OpenAI / Gemini → add API key"], impact=75, effort=1))
+                         "Needed to run AI visibility prompts and the AI analyst.", ["Providers → OpenAI / Gemini → add API key"], impact=75, effort=1))
     return out
 
 
@@ -192,9 +195,14 @@ def fix_items(db: Session, brand: Brand) -> list[Draft]:
             if not rule:
                 continue
             n = len({f.url for f in fs if f.url}) or len(fs)
+            verification_urls = list(dict.fromkeys(f.url for f in fs if f.url))
+            verification_count = n
+            if code in ("duplicate_title", "duplicate_description"):
+                verification_urls, verification_count = duplicate_pages(db, run.id, code, fs)
             out.append(Draft(f"fix:{domain.id}:{code}", "fix", rule.get("category", "website"), rule["title"].format(n=n), rule["why"], rule["steps"],
                              impact=min(100, rule["impact"] + min(15, n // 5)), effort=rule["effort"],
-                             suggestions={"pages": _pages_for(fs), "count": n},
+                             suggestions={"pages": _pages_for(fs), "count": n,
+                                          "verification_urls": verification_urls, "verification_count": verification_count},
                              evidence=[{"table": "audit_findings", "record_ids": [str(f.id) for f in fs[:50]], "summary": f"{len(fs)} finding(s) in crawl {str(run.id)[:8]}"}],
                              source=f"crawl:{code}"))
         # Conversion & brand signals on the home page
@@ -228,12 +236,12 @@ def fix_items(db: Session, brand: Brand) -> list[Draft]:
                                  ["Add LinkedIn, X, YouTube (and others you use) to the footer and to Organization sameAs"], impact=30, effort=1,
                                  suggestions={"page": home.url}, source="signal:social"))
         # Lighthouse
-        slow = [o for o in D.latest_performance(db, domain.id) if o.measurement_type == "lab" and (o.scores.get("performance") or 100) < 50]
+        slow = [o for o in D.latest_performance(db, domain.id) if o.measurement_type == "lab" and o.scores.get("performance") is not None and o.scores["performance"] < 50]
         if slow:
             out.append(Draft(f"fix:{domain.id}:lighthouse", "fix", "website", f"Improve Lighthouse performance on {len(slow)} key page(s)",
                              "Core Web Vitals are a ranking factor and slow pages lose visitors before they see the offer.",
                              ["Start with the top failing audits per page (images, render-blocking JS, server time)", "Re-run Lighthouse to confirm"],
-                             impact=60, effort=3, suggestions={"pages": [{"url": o.url, "score": o.scores.get("performance"), "audits": [a.get("title") for a in (o.audits or [])[:4]]} for o in slow]},
+                             impact=60, effort=3, suggestions={"pages": [{"url": o.url, "strategy": o.strategy, "score": o.scores.get("performance"), "audits": [a.get("title") for a in (o.audits or [])[:4]]} for o in slow]},
                              source="lighthouse"))
         # Search Console: low CTR + striking distance
         if D.gsc_available(db, domain.id):
@@ -264,7 +272,7 @@ def fix_items(db: Session, brand: Brand) -> list[Draft]:
         if absent:
             seen = {}
             for r in absent:
-                seen.setdefault(r["prompt_id"], {"prompt": r["prompt"], "intent": r["intent"], "providers": [], "competitors": {}})
+                seen.setdefault(r["prompt_id"], {"prompt_id": r["prompt_id"], "prompt": r["prompt"], "intent": r["intent"], "providers": [], "competitors": {}})
                 seen[r["prompt_id"]]["providers"].append(r["provider"])
                 for n, v in r["competitors"].items():
                     seen[r["prompt_id"]]["competitors"][n] = max(seen[r["prompt_id"]]["competitors"].get(n, 0), v["rate"])
@@ -390,7 +398,7 @@ def _coverage_rules(db: Session, brand: Brand, domain) -> list[Draft]:
                          f"Raise the crawl limit — the audit stopped after {crawl_limit} URLs",
                          "The site is bigger than the current crawl limit, so parts of it are never audited and the plan can only "
                          "judge what it has seen.",
-                         [f"Configurations → SiteOne Crawler → raise Max URLs above {crawl_limit}",
+                         [f"Providers → SiteOne Crawler → raise Max URLs above {crawl_limit}",
                           "Re-run the audit from SEO Performance",
                           "If the extra URLs are low-value (filters, parameters, duplicates), exclude them instead"],
                          impact=45, effort=1,
@@ -636,7 +644,7 @@ def _opportunity_rules(db: Session, brand: Brand, domain) -> list[Draft]:
                               "Get accurate listings on the sites already being cited",
                               "Re-run AI visibility in four to six weeks"],
                              impact=clamp(40 + 8 * len(weak), 30, 80), effort=3, confidence=0.6,
-                             suggestions={"prompts": [{"prompt": r["prompt"], "provider": r["provider"],
+                             suggestions={"prompts": [{"prompt_id": r["prompt_id"], "prompt": r["prompt"], "provider": r["provider"],
                                                         "own_cited": r["own_domain_cited_rate"],
                                                         "cited_instead": r["top_cited_domains"][:5]} for r in weak[:10]],
                                           "most_cited_domains": sorted(domains_cited.items(), key=lambda kv: -kv[1])[:10]},
@@ -1032,32 +1040,12 @@ def build_drafts(db: Session, brand: Brand) -> list[Draft]:
     return setup_items(db, brand) + business_items(db, brand) + strategy_items(db, brand) + fix_items(db, brand) + routine_items(db, brand)
 
 
-def complete_actions_for_item(db: Session, item: PlanItem, now: datetime | None = None) -> int:
-    """Close any open action tracking a plan item once that item is resolved/done.
-
-    Actions are the user's work record for an item. When the item is verified fixed (or marked done) the action is
-    done too, so without this it lingers as 'in progress' forever and its outcome never gets an anchor to measure
-    against. Returns how many actions were completed.
-    """
-    now = now or datetime.now(UTC)
-    acts = db.scalars(select(ActionRecord).where(ActionRecord.plan_item_id == item.id,
-                                                 ActionRecord.status.in_(("planned", "in_progress")))).all()
-    for a in acts:
-        a.status = "done"
-        a.completed_at = a.completed_at or now
-    return len(acts)
-
-
-def _next_seq(db: Session, brand_id: uuid.UUID) -> int:
-    """Next per-brand display number. Monotonic and never reused, so a task's NO is stable for the brand's life."""
-    return (db.scalar(select(func.max(PlanItem.seq)).where(PlanItem.brand_id == brand_id)) or 0) + 1
-
-
 def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
     drafts = build_drafts(db, brand)
     now = datetime.now(UTC)
-    existing = {p.key: p for p in db.scalars(select(PlanItem).where(PlanItem.brand_id == brand.id)).all()}
-    next_seq = _next_seq(db, brand.id)
+    lock_plan_writes(db, brand.id)
+    next_seq = next_plan_seq(db, brand.id)
+    existing = {p.key: p for p in db.scalars(select(PlanItem).where(PlanItem.brand_id == brand.id).with_for_update()).all()}
     created = updated = resolved = 0
     seen_keys = set()
     for d in drafts:
@@ -1083,21 +1071,19 @@ def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
             if abs((item.priority or 0) - prio) >= 0.05:
                 item.history = [*(item.history or []), {"at": now.isoformat(), "event": "rescored",
                                                         "from": item.priority, "to": prio}][-50:]
-            item.title, item.why, item.steps, item.suggestions, item.evidence = d.title, d.why, d.steps, d.suggestions, d.evidence
+            suggestions = d.suggestions if item.resolved_at else keep_verification_urls(db, item, d.suggestions)
+            item.title, item.why, item.steps, item.suggestions, item.evidence = d.title, d.why, d.steps, suggestions, d.evidence
             item.impact, item.confidence, item.effort = d.impact, d.confidence, d.effort
             item.priority, item.score_breakdown, item.category, item.last_seen_at = prio, breakdown, d.category, now
             item.target_urls, item.target_keywords = d.target_urls[:50], d.target_keywords[:50]
             if item.section in ("fix", "setup", "business") and item.status == "done" and item.resolved_at is not None:
-                item.status, item.resolved_at = "todo", None  # it came back
+                item.resolved_at = None
+                if not item.last_done_at:   # the finding returned; keep any separate human completion
+                    item.status = "todo"
+                    sync_reopened_action_status(db, item)
             updated += 1
-    # fix/setup items no longer produced by the data → verified resolved
-    for key, item in existing.items():
-        if (key not in seen_keys and item.section in ("fix", "setup", "business") and item.origin != "ai"
-                and item.status in ("todo", "in_progress", "done") and item.resolved_at is None):
-            item.status, item.resolved_at = "done", now
-            item.history = [*(item.history or []), {"at": now.isoformat(), "event": "auto_resolved"}][-50:]
-            complete_actions_for_item(db, item, now)
-            resolved += 1
+    resolved = verify_plan_completions(db, brand.id, (item for key, item in existing.items()
+                                                      if key not in seen_keys and item.section in ("setup", "fix", "business")), now)
     db.commit()
     return {"created": created, "updated": updated, "auto_resolved": resolved, "total": len(drafts)}
 
@@ -1107,9 +1093,10 @@ def sync_one(db: Session, brand_id: uuid.UUID, draft: Draft) -> PlanItem:
     now = datetime.now(UTC)
     prio, breakdown = priority_score(draft.impact, draft.confidence, draft.effort)
     breakdown["source"] = draft.source
-    item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.key == draft.key[:300]))
+    lock_plan_writes(db, brand_id)
+    item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.key == draft.key[:300]).with_for_update())
     if item is None:
-        item = PlanItem(brand_id=brand_id, key=draft.key[:300], seq=_next_seq(db, brand_id), section=draft.section, cadence=draft.cadence,
+        item = PlanItem(brand_id=brand_id, key=draft.key[:300], seq=next_plan_seq(db, brand_id), section=draft.section, cadence=draft.cadence,
                         category=draft.category, title=draft.title, why=draft.why, steps=draft.steps,
                         suggestions=draft.suggestions, evidence=draft.evidence, impact=draft.impact,
                         confidence=draft.confidence, effort=draft.effort, priority=prio, score_breakdown=breakdown,
@@ -1173,5 +1160,6 @@ def plan_summary(db: Session, brand_id: uuid.UUID) -> dict[str, Any]:
             "fix_open": sum(1 for i in open_fix if i.section == "fix"),
             "strategy_open": sum(1 for i in items if i.section == "strategy" and i.status in ("todo", "in_progress")),
             "routines_total": sum(1 for i in items if i.section == "routine" and i.status != "skipped"), "routines_due": len(due),
-            "done_total": sum(1 for i in items if i.status == "done") + sum(len(i.completions or []) for i in items),
+            "done_total": sum(1 for i in items if i.status == "done" and i.section != "routine")
+                          + sum(len(i.completions or []) for i in items if i.section == "routine"),
             "last_generated_at": last_job.finished_at if last_job else None, "total": len(items)}

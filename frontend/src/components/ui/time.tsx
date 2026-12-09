@@ -23,5 +23,5 @@ export function TimeAgo({ value, fallback = "—", className }: { value: string 
   useEffect(() => subscribe(tick), []);
   const d = parseUtc(value);
   if (!d) return <>{fallback}</>;
-  return <time dateTime={d.toISOString()} title={fmtAbsolute(value)} className={className}>{fmtRelative(value)}</time>;
+  return <time dateTime={d.toISOString()} data-tooltip={fmtAbsolute(value)} className={className}>{fmtRelative(value)}</time>;
 }

@@ -50,7 +50,13 @@ def overview(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
     opp_counts = dict(db.execute(select(PlanItem.status, func.count()).where(PlanItem.brand_id == brand.id).group_by(PlanItem.status)).all())
     actions = db.scalars(select(ActionRecord).where(ActionRecord.brand_id == brand.id).order_by(desc(ActionRecord.updated_at)).limit(5)).all()
     action_counts = dict(db.execute(select(ActionRecord.status, func.count()).where(ActionRecord.brand_id == brand.id).group_by(ActionRecord.status)).all())
-    outcomes = db.scalars(select(OutcomeMeasurement).where(OutcomeMeasurement.brand_id == brand.id).order_by(desc(OutcomeMeasurement.measured_at)).limit(10)).all()
+    outcomes = db.execute(
+        select(OutcomeMeasurement, PlanItem.id, PlanItem.title).select_from(OutcomeMeasurement)
+        .join(ActionRecord, ActionRecord.id == OutcomeMeasurement.action_id)
+        .join(PlanItem, PlanItem.id == ActionRecord.plan_item_id)
+        .where(OutcomeMeasurement.brand_id == brand.id, ActionRecord.brand_id == brand.id, PlanItem.brand_id == brand.id)
+        .order_by(desc(OutcomeMeasurement.measured_at)).limit(10)
+    ).all()
     # --- Integrations / jobs
     conns = [c for c in db.scalars(select(ProviderConnection)).all() if c.brand_id in (None, brand.id)]
     ai_conns = list_connections_for(db, brand.id, "ai")
@@ -64,7 +70,8 @@ def overview(brand: Brand = Depends(get_brand), db: Session = Depends(get_db)):
                                                            "recommended_action": (o.steps or [""])[0], "status": o.status} for o in opps]},
         "actions": {"counts": action_counts, "recent": [{"id": str(a.id), "title": a.title, "status": a.status, "updated_at": a.updated_at} for a in actions],
                     "outcomes": [{"action_id": str(o.action_id), "metric_key": o.metric_key, "baseline_value": o.baseline_value, "current_value": o.current_value,
-                                  "delta_pct": o.delta_pct, "measured_at": o.measured_at} for o in outcomes]},
+                                  "delta_pct": o.delta_pct, "measured_at": o.measured_at, "plan_item_id": str(item_id),
+                                  "title": title} for o, item_id, title in outcomes]},
         "integrations": {"configured": [{"provider_key": c.provider_key, "status": c.status, "category": c.category} for c in conns],
                          "ai_providers": [c.provider_key for c in ai_conns],
                          "search_console": any(c.provider_key == "google_search_console" and c.status == "healthy" for c in conns)},

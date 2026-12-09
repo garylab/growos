@@ -41,7 +41,7 @@ function JobPicker({ pid, runDisabled, jobsRunning, onDone }: { pid: string; run
         : isError ? <div role="alert" className="py-8 text-center text-sm"><p>Could not load available jobs.</p><Button className="mt-3" variant="outline" onClick={() => refetch()}>Try again</Button></div>
         : items.length ? <JobWorkflow items={items} checked={checked} disabled={run.isPending}
           onChange={(task, value) => setChoices((current) => ({ ...current, [task]: value }))} />
-        : <p className="py-12 text-center text-sm text-muted-foreground">No runnable jobs. Add a website or set up providers in Connections or Configurations.</p>}
+        : <p className="py-12 text-center text-sm text-muted-foreground">No runnable jobs. Add a website or set up providers in Connections or Providers.</p>}
     </div>
     <hr className="my-4 shrink-0 border-t" />
     {run.isError && <p role="alert" className="mt-3 shrink-0 text-sm text-destructive">Could not start jobs. {run.error.message}</p>}
@@ -75,9 +75,15 @@ export function RunJobsButton() {
   const [open, setOpen] = useState(false);
   const activity = useWorkerActivity(canEdit);
   const activeCount = activity.data?.active ?? 0;
+  const label = activeCount > 0 ? `Running (${activeCount})` : "Run";
   if (!canEdit) return null;
   return <Dialog open={open} onOpenChange={(nextOpen) => { setOpen(nextOpen); if (nextOpen) void activity.refetch(); }}>
-    <DialogTrigger asChild><Button size="sm" className="w-full" aria-live="polite"><Play aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{activeCount > 0 ? `Running (${activeCount})` : "Run"}</Button></DialogTrigger>
+    <DialogTrigger asChild>
+      <Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label={label} aria-live="polite"
+        data-tooltip={activeCount > 0 ? label : "Run jobs"}>
+        {activeCount > 0 ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Play aria-hidden="true" className="h-4 w-4" />}
+      </Button>
+    </DialogTrigger>
     <DialogContent className="flex w-[calc(100%-1.5rem)] max-w-6xl flex-col overflow-hidden p-4 sm:p-6" bodyClassName="mt-0 flex min-h-0 flex-col" title="Run jobs"
       description="Select jobs to run." inlineDescription>
       {open && <JobPicker pid={pid} jobsRunning={activeCount > 0} runDisabled={activeCount > 0 || activity.isPending || activity.isError} onDone={() => setOpen(false)} />}

@@ -27,7 +27,7 @@ class ActionRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "action_records"
 
     brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
-    plan_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("plan_items.id", ondelete="SET NULL"), index=True)
+    plan_item_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("plan_items.id", ondelete="SET NULL"), index=True, unique=True)
     # The plan item's stable key, stored alongside the id so the link survives plan regeneration: the playbook
     # upserts plan items by key, but a key change gives a new row (and SET NULL orphans plan_item_id). The key lets
     # us re-resolve the current plan item. See app/api/routes/actions.py:_plan_items_for.

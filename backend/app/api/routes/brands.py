@@ -46,7 +46,7 @@ def create_brand(body: BrandIn, db: Session = Depends(get_db), principal: Princi
     if not principal.is_admin:
         raise HTTPException(403, "An account administrator can add brands")
     if {ANALYST_KEY, OVERRIDES_KEY}.intersection(body.settings):
-        raise HTTPException(400, "Manage provider settings under Configurations.")
+        raise HTTPException(400, "Manage provider settings under Providers.")
     slug = slugify(body.name)
     if db.scalar(select(Brand).where(Brand.slug == slug)):
         slug = f"{slug}-{uuid.uuid4().hex[:6]}"
@@ -108,7 +108,7 @@ def update_brand(body: BrandUpdate, brand: Brand = Depends(get_admin_brand), db:
         for key in (ANALYST_KEY, OVERRIDES_KEY):
             existing = (brand.settings or {}).get(key)
             if key in body.settings and body.settings[key] != existing:
-                raise HTTPException(400, "Manage provider settings under Configurations.")
+                raise HTTPException(400, "Manage provider settings under Providers.")
             if existing is not None:
                 body.settings[key] = existing
     if body.website_url is not None:

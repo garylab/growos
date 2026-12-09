@@ -164,7 +164,8 @@ test("running count updates and blocks starting jobs until all active jobs finis
   const submitted = await mockApp(page, activity);
   const trigger = page.getByRole("button", { name: "Running (2)", exact: true });
   await expect(trigger).toBeVisible();
-  await expect(trigger).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(trigger).toHaveText("");
+  await expect(trigger).toHaveAttribute("data-tooltip", "Running (2)");
   await expect(trigger.locator("svg")).toHaveCount(1);
   await expect(page.getByRole("status", { name: "Worker status" })).toHaveCount(0);
   const run = page.getByRole("dialog").getByRole("button", { name: "Running...", exact: true });

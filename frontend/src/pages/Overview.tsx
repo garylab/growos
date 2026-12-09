@@ -1,3 +1,4 @@
+import { LandingPageAnalytics } from "@/components/LandingPageAnalytics";
 import { SearchChanges } from "@/components/SearchChanges";
 import { TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
@@ -61,7 +62,7 @@ interface OverviewData {
   geo: { current: GeoSummary | null; previous: GeoSummary | null; runs_history: GeoSummary[]; ai_traffic?: { available: boolean; sessions: number; previous_sessions: number; share_of_sessions: number; by_assistant: { assistant: string; sessions: number }[] } };
   brand_monitoring: { mentions: Record<string, number>; total: number; with_intent: number };
   opportunities: { counts: Record<string, number>; top: { id: string; title: string; module: string; priority_score: number; impact_score: number; confidence: number; effort: number; recommended_action: string; status: string }[] };
-  actions: { counts: Record<string, number>; recent: { id: string; title: string; status: string; updated_at: string }[]; outcomes: { action_id: string; metric_key: string; baseline_value: number | null; current_value: number | null; delta_pct: number | null; measured_at: string }[] };
+  actions: { counts: Record<string, number>; recent: { id: string; title: string; status: string; updated_at: string }[]; outcomes: { action_id: string; plan_item_id: string; title: string; metric_key: string; baseline_value: number | null; current_value: number | null; delta_pct: number | null; measured_at: string }[] };
 }
 interface AnalyticsTotals { sessions: number; page_views: number; pages_per_session: number; conversions: number; conversion_rate: number; avg_engagement_seconds: number; engagement_rate: number }
 interface GeoSummary { run_id: string | null; observed_at: string | null; samples: number; prompts?: number; providers: string[]; brand_mention_rate: number | null; own_domain_cited_rate: number | null; competitors: Record<string, number> }
@@ -90,7 +91,7 @@ export function Overview() {
       {nothingConfigured && (
         <div className="mb-6">
           <EmptyState title="No data collected yet">
-            Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>, then connect providers under <Link className="text-primary underline" to="/configurations">Configurations</Link>.
+            Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>, then connect providers under <Link className="text-primary underline" to="/providers">Providers</Link>.
           </EmptyState>
         </div>
       )}
@@ -138,6 +139,7 @@ export function Overview() {
           {(primary.analytics.daily?.length ?? 0) > 1 && <VisitorsChart daily={primary.analytics.daily!} />}
         </>
       )}
+      {primary && <LandingPageAnalytics pid={pid} />}
       <SectionHeading info="Sampled by querying AI assistants via their provider APIs and inspecting the answers.">GEO AI visibility</SectionHeading>
       <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {geo ? (
@@ -181,7 +183,7 @@ export function Overview() {
               <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3">
                 {comps.map(([n, r]) => (
                   <div key={n} className="min-w-0 flex items-center gap-2 text-sm">
-                    <span className="w-32 shrink-0 truncate" title={n}>{n}</span>
+                    <span className="w-32 shrink-0 truncate" data-tooltip={n}>{n}</span>
                     <div className="min-w-0 flex-1 h-2 rounded bg-slate-100 dark:bg-slate-800"><div className="h-2 rounded bg-amber-400" style={{ width: `${r * 100}%` }} /></div>
                     <span className="w-12 shrink-0 text-right tabular-nums">{fmtPct(r, 0)}</span>
                     {data.geo.previous && data.geo.previous.competitors[n] != null && r - data.geo.previous.competitors[n] >= 0.1 && <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-amber-700 dark:text-amber-300"><TrendingUp className="h-3 w-3" /> gaining</span>}
@@ -205,7 +207,7 @@ export function Overview() {
                 {data.opportunities.top.map((o) => (
                   <li key={o.id} className="flex items-baseline gap-3 leading-tight">
                     <span className="w-12 shrink-0 text-right text-lg font-semibold tabular-nums text-primary">{o.priority_score.toFixed(0)}</span>
-                    <Link to="/plan" className="min-w-0 hover:underline">{o.title}</Link>
+                    <Link to={`/plan/${o.id}`} className="min-w-0 hover:underline">{o.title}</Link>
                   </li>
                 ))}
               </ol>
@@ -226,12 +228,11 @@ export function Overview() {
             </CardContent>
           </Card>
           <Card>
-            <CardHeader><CardTitle>Are actions producing results?</CardTitle></CardHeader>
+            <CardHeader><CardTitle>Recently measured tasks</CardTitle></CardHeader>
             <CardContent className="text-sm space-y-2">
-              {data.actions.outcomes.length ? data.actions.outcomes.slice(0, 5).map((o, i) => (
-                <div key={i} className="flex justify-between"><span className="text-muted-foreground">{o.metric_key}</span><span className={o.delta_pct != null && o.delta_pct > 0 ? "text-emerald-600" : "text-red-600"}>{o.delta_pct != null ? `${o.delta_pct > 0 ? "+" : ""}${o.delta_pct.toFixed(1)}%` : "—"}</span></div>
-              )) : <p className="text-muted-foreground">No measured outcomes yet.</p>}
-              <div className="text-xs text-muted-foreground pt-1">{Object.entries(data.actions.counts).map(([k, v]) => `${v} ${k}`).join(" · ") || "No actions"}</div>
+              {data.actions.outcomes.length ? Array.from(new Map(data.actions.outcomes.map(o => [o.plan_item_id, o])).values()).slice(0, 5).map(o => (
+                <Link key={o.plan_item_id} className="block text-primary hover:underline" to={`/plan/${o.plan_item_id}`}>{o.title}</Link>
+              )) : <p className="text-muted-foreground">Measured tasks will appear here.</p>}
             </CardContent>
           </Card>
         </div>

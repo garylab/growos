@@ -53,7 +53,7 @@ export function AccountSwitcher() {
   const current = accounts?.find(a => a.id === selected) ?? own;
   const name = current?.name || current?.email || settings?.display_name;
   if (!name) return null;
-  const label = <span className="truncate text-sm text-muted-foreground" title={name}>{name}</span>;
+  const label = <span className="truncate text-sm text-muted-foreground" data-tooltip={name}>{name}</span>;
   if (!accounts || accounts.length < 2) return <div className="flex">{label}</div>;
   return <div className="flex min-w-0 items-center gap-1">
     {label}

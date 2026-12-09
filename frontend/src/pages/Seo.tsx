@@ -247,7 +247,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
                         <span className={cn("min-w-0 flex-1 truncate", info.severity === "critical" && "text-red-700 dark:text-red-300")}>{code.replace(/^site_/, "").replace(/_/g, " ")}</span>
                         <b className="tabular-nums">{info.count}</b>
                       </label>
-                      {insp && <button type="button" className="text-xs text-primary hover:underline" title={`Show which pages and where: ${insp.label}`} onClick={() => setInspecting({ code, label: insp.label })}>explain</button>}
+                      {insp && <button type="button" className="text-xs text-primary hover:underline" data-tooltip={`Show which pages and where: ${insp.label}`} onClick={() => setInspecting({ code, label: insp.label })}>explain</button>}
                     </div>
                   );
                 })}
@@ -286,7 +286,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
               <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "status_code", direction: pageSort.key === "status_code" && pageSort.direction === "asc" ? "desc" : "asc" })}>Status {pageSort.key === "status_code" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
               <TH>Time</TH>
             </TR></THead>
-            <TBody>{pagedPages.items.map((p) => <TR key={p.id}><TD><SelectRow row={p} /></TD><TD className="tabular-nums font-medium">{p.seo_score ?? "—"}</TD><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.url} target="_blank" rel="noreferrer">{p.path}</a>{p.robots_index === false && <Badge variant="muted" className="ml-1">noindex</Badge>}</TD><TD className="text-xs">{p.findings > 0 ? <button className="font-medium text-primary hover:underline" onClick={() => setIssuePage(p)}>{p.findings}</button> : 0}</TD><TD className="max-w-xs truncate text-xs" title={p.title ?? ""}>{p.title ?? <span className="text-red-600">missing</span>}</TD><TD className="max-w-xs truncate text-xs" title={p.meta_description ?? ""}>{p.meta_description ?? <span className="text-amber-600">missing</span>}</TD><TD className="max-w-[10rem] truncate text-xs">{p.h1 ?? <span className="text-amber-600">missing</span>}</TD><TD className="text-xs">{p.status_code}</TD><TD className="text-xs tabular-nums">{p.response_time_ms} ms</TD></TR>)}</TBody>
+            <TBody>{pagedPages.items.map((p) => <TR key={p.id}><TD><SelectRow row={p} /></TD><TD className="tabular-nums font-medium">{p.seo_score ?? "—"}</TD><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.url} target="_blank" rel="noreferrer">{p.path}</a>{p.robots_index === false && <Badge variant="muted" className="ml-1">noindex</Badge>}</TD><TD className="text-xs">{p.findings > 0 ? <button className="font-medium text-primary hover:underline" onClick={() => setIssuePage(p)}>{p.findings}</button> : 0}</TD><TD className="max-w-xs truncate text-xs" data-tooltip={p.title ?? ""}>{p.title ?? <span className="text-red-600">missing</span>}</TD><TD className="max-w-xs truncate text-xs" data-tooltip={p.meta_description ?? ""}>{p.meta_description ?? <span className="text-amber-600">missing</span>}</TD><TD className="max-w-[10rem] truncate text-xs">{p.h1 ?? <span className="text-amber-600">missing</span>}</TD><TD className="text-xs">{p.status_code}</TD><TD className="text-xs tabular-nums">{p.response_time_ms} ms</TD></TR>)}</TBody>
           </Table>
           <Pagination state={pagedPages} label="pages" />
       </div></RowSelection>}
@@ -590,7 +590,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
       <EmptyState title="No backlink data yet">
         {data?.connected_provider
           ? <>Connected to <b>{data.connected_provider}</b>. Use <b>Run</b> in the sidebar to fetch referring domains.</>
-          : <>Connect a provider under <Link className="text-primary underline" to="/configurations">Configurations</Link> (DataForSEO, Ahrefs or Semrush), then sync.</>}
+          : <>Connect a provider under <Link className="text-primary underline" to="/providers">Providers</Link> (DataForSEO, Ahrefs or Semrush), then sync.</>}
       </EmptyState>
     );
   }
@@ -641,7 +641,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
                   {d.is_new && <Badge variant="success" className="ml-1">new</Badge>}
                 </TD>
                 <TD className="text-right tabular-nums">
-                  <Link className="text-primary hover:underline" to={`/seo/backlinks/links?q=${encodeURIComponent(d.referring_domain)}`} title={`Show backlinks from ${d.referring_domain}`}>{fmtInt(d.backlinks)}</Link>
+                  <Link className="text-primary hover:underline" to={`/seo/backlinks/links?q=${encodeURIComponent(d.referring_domain)}`} data-tooltip={`Show backlinks from ${d.referring_domain}`}>{fmtInt(d.backlinks)}</Link>
                 </TD>
                 <TD className="text-right tabular-nums">{d.dofollow ? fmtInt(d.dofollow) : <span className="text-muted-foreground">—</span>}</TD>
                 <TD className="text-right tabular-nums">{d.domain_rating != null ? fmtNum(d.domain_rating, 0) : <span className="text-muted-foreground">—</span>}</TD>
@@ -711,15 +711,15 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
           <TR key={`${l.url_from}|${l.anchor}|${i}`} className="align-top"><TD><SelectRow row={l} /></TD>
             <TD className="max-w-sm">
               <div className="text-xs font-medium">{l.referring_domain}</div>
-              {l.page_title && <div className="truncate text-xs text-muted-foreground" title={l.page_title}>{l.page_title}</div>}
-              <a className="block truncate text-xs text-primary hover:underline" href={l.url_from} target="_blank" rel="noreferrer" title={l.url_from}>{l.url_from}</a>
+              {l.page_title && <div className="truncate text-xs text-muted-foreground" data-tooltip={l.page_title}>{l.page_title}</div>}
+              <a className="block truncate text-xs text-primary hover:underline" href={l.url_from} target="_blank" rel="noreferrer" data-tooltip={l.url_from}>{l.url_from}</a>
             </TD>
             <TD className="max-w-xs text-xs">
-              {l.anchor ? <span title={l.anchor}>“{l.anchor}”</span> : <span className="italic text-muted-foreground">no anchor text (image or empty)</span>}
+              {l.anchor ? <span data-tooltip={l.anchor}>“{l.anchor}”</span> : <span className="italic text-muted-foreground">no anchor text (image or empty)</span>}
             </TD>
             <TD className="max-w-[12rem] text-xs">
               <span className="text-muted-foreground">→ </span>
-              <a className="text-primary hover:underline" href={l.url_to} target="_blank" rel="noreferrer" title={l.url_to}>{l.url_to.replace(/^https?:\/\/[^/]+/, "") || "/"}</a>
+              <a className="text-primary hover:underline" href={l.url_to} target="_blank" rel="noreferrer" data-tooltip={l.url_to}>{l.url_to.replace(/^https?:\/\/[^/]+/, "") || "/"}</a>
             </TD>
             <TD className="text-xs">{l.dofollow ? <Badge variant="success">dofollow</Badge> : <Badge variant="muted">nofollow</Badge>}</TD>
             <TD className="text-right tabular-nums text-xs">{l.domain_rating != null ? fmtNum(l.domain_rating, 0) : "—"}</TD>
@@ -774,7 +774,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
     return <EmptyState title="No rank checks yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Check rankings” — one SERP call per keyword, capped at 50 per run.</>
-        : <>Connect a provider under <Link className="text-primary underline" to="/configurations">Configurations → Keyword & SERP data</Link>, then check rankings.</>}
+        : <>Connect a provider under <Link className="text-primary underline" to="/providers">Providers → Keyword & SERP data</Link>, then check rankings.</>}
     </EmptyState>;
   }
   const t = data.totals!;
@@ -815,7 +815,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
                    : k.change ? <span className={k.change > 0 ? "text-emerald-600" : "text-red-600"}>{k.change > 0 ? `▲ ${k.change}` : `▼ ${Math.abs(k.change)}`}</span>
                    : <span className="text-muted-foreground">—</span>}
                 </TD>
-                <TD className="max-w-xs">{k.url ? <a className="block truncate text-xs text-primary hover:underline" href={k.url} target="_blank" rel="noreferrer" title={k.url}>{k.url.replace(/^https?:\/\/[^/]+/, "") || "/"}</a> : <span className="text-xs text-muted-foreground">—</span>}</TD>
+                <TD className="max-w-xs">{k.url ? <a className="block truncate text-xs text-primary hover:underline" href={k.url} target="_blank" rel="noreferrer" data-tooltip={k.url}>{k.url.replace(/^https?:\/\/[^/]+/, "") || "/"}</a> : <span className="text-xs text-muted-foreground">—</span>}</TD>
                 <TD className="text-xs text-muted-foreground">{k.serp_features.length ? k.serp_features.map((f) => f.replace(/_/g, " ")).join(", ") : "—"}</TD>
               </TR>))}
             </TBody>

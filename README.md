@@ -46,7 +46,7 @@ useful, accessible content and normal SEO practices, without promising AI citati
 | Brand scorecard | Three 0–100 indices — Brand Influence 品牌影响力, Brand Competitiveness 品牌竞争力, Monetization Readiness 变现能力 — plus an annualised revenue model and indicative valuation range. Every component shows its raw value, source and formula; an index with less than half its data is withheld rather than guessed | All collected data |
 | Autonomy | New brands seed daily/weekly schedules and crawl on first domain, so collection runs without anyone remembering to click. Weekly digest and failure alerts push to members (in-app always, email when SMTP is set) | APScheduler + SMTP |
 | Team | Accounts, per-brand membership (owner/editor/viewer) and checklist assignment | — |
-| Actions & Results | Optimization actions, before/after outcome measurement from Search Console, analytics and AI visibility, first-party website analytics (sessions, conversions, revenue per landing page) | Google Analytics 4 Data API, CSV import |
+| Growth Plan | Add tasks, see which results GrowOS can verify automatically, and record results for manual tasks. Landing page analytics and CSV import are available in Overview. | Search Console, Google Analytics 4, CSV import |
 
 Everything collected keeps its provenance: provider, model/version, locale, request config, timestamp, raw artifact on disk,
 normalized record and measurement type (first-party / observed / lab / field / estimated).
@@ -101,7 +101,7 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
    * OpenAI and/or Gemini (AI visibility + AI analyst). Tick *Use this connection for the AI analyst* on one of them.
    * Google Search Console and Google Analytics 4: click **Connect New** (one-time prerequisite: a Google OAuth
      client in `.env`, see below). GrowOS auto-fills the Search Console property and GA4 property for your websites when
-     they can be matched; otherwise set them under SEO → Search performance / Actions & Results → Website analytics.
+     they can be matched. Choose the properties under **Connections** if needed.
    * Recommended: `GOOGLE_API_KEY` in `.env` for PageSpeed Insights / CrUX (the keyless PageSpeed quota is shared and frequently exhausted → HTTP 429). Optional: Perplexity, OpenRouter, RSS feeds.
    * Backlinks: connect **Apify → Semrush Backlinks**, paste an Apify API token (paid Apify plan), keep
      `worldwide`, 80 links, 60 domains and the $1/run cap initially. The token can instead be supplied once as
@@ -111,10 +111,9 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
 4. **AI Search Visibility** → add prompts (intent, topic, locale, samples per run) → *Run all active prompts*.
 5. **Competitors** → add competitors (names, aliases, website, pricing URLs to watch) → *Check watched pages now*.
 6. **Brand Intelligence** → *Collect mentions now*.
-7. **Growth Opportunities** → *Generate (rules)*, then *Run AI analyst*.
-8. **Growth Plan** → *Refresh plan*, then work top-down. Tick items off; routines log each time you do them. Use *Track the result* on an item to start measuring whether it worked.
-9. **Results** → the actions you are tracking; *Measure outcomes* after a few weeks.
-10. **Settings** → add recurring schedules (Search Console daily, crawl weekly, AI visibility weekly, mentions daily).
+7. **Growth Plan** → open a task to see its result mode. The scheduler verifies supported fixes from collected evidence. Tasks with target pages or keywords can also show before-and-after metrics once their completion date is known. For manual tasks, mark the work done and record a result note. Filter **Website code fixes** to export matching tasks as CSV.
+8. **Overview** → open *Landing page analytics* to review or import website analytics.
+9. **Settings** → add recurring schedules (Search Console daily, crawl weekly, AI visibility weekly, mentions daily).
 
 ## Verify the deployment
 

@@ -32,7 +32,7 @@ export function ProviderLabel({ id, name, brand, fullName }: { id: string; name:
   const file = dashboard ? `dashboard-icons/${dashboard}.svg` : localLogos[key] ?? localLogos[vendor];
   const Icon = genericIcons.get(key) ?? genericIcons.get(vendor);
   const shortName = fullName ? undefined : shortNames[key];
-  return <span className={`${fullName ? "flex w-full" : "inline-flex"} min-w-0 items-center gap-1.5 align-middle`} title={name}>
+  return <span className={`${fullName ? "flex w-full" : "inline-flex"} min-w-0 items-center gap-1.5 align-middle`} data-tooltip={name}>
     {file ? <img src={`/logos/${file}`} alt=""
       className={`h-4 w-4 shrink-0 object-contain ${dashboard && darkInvert.has(dashboard) ? "dark:invert" : file === "siteone-crawler.svg" ? "invert dark:invert-0" : ""}`} />
       : Icon && <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />}

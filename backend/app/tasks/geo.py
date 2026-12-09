@@ -69,7 +69,7 @@ def run_ai_visibility(ctx: TaskContext) -> dict[str, Any]:
     connections = [c for c in list_connections_for(ctx.db, brand.id, "ai")
                    if can_sample(c) and c.visibility_models != [] and (not wanted or c.provider_key in wanted)]
     if not connections:
-        raise ProviderNotConfigured("Select a visibility model under Configurations → LLM settings or configure an AI search surface.")
+        raise ProviderNotConfigured("Select a visibility model under Providers → LLM settings or configure an AI search surface.")
     connections, superseded = prefer_surfaces(connections, keep_all=bool(wanted) or bool(ctx.params.get("include_superseded")))
     if superseded:
         ctx.log(f"Not sampling {', '.join(superseded)}: the same assistant is being measured through its SerpApi "

@@ -70,7 +70,7 @@ function CredentialTest({ group, id, result }: { group: string; id: string; resu
   const color = test.isPending ? "text-muted-foreground" : result?.ok && !test.isError ? "text-emerald-600 dark:text-emerald-400"
     : test.isError || result ? "text-destructive" : "text-muted-foreground";
   return <>
-    <span role="status" title={result && new Date(result.checked_at).toLocaleString()} className={color}>{status}</span>
+    <span role="status" data-tooltip={result && new Date(result.checked_at).toLocaleString()} className={color}>{status}</span>
     <Button size="sm" variant="outline" className={revealActions} disabled={test.isPending} onClick={() => test.mutate()}>Test</Button>
   </>;
 }
@@ -193,7 +193,7 @@ function ProviderConfiguration({ group, refresh, close }: { group: CredentialLis
   </form>;
 }
 
-export function ConfigurationsPage() {
+export function ProvidersPage() {
   const qc = useQueryClient();
   const lists = useQuery({ queryKey: ["credential-lists"], queryFn: () => api.get<CredentialList[]>("/integrations/credential-lists") });
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api.get<{ providers: ProviderMeta[] }>("/integrations/providers") });
@@ -212,7 +212,7 @@ export function ConfigurationsPage() {
     onSuccess: () => { setDeleting(null); return refresh(); },
   });
   return <>
-    <PageHeader title="Configurations" info="Saved credentials override environment variables and rotate with each use." />
+    <PageHeader title="Providers" info="Saved credentials override environment variables and rotate with each use." />
     <ErrorBox error={lists.error || providers.error} />
     {lists.isLoading && <Loading />}
     {lists.data && <Table><THead><TR><TH>Provider</TH><TH>Environment variables</TH><TH>Credentials</TH><TH className="w-px text-right">Configuration</TH></TR></THead>
@@ -225,7 +225,7 @@ export function ConfigurationsPage() {
           <TD className="align-top">
             {(group.environment_variables ?? group.environment).map(name => {
               const set = group.environment.includes(name);
-              return <div key={name} title={set ? "Environment variable set" : "Environment variable unset"}
+              return <div key={name} data-tooltip={set ? "Environment variable set" : "Environment variable unset"}
                 className="flex items-center gap-1.5 text-xs">
                 <code className={set ? "break-all" : "break-all text-muted-foreground"}>{name}</code>
                 {set && <Check aria-label="Environment variable set" role="img" className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />}
@@ -241,7 +241,7 @@ export function ConfigurationsPage() {
                     <code className="break-all">{entry.preview}</code>
                   </div>
                   <CredentialTest group={entry.group ?? group.id} id={entry.id} result={entry.last_test} />
-                  <Button size="icon" variant="ghost" title="Delete credential" aria-label="Delete credential"
+                  <Button size="icon" variant="ghost" data-tooltip="Delete credential" aria-label="Delete credential"
                     className={`h-7 w-7 shrink-0 ${revealActions}`}
                     disabled={remove.isPending} onClick={() => {
                       remove.reset();
@@ -253,14 +253,14 @@ export function ConfigurationsPage() {
             {group.needs_endpoint ? <Button size="sm" variant="link" className="px-0" onClick={() => setConfiguring(group.id)}>Configure endpoint</Button> :
              group.fields.length ? <AddCredential group={group} refresh={refresh} /> : <span className="text-muted-foreground">—</span>}
           </TD>
-          <TD className="text-right align-top">{title !== "LLM" && <Button size="icon" variant="ghost" title={`Configure ${group.name}`} aria-label={`Configure ${group.name}`}
+          <TD className="text-right align-top">{title !== "LLM" && <Button size="icon" variant="ghost" data-tooltip={`Configure ${group.name}`} aria-label={`Configure ${group.name}`}
             onClick={() => setConfiguring(group.id)}><Settings aria-hidden="true" className="h-4 w-4" /></Button>}</TD>
         </TR>)}
       </TBody>)}
     </Table>}
     <Dialog open={!!activeGroup} onOpenChange={open => { if (!open) setConfiguring(null); }}>
       {activeGroup && <DialogContent title={`Configure ${activeGroup.name}`}
-        className="left-auto right-0 top-0 h-dvh max-h-dvh max-w-xl translate-x-0 translate-y-0 rounded-none">
+        drawer>
         <ProviderConfiguration key={activeGroup.id} group={activeGroup} refresh={refresh} close={() => setConfiguring(null)} />
       </DialogContent>}
     </Dialog>

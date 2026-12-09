@@ -1,14 +1,17 @@
-import { CsvExportButton } from "@/components/ui/csv-export";
+import { CsvExportButton, type CsvColumn } from "@/components/ui/csv-export";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { BatchActions } from "@/components/ui/batch-actions";
+import { AddPlanTask } from "@/components/AddPlanTask";
+import { completionEvidence, PlanItemResults } from "@/components/PlanItemResults";
 import { useBrandAccess } from "@/hooks/useBrandAccess";
 import { Fragment, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BrandLink as Link } from "@/components/BrandLink";
-import { ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, Clock, Code2, Download, ExternalLink, Maximize2, Minus, RefreshCw, Target, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ChevronsUpDown, Clock, ExternalLink, Maximize2, Minus, RefreshCw, Target, Undo2 } from "lucide-react";
 import { api, type ContentDraft, type Job, type Writer } from "@/lib/api";
-import { useBrand, useBrandId, useBrandPath } from "@/hooks/useBrand";
+import { useBrandId, useBrandPath } from "@/hooks/useBrand";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge, StatusBadge } from "@/components/ui/badge";
@@ -22,96 +25,120 @@ import { cn, fmtPct } from "@/lib/utils";
 import { TimeAgo } from "@/components/ui/time";
 
 export interface PlanItem {
-  id: string; seq: number | null; key: string; section: "setup" | "business" | "strategy" | "fix" | "routine"; cadence: string; category: string; title: string; why: string;
+  id: string; seq: number | null; key: string; section: "setup" | "business" | "strategy" | "fix" | "routine" | "manual"; cadence: keyof typeof FREQUENCY_LABEL; category: string; title: string; why: string;
   steps: string[]; suggestions: Record<string, any>; evidence: any[]; impact: number; effort: number; priority: number;
   status: string; completions: { at: string; note: string | null }[]; next_due_at: string | null; last_done_at: string | null;
   resolved_at: string | null; source: string; note: string | null; due: boolean;
   assignee_id: string | null; assignee: { id: string; email: string; name: string | null } | null; due_date: string | null;
   confidence: number; score_breakdown: Record<string, any>; origin: string; target_urls: string[]; target_keywords: string[];
-  history: { at: string; event: string; actor?: string; from?: number; to?: number }[];
+  history: { at: string; event: string; actor?: string; from?: number; to?: number; source?: string; evidence?: string; observed_at?: string; record_id?: string }[];
   affects: { key: string; label: string }[];
   /** True when a developer can close it by changing the site's code, templates, headers or server config. */
   developer: boolean;
+  auto_measurable?: boolean;
+  result_mode?: "auto" | "manual";
+  verification_source?: string | null;
 }
-interface Plan { summary: { open_fixes: number; setup_open: number; business_open: number; fix_open: number; routines_due: number; routines_total: number; done_total: number; last_generated_at: string | null; total: number }; setup: PlanItem[]; business: PlanItem[]; strategy?: PlanItem[]; fix: PlanItem[]; routine: PlanItem[]; members: { id: string; email: string; name: string | null }[] }
+
+interface ResultSchedule {
+  status: "enabled" | "disabled" | "missing";
+  task_type: string | null;
+  next_run_at: string | null;
+  interval_minutes: number | null;
+}
+export interface ResultSchedules { verification: ResultSchedule; measurement: ResultSchedule }
+
+interface Plan { result_schedules?: ResultSchedules; summary: { open_fixes: number; setup_open: number; business_open: number; fix_open: number; routines_due: number; routines_total: number; done_total: number; last_generated_at: string | null; total: number }; setup: PlanItem[]; business: PlanItem[]; strategy?: PlanItem[]; fix: PlanItem[]; routine: PlanItem[]; manual?: PlanItem[]; members: { id: string; email: string; name: string | null }[] }
+
+function allPlanItems(plan: Plan) {
+  return [...plan.setup, ...(plan.business ?? []), ...(plan.strategy ?? []), ...plan.fix, ...plan.routine, ...(plan.manual ?? [])];
+}
+
+function refreshPlan(qc: QueryClient, pid: string) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ["plan", pid] }),
+    qc.invalidateQueries({ queryKey: ["linked-actions", pid] }),
+    qc.invalidateQueries({ queryKey: ["outcomes", pid] }),
+    qc.invalidateQueries({ queryKey: ["overview", pid] }),
+  ]);
+}
 
 const CATEGORY_LABEL: Record<string, string> = {
   website: "Website", content: "Content", video: "Video", community: "Community", backlinks: "Backlinks & mentions",
   conversion: "Turn visitors into customers", competitors: "Competitors", ai_visibility: "AI assistants", brand: "Brand",
-  business: "Business basics", setup: "Setup",
+  business: "Business basics", setup: "Start here", strategy: "Growth initiatives", general: "General",
 };
-const CADENCE_LABEL: Record<string, string> = { daily: "Every day", weekly: "Every week", monthly: "Every month", once: "One time" };
-const GROUP_LABEL: Record<string, string> = { setup: "Start here", business: "Business basics", strategy: "Growth initiatives", fix: "Fix once", routine: "Keep doing" };
-const GROUP_ORDER: Record<string, number> = { setup: 0, strategy: 1, business: 2, fix: 3, routine: 4 };
-type SortKey = "id" | "group" | "category" | "status" | "impact";
-const STATUS_ORDER: Record<string, number> = { todo: 0, in_progress: 1, done: 2, skipped: 3 };
-const STATUS_LABEL: Record<string, string> = { todo: "to do", in_progress: "in progress", done: "done", skipped: "skipped" };
+const FREQUENCY_LABEL = { once: "One-time", daily: "Every day", weekly: "Every week", monthly: "Every month" };
+const FREQUENCY_ORDER = Object.keys(FREQUENCY_LABEL);
+const frequencyKey = (item: PlanItem) => FREQUENCY_LABEL[item.cadence] ? item.cadence : "once";
+const frequencyLabel = (item: PlanItem) => FREQUENCY_LABEL[frequencyKey(item)];
+function categoryKey(item: PlanItem) {
+  if (item.section === "setup" || item.section === "strategy" || item.section === "business") return item.section;
+  return item.category || "general";
+}
+function categoryLabel(item: PlanItem) {
+  const key = categoryKey(item);
+  return CATEGORY_LABEL[key] ?? key;
+}
+type SortKey = "id" | "frequency" | "category" | "status" | "impact";
+const TASK_STATUS: Record<string, { label: string; variant: "muted" | "info" | "success"; order: number }> = {
+  todo: { label: "To do", variant: "muted", order: 0 },
+  in_progress: { label: "In progress", variant: "info", order: 1 },
+  done: { label: "Done", variant: "success", order: 2 },
+  verified: { label: "Verified", variant: "success", order: 3 },
+  skipped: { label: "Skipped", variant: "muted", order: 4 },
+};
 
-/** The synthetic plan row that bundles every developer-fixable task into one to-do list. Not a real item on the
- *  server; its members are the items flagged `developer`. Addressable as ?item=developer-fixes and /plan/developer-fixes. */
-export const DEV_BUNDLE_ID = "developer-fixes";
-const isBundle = (i: PlanItem) => i.id === DEV_BUNDLE_ID;
-
-function bundleOf(members: PlanItem[]): PlanItem {
-  const open = members.filter((i) => i.status === "todo" || i.status === "in_progress");
-  const status = members.length && open.length === 0 ? "done" : members.some((i) => i.status === "in_progress") || open.length < members.length ? "in_progress" : "todo";
-  const top = members.reduce<PlanItem | null>((a, b) => (a == null || b.impact > a.impact ? b : a), null);
-  return {
-    id: DEV_BUNDLE_ID, seq: null, key: DEV_BUNDLE_ID, section: "fix", cadence: "once", category: "website",
-    title: `Website code fixes — ${open.length} task${open.length === 1 ? "" : "s"} for a developer`,
-    why: "Everything a developer can fix in the site's source code, templates, headers or server config, bundled into one to-do list. Download it as Markdown and hand it over — or paste it into an AI coding assistant to fix in one go.",
-    steps: [], suggestions: {}, evidence: [], impact: top?.impact ?? 0, effort: 2, priority: top?.priority ?? 0, status,
-    completions: [], next_due_at: null, last_done_at: null, resolved_at: null, source: "bundle", note: null, due: false,
-    assignee_id: null, assignee: null, due_date: null, confidence: 1, score_breakdown: {}, origin: "rule", target_urls: [], target_keywords: [],
-    history: [], affects: top?.affects ?? [], developer: false,
-  };
+function taskStatus(item: PlanItem) {
+  if (completionEvidence(item)) return TASK_STATUS.verified;
+  return TASK_STATUS[item.status] ?? { label: item.status, variant: "muted" as const, order: 5 };
 }
 
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+function TaskStatusBadge({ item }: { item: PlanItem }) {
+  const status = taskStatus(item);
+  return <Badge variant={status.variant}>{status.label}</Badge>;
 }
 
-/** The whole plan as Markdown, so it can be pasted into an AI assistant to work through or fix. Exports every
- *  item regardless of the on-screen filters. */
-function planToMarkdown(data: Plan, brand: string): string {
-  const item = (i: PlanItem, n: number): string => {
-    const meta = [
-      `status: ${i.status}`,
-      `category: ${CATEGORY_LABEL[i.category] ?? i.category}`,
-      i.cadence && i.cadence !== "once" ? `cadence: ${CADENCE_LABEL[i.cadence] ?? i.cadence}` : null,
-      `impact: ${Math.round(i.impact)}`,
-      `priority: ${i.priority}`,
-    ].filter(Boolean);
-    const L = [`### ${n}. ${i.title}`, `- ${meta.join(" · ")}`];
-    if (i.affects?.length) L.push(`- Improves: ${i.affects.map((a) => a.label).join(", ")}`);
-    if (i.why) L.push(`- Why: ${i.why}`);
-    if (i.target_urls?.length) L.push(`- Target URLs: ${i.target_urls.join(", ")}`);
-    if (i.target_keywords?.length) L.push(`- Target keywords: ${i.target_keywords.join(", ")}`);
-    if (i.steps?.length) L.push(`- Steps:`, ...i.steps.map((st, k) => `  ${k + 1}. ${st}`));
-    if (i.suggestions?.success_criteria?.length) L.push("- Completion criteria:", ...i.suggestions.success_criteria.map((v: string) => `  - ${v}`));
-    if (i.suggestions?.measurement) L.push(`- Measurement: ${i.suggestions.measurement}`);
-    return L.join("\n");
-  };
-  const section = (title: string, items: PlanItem[]): string[] =>
-    items.length ? [`## ${title} (${items.length})`, "", ...items.map((i, idx) => item(i, idx + 1) + "\n")] : [];
-  return [
-    `# Growth Plan — ${brand}`, "", `Exported ${new Date().toISOString().slice(0, 10)}`, "",
-    ...section("Start here", data.setup),
-    ...section("Business basics", data.business ?? []),
-    ...section("Growth initiatives", data.strategy ?? []),
-    ...section("Fix once", data.fix),
-    ...section("Keep doing (routines)", data.routine),
-  ].join("\n");
+const resultMode = (item: PlanItem) => item.result_mode ?? (item.auto_measurable || item.verification_source ? "auto" : "manual");
+const modeLabel = (item: PlanItem) => resultMode(item) === "auto" ? "Auto" : "Manual";
+const hasImpactEstimate = (i: PlanItem) => i.section !== "manual" || Boolean(i.score_breakdown?.formula);
+
+function affectedUrls(item: PlanItem): string {
+  const suggestions = item.suggestions ?? {};
+  const pages = Array.isArray(suggestions.pages) ? suggestions.pages : [];
+  const verifiedPages = Array.isArray(suggestions.verification_urls) ? suggestions.verification_urls : [];
+  const urls = [...(item.target_urls ?? []), ...verifiedPages, suggestions.page, ...pages.map(p => typeof p === "string" ? p : p?.url ?? p?.page)];
+  return [...new Set(urls.filter((url): url is string => typeof url === "string" && url.length > 0))].join("\n");
 }
-/** Stands in for the number on the developer bundle row, which is not a numbered task itself. */
-function BundleNo() {
-  return <span className="flex h-7 min-w-[1.75rem] shrink-0 items-center justify-center rounded-md bg-primary/10 px-1 text-primary" title="Developer to-do list"><Code2 className="h-4 w-4" /></span>;
+
+const PLAN_COLUMNS: CsvColumn<PlanItem>[] = [
+  { key: "id", label: "ID", value: i => i.seq },
+  { key: "title", label: "Title", value: i => i.title },
+  { key: "frequency", label: "Frequency", value: frequencyLabel },
+  { key: "category", label: "Category", value: categoryLabel },
+  { key: "status", label: "Status", value: i => taskStatus(i).label },
+  { key: "mode", label: "Result mode", value: modeLabel },
+  { key: "verified", label: "Verified at", value: i => completionEvidence(i)?.at },
+  { key: "evidence", label: "Verification evidence", value: i => completionEvidence(i)?.evidence },
+  { key: "developer", label: "Website code fix", value: i => i.developer ? "Yes" : "No" },
+  { key: "assignee", label: "Assignee", value: i => i.assignee?.name || i.assignee?.email },
+  { key: "impact", label: "Impact", value: i => hasImpactEstimate(i) ? i.impact : null },
+  { key: "why", label: "Description", value: i => i.why },
+  { key: "steps", label: "Steps", value: i => i.steps?.join("\n") },
+  { key: "urls", label: "Affected URLs", value: affectedUrls },
+  { key: "keywords", label: "Target keywords", value: i => i.target_keywords?.join("\n") },
+  { key: "note", label: "Note", value: i => i.note },
+];
+
+function CodeFixesRedirect() {
+  const brandPath = useBrandPath();
+  const [params] = useSearchParams();
+  const next = new URLSearchParams(params);
+  next.delete("item");
+  next.set("codeFixes", "1");
+  return <Navigate replace to={{ pathname: brandPath("/plan"), search: next.toString() }} />;
 }
+
 /** The task's stable per-brand number ("NO"), shown where the category icon used to be. */
 function ItemNo({ n }: { n: number | null }) {
   return <span className="flex h-7 min-w-[1.75rem] shrink-0 items-center justify-center rounded-md bg-muted px-1 text-sm font-semibold tabular-nums text-muted-foreground">{n ?? "—"}</span>;
@@ -123,7 +150,8 @@ function ItemNo({ n }: { n: number | null }) {
 const APP_PAGES: { label: string; route: (step: string) => string }[] = [
   { label: "GEO AI Visibility", route: (s) => (/prompt/i.test(s) ? "/geo/prompts" : "/geo/visibility") },
   { label: "Growth Opportunities", route: () => "/opportunities/opportunities" },
-  { label: "Results", route: () => "/results" },
+  { label: "Overview", route: () => "/overview" },
+  { label: "Growth Plan", route: () => "/plan" },
   { label: "Brand Monitoring", route: () => "/brand/mentions" },
   { label: "Brand Intelligence", route: () => "/brand/mentions" },
   { label: "SEO Performance", route: (s) => (/search console|search performance|property|sync/i.test(s) ? "/seo/search-performance"
@@ -131,8 +159,8 @@ const APP_PAGES: { label: string; route: (step: string) => string }[] = [
   { label: "SEO Intelligence", route: (s) => (/search console|search performance|property|sync/i.test(s) ? "/seo/search-performance"
       : /lighthouse|page performance|core web vitals/i.test(s) ? "/seo/page-performance" : "/seo/audit-and-pages") },
   { label: "Connections", route: () => "/connections" },
-  { label: "Configurations", route: () => "/configurations" },
-  { label: "Integrations", route: s => /analytics|search console|bing/i.test(s) ? "/connections" : "/configurations" },
+  { label: "Providers", route: () => "/providers" },
+  { label: "Integrations", route: s => /analytics|search console|bing/i.test(s) ? "/connections" : "/providers" },
   { label: "Competitors", route: (s) => (/change/i.test(s) ? "/competitors/page-changes" : "/competitors/competitors") },
   { label: "Settings", route: () => "/settings" },
 ];
@@ -149,6 +177,11 @@ function StepText({ text }: { text: string }) {
   let key = 0;
 
   const pushWithAppLinks = (chunk: string) => {
+    // Older saved plans reference the former page name.
+    const oldResultsPage = /website analytics|import.*csv/i.test(text) ? "Overview" : "Growth Plan";
+    chunk = chunk.replace(/\bConfigurations\b/g, "Providers").replace(/\bActions & Results\b/g, oldResultsPage)
+      .replace(/^(Results)\b|\bResults(?=\s*(?:→|->))/g, oldResultsPage)
+      .replace(/\b(in|under|open|see) Results\b/g, `$1 ${oldResultsPage}`);
     // Accept a page name only where it is used as a destination: "Page → …", at the start of the step,
     // or after a preposition ("under Settings"). Never inside ordinary prose.
     type Hit = { start: number; end: number; label: string; to: string };
@@ -189,23 +222,10 @@ export function PlanPage() {
   const pid = useBrandId();
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ["plan", pid], queryFn: () => api.get<Plan>(`/brands/${pid}/plan`), enabled: !!pid, refetchInterval: 20000 });
-  const { data: brand } = useBrand();
-  const { data: linked } = useQuery({ queryKey: ["linked-actions", pid], queryFn: () => api.get<Record<string, { action_id: string; status: string }>>(`/brands/${pid}/actions/linked`), enabled: !!pid });
   const generate = useMutation({ mutationFn: () => api.post<Job>(`/brands/${pid}/plan/generate`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["jobs"] }); setTimeout(() => qc.invalidateQueries({ queryKey: ["plan", pid] }), 6000); } });
-  const downloadPlan = (selected?: PlanItem[]) => {
-    if (!data) return;
-    const name = brand?.name ?? "brand";
-    const plan = selected ? {
-      ...data, setup: selected.filter(i => i.section === "setup"), business: selected.filter(i => i.section === "business"),
-      strategy: selected.filter(i => i.section === "strategy"), fix: selected.filter(i => i.section === "fix"),
-      routine: selected.filter(i => i.section === "routine"),
-    } : data;
-    const blob = new Blob([planToMarkdown(plan, name)], { type: "text/markdown;charset=utf-8" });
-    saveBlob(blob, `growth-plan-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.md`);
-  };
-  const [group, setGroup] = useState("");
+  const [frequency, setFrequency] = useState("");
   const [category, setCategory] = useState("");
-  const [statusF, setStatusF] = useState<"open" | "done" | "all">("open");
+  const [mode, setMode] = useState("");
   const [mineOnly, setMineOnly] = useState(false);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "id", dir: "asc" });
@@ -213,43 +233,72 @@ export function PlanPage() {
   // returns to the previous task or the list.
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get("item");
-  const setSelectedId = (id: string | null) => setSearchParams(id ? { item: id } : {});
+  const location = useLocation();
+  const codeFixesOnly = searchParams.get("codeFixes") === "1";
+  const setCodeFixesOnly = (enabled: boolean) => setSearchParams(prev => {
+    const next = new URLSearchParams(prev);
+    next.delete("item");
+    if (enabled) next.set("codeFixes", "1"); else next.delete("codeFixes");
+    return next;
+  }, { replace: true });
+  const statusF = searchParams.get("status") ?? "open";
+  const setStatusF = (status: string) => setSearchParams(prev => {
+    const next = new URLSearchParams(prev);
+    if (status === "open") next.delete("status"); else next.set("status", status);
+    return next;
+  }, { replace: true });
+  const openItem = (id: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("item", id);
+    setSearchParams(next, { state: { fromTaskList: true }, preventScrollReset: true });
+  };
+  const closeItem = () => {
+    if (location.state?.fromTaskList) {
+      navigate(-1);
+    } else {
+      const next = new URLSearchParams(searchParams);
+      next.delete("item");
+      setSearchParams(next, { replace: true, preventScrollReset: true });
+    }
+  };
   const navigate = useNavigate();
   const brandPath = useBrandPath();
   const me = useAppStore((st) => st.user);
+  if (selectedId === "developer-fixes") return <CodeFixesRedirect />;
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
   const s = data.summary;
-  const all = [...data.setup, ...(data.business ?? []), ...(data.strategy ?? []), ...data.fix, ...data.routine];
+  const all = allPlanItems(data);
   const empty = all.length === 0;
-  // Developer-fixable tasks are collapsed into one bundle row; the bundle passes the filters when any member does.
-  const devItems = all.filter((i) => i.developer && i.status !== "skipped");
-  const bundle = devItems.length ? bundleOf(devItems) : null;
-  const selectedItem = selectedId ? (selectedId === DEV_BUNDLE_ID ? bundle : all.find((i) => i.id === selectedId) ?? null) : null;
+  const selectedItem = all.find(i => i.id === selectedId);
   const isOpen = (i: PlanItem) => i.section === "routine" ? i.status !== "skipped" : (i.status === "todo" || i.status === "in_progress");
   const isDone = (i: PlanItem) => i.section === "routine" ? (i.completions?.length ?? 0) > 0 : i.status === "done";
-  const categories = Array.from(new Set(all.map((i) => i.category)));
+  const categories = Array.from(new Set(all.map(categoryKey)));
   const passes = (i: PlanItem) => {
-    if (group && i.section !== group && !(isBundle(i) && group === "fix")) return false;
-    if (category && i.category !== category) return false;
+    if (mode && resultMode(i) !== mode) return false;
+    if (codeFixesOnly && !i.developer) return false;
+    const cadence = frequencyKey(i);
+    if (frequency && (frequency === "recurring" ? cadence === "once" : cadence !== frequency)) return false;
+    if (category && categoryKey(i) !== category) return false;
     if (mineOnly && (!me?.id || i.assignee_id !== me.id)) return false;
     if (statusF === "open" && !isOpen(i)) return false;
     if (statusF === "done" && !isDone(i)) return false;
     if (q.trim() && !i.title.toLowerCase().includes(q.trim().toLowerCase())) return false;
     return true;
   };
-  const filtered = all.filter((i) => !i.developer || i.status === "skipped").filter(passes);
-  if (bundle && (!group || group === "fix") && devItems.some((i) => passes({ ...i, section: "fix" }))) filtered.push(bundle);
-  const rows = [...filtered].sort((a, b) => {
+  const rows = all.filter(passes).sort((a, b) => {
     if (sort.key === "id" && (a.seq == null || b.seq == null)) {
       return a.seq == null ? (b.seq == null ? 0 : 1) : -1;
     }
+    if (sort.key === "impact" && (!hasImpactEstimate(a) || !hasImpactEstimate(b))) {
+      return Number(hasImpactEstimate(b)) - Number(hasImpactEstimate(a));
+    }
     const base = sort.key === "id" ? (a.seq ?? 0) - (b.seq ?? 0)
       : sort.key === "impact" ? a.impact - b.impact
-      : sort.key === "category" ? (CATEGORY_LABEL[a.category] ?? a.category).localeCompare(CATEGORY_LABEL[b.category] ?? b.category)
-      : sort.key === "status" ? (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9)
-      : ((GROUP_ORDER[a.section] ?? 9) - (GROUP_ORDER[b.section] ?? 9)) || (b.priority - a.priority);
+      : sort.key === "category" ? categoryLabel(a).localeCompare(categoryLabel(b))
+      : sort.key === "status" ? taskStatus(a).order - taskStatus(b).order
+      : (FREQUENCY_ORDER.indexOf(frequencyKey(a)) - FREQUENCY_ORDER.indexOf(frequencyKey(b))) || (b.priority - a.priority);
     return (sort.dir === "asc" ? base : -base) || (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER);
   });
   const sortBy = (key: SortKey) => setSort((st) => st.key === key ? { key, dir: st.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "impact" ? "desc" : "asc" });
@@ -258,16 +307,23 @@ export function PlanPage() {
   const openCount = all.filter(isOpen).length;
   const doneCount = all.filter(isDone).length;
   const cards = [
-    { show: true, label: "To be done", value: openCount, hint: "Open items: still to do or in progress, plus routines not skipped.", onSelect: () => { setGroup(""); setStatusF("open"); } },
-    { show: true, label: "Completed", value: doneCount, hint: "Items finished and routines logged.", onSelect: () => { setGroup(""); setStatusF("done"); } },
-    { show: true, label: "Total", value: all.length, hint: "Every item in the plan, across all groups.", onSelect: () => { setGroup(""); setCategory(""); setMineOnly(false); setQ(""); setStatusF("all"); } },
+    { show: true, label: "To do", value: openCount, hint: "Open tasks and active routines.", onSelect: () => { setFrequency(""); setStatusF("open"); } },
+    { show: true, label: "Completed", value: doneCount, hint: "Items finished and routines logged.", onSelect: () => { setFrequency(""); setStatusF("done"); } },
+    { show: true, label: "Total", value: all.length, hint: "Every item in the plan.", onSelect: () => { setFrequency(""); setCategory(""); setMode(""); setMineOnly(false); setQ(""); setSearchParams({ status: "all" }, { replace: true }); } },
   ].filter((c) => c.show);
 
   return (
     <RowSelection rows={rows} rowKey={r => r.id}><div>
       <PageHeader
         title="Your growth plan"
-        info="Everything to do to get found more often and turn that into sales. Choose a growth initiative, address the one-time fixes, then keep the weekly habits going."
+        info="Work through recommended tasks or add your own. Open a task to see its evidence, completion and measured results."
+        actions={canEdit && <>
+          <AddPlanTask key={pid} pid={pid} onCreated={openItem} />
+          <Button type="button" size="sm" variant="outline" onClick={() => generate.mutate()} disabled={generate.isPending}
+            data-tooltip="Rebuild the plan from your latest data">
+            <RefreshCw aria-hidden="true" className={cn("h-4 w-4", generate.isPending && "animate-spin")} /> Refresh plan
+          </Button>
+        </>}
       />
       <ErrorBox error={generate.error} />
       {generate.isSuccess && <div className="mb-4 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">Rebuilding your plan…</div>}
@@ -276,57 +332,37 @@ export function PlanPage() {
         {cards.map((c) => <Stat key={c.label} label={c.label} value={c.value} hint={c.hint} onSelect={c.onSelect} />)}
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        {!empty && <>
-          <BatchActions rows={rows} exportLabel="Export Markdown" onExport={items => downloadPlan(items.flatMap(i => isBundle(i) ? devItems.filter(d => passes({ ...d, section: "fix" })) : [i]))} actions={canEdit ? [
-            { label: "Mark complete", allowed: i => !isBundle(i) && (!isDone(i) || i.section === "routine"), run: async i => { await api.post(`/brands/${pid}/plan/items/${i.id}/complete`, {}); await qc.invalidateQueries({ queryKey: ["plan", pid] }); } },
-            { label: "Skip", allowed: i => !isBundle(i) && i.status !== "skipped", run: async i => { await api.post(`/brands/${pid}/plan/items/${i.id}/status`, { status: "skipped" }); await qc.invalidateQueries({ queryKey: ["plan", pid] }); } },
-          ] : []} />
-          <Select className="w-40" value={group} onChange={(e) => setGroup(e.target.value)}>
-            <option value="">All groups</option>
-            <option value="setup">Start here</option>
-            <option value="strategy">Growth initiatives</option>
-            <option value="business">Business basics</option>
-            <option value="fix">Fix once</option>
-            <option value="routine">Keep doing</option>
-          </Select>
-          <Select className="w-44" value={category} onChange={(e) => setCategory(e.target.value)}>
-            <option value="">All categories</option>
-            {categories.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
-          </Select>
-          <Select className="w-36" value={statusF} onChange={(e) => setStatusF(e.target.value as "open" | "done" | "all")}>
-            <option value="open">Open</option>
-            <option value="done">Completed</option>
-            <option value="all">All</option>
-          </Select>
-          {me && <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> only mine</label>}
-          <SearchBox className="w-[20rem]" placeholder="Search tasks…" value={q} onSearch={setQ} />
-        </>}
-        <div className="ml-auto flex gap-1">
-          {canEdit && <Button size="icon" onClick={() => generate.mutate()} disabled={generate.isPending} aria-label="Refresh plan" title="Refresh plan — rebuild it from your latest data"><RefreshCw className={cn("h-4 w-4", generate.isPending && "animate-spin")} /></Button>}
-          <Button size="icon" variant="outline" onClick={() => downloadPlan()} disabled={!data} aria-label="Download the whole plan as Markdown" title="Download the whole plan as Markdown — paste it into an AI assistant to work through"><Download className="h-4 w-4" /></Button>
+      {!empty && <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Select aria-label="Frequency" className="w-40" value={frequency} onChange={e => setFrequency(e.target.value)}>
+          <option value="">All frequencies</option>
+          <option value="recurring">All recurring tasks</option>
+          {Object.entries(FREQUENCY_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+        <Select aria-label="Category" className="w-44" value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="">All categories</option>
+          {categories.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
+        </Select>
+        <Select className="w-36" value={statusF} onChange={(e) => setStatusF(e.target.value)}>
+          <option value="open">Open</option>
+          <option value="done">Completed</option>
+          <option value="all">All</option>
+        </Select>
+        <Select aria-label="Result mode" className="w-40" value={mode} onChange={e => setMode(e.target.value)}>
+          <option value="">All result modes</option><option value="auto">Auto</option><option value="manual">Manual</option>
+        </Select>
+        <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={codeFixesOnly} onChange={e => setCodeFixesOnly(e.target.checked)} /> Website code fixes</label>
+        {me && <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> only mine</label>}
+        <SearchBox className="w-[20rem]" placeholder="Search tasks…" value={q} onSearch={setQ} />
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
+          <CsvExportButton filename={codeFixesOnly ? "website-code-fixes.csv" : "growth-plan.csv"} rows={rows} columns={PLAN_COLUMNS}
+            actions={canEdit ? [
+              { label: "Mark complete", allowed: i => !i.verification_source && (!isDone(i) || i.section === "routine"), run: async i => { await api.post(`/brands/${pid}/plan/items/${i.id}/complete`, {}); await refreshPlan(qc, pid); } },
+              { label: "Skip", allowed: i => i.status !== "skipped", run: async i => { await api.post(`/brands/${pid}/plan/items/${i.id}/status`, { status: "skipped" }); await refreshPlan(qc, pid); } },
+            ] : []} />
         </div>
-      </div>
+      </div>}
       {empty ? (
-        <EmptyState title="No plan yet">{canEdit ? "Refresh the plan or start a website audit using Run in the sidebar." : "No growth plan has been generated for this brand."}</EmptyState>
-      ) : selectedItem ? (
-        // Master–detail: the list collapses into a compact column on the left, the task opens on the right.
-        <div className="flex items-start gap-4">
-          <div className="w-80 shrink-0 divide-y divide-border overflow-y-auto rounded-md border max-h-[calc(100vh-15rem)]">
-            {rows.length === 0
-              ? <p className="py-6 text-center text-sm text-muted-foreground">No tasks match these filters.</p>
-              : rows.map((i) => <ItemCard key={i.id} item={i} tracked={!!linked?.[i.id]} selected={i.id === selectedId || (isBundle(i) && devItems.some((d) => d.id === selectedId))} onSelect={setSelectedId} />)}
-          </div>
-          <div className="min-w-0 flex-1 overflow-y-auto rounded-md border bg-white p-5 dark:bg-slate-900 max-h-[calc(100vh-15rem)]">
-            <div className="mb-3 flex items-center justify-end gap-1">
-              <Button size="sm" variant="ghost" onClick={() => navigate(brandPath(`/plan/${selectedItem.id}`))} title="Open the full-width page"><Maximize2 className="h-3.5 w-3.5" /> Expand</Button>
-              <Button size="icon" variant="ghost" aria-label="Close detail" onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></Button>
-            </div>
-            {isBundle(selectedItem)
-              ? <BundleDetail bundle={selectedItem} members={devItems} pid={pid} onOpen={setSelectedId} />
-              : <ItemDetail item={selectedItem} pid={pid} members={data.members} />}
-          </div>
-        </div>
+        <EmptyState title="No plan yet">{canEdit ? "Add a task or refresh the plan to generate recommendations from your data." : "Tasks will appear here when your team creates or generates a plan."}</EmptyState>
       ) : (
         <Table containerClassName="rounded-md border">
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
@@ -334,8 +370,8 @@ export function PlanPage() {
               <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("id")}>ID {sortIcon("id")}</button>
             </TH>
             <TH>Task</TH>
-            <TH aria-sort={sortDirection("group")}>
-              <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("group")}>Group {sortIcon("group")}</button>
+            <TH aria-sort={sortDirection("frequency")}>
+              <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("frequency")}>Frequency {sortIcon("frequency")}</button>
             </TH>
             <TH aria-sort={sortDirection("category")}>
               <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("category")}>Category {sortIcon("category")}</button>
@@ -343,17 +379,30 @@ export function PlanPage() {
             <TH aria-sort={sortDirection("status")}>
               <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("status")}>Status {sortIcon("status")}</button>
             </TH>
+            <TH>Result mode</TH>
             <TH className="text-right" aria-sort={sortDirection("impact")}>
               <button type="button" className="ml-auto inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("impact")}>Impact {sortIcon("impact")}</button>
             </TH>
           </TR></THead>
           <TBody>
             {rows.length === 0
-              ? <TR><TD colSpan={7} className="py-6 text-center text-sm text-muted-foreground">No tasks match these filters.</TD></TR>
-              : rows.map((i) => <Item key={i.id} item={i} tracked={!!linked?.[i.id]} onSelect={setSelectedId} />)}
+              ? <TR><TD colSpan={8} className="py-6 text-center text-sm text-muted-foreground">No tasks match these filters.</TD></TR>
+              : rows.map((i) => <Item key={i.id} item={i} onSelect={openItem} />)}
           </TBody>
         </Table>
       )}
+      <Dialog open={!!selectedItem} onOpenChange={open => { if (!open) closeItem(); }}>
+        {selectedItem && <DialogContent drawer title={selectedItem.title}
+          onCloseAutoFocus={e => {
+            e.preventDefault();
+            document.getElementById(`open-task-${selectedItem.id}`)?.focus({ preventScroll: true });
+          }}
+          headerAction={<Button size="icon" variant="outline" className="h-8 w-8 shrink-0" aria-label="Expand" data-tooltip="Expand" onClick={() => navigate(brandPath(`/plan/${selectedItem.id}`))}>
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>}>
+          <ItemDetail key={selectedItem.id} drawer item={selectedItem} pid={pid} members={data.members} schedules={data.result_schedules} onDeleted={closeItem} />
+        </DialogContent>}
+      </Dialog>
       {s.last_generated_at && <p className="mt-8 text-xs text-muted-foreground">Plan last rebuilt <TimeAgo value={s.last_generated_at} />.</p>}
     </div></RowSelection>
   );
@@ -372,63 +421,24 @@ function Stat({ label, value, hint, onSelect }: { label: string; value: number; 
   );
 }
 
-/** A summary row in the plan table. Clicking it opens that item in the side-by-side detail pane. */
-function Item({ item, tracked, onSelect }: { item: PlanItem; tracked?: boolean; onSelect: (id: string) => void }) {
+/** Each row opens its task in the drawer. The title also works as a keyboard trigger. */
+function Item({ item, onSelect }: { item: PlanItem; onSelect: (id: string) => void }) {
   const routine = item.section === "routine";
   const done = item.status === "done";
   return (
     <TR className={cn("cursor-pointer align-top", done && "opacity-60", item.due && routine && "bg-primary/5")} onClick={() => onSelect(item.id)}><TD><SelectRow row={item} label={item.title} /></TD>
-      <TD className="whitespace-nowrap">{isBundle(item) ? <BundleNo /> : <ItemNo n={item.seq} />}</TD>
+      <TD className="whitespace-nowrap"><ItemNo n={item.seq} /></TD>
       <TD>
-        <div className="flex items-start gap-2">
-          <ChevronRight className="h-4 w-4 mt-0.5 shrink-0 text-muted-foreground" />
-          <div className="min-w-0"><div className="font-medium">{item.title}</div>
-            {isBundle(item) && <div className="text-xs text-muted-foreground">To-do list for the developer · download as Markdown and feed it to an AI assistant</div>}</div>
-        </div>
+        <button id={`open-task-${item.id}`} type="button" aria-haspopup="dialog" className="text-left font-medium hover:underline">{item.title}</button>
       </TD>
-      <TD className="whitespace-nowrap text-xs text-muted-foreground">{GROUP_LABEL[item.section] ?? item.section}</TD>
-      <TD className="whitespace-nowrap text-xs text-muted-foreground">{CATEGORY_LABEL[item.category] ?? item.category}</TD>
-      <TD>
-        <div className="flex flex-wrap items-center gap-1">
-          {routine && <Badge variant={item.due ? "info" : "outline"}>{CADENCE_LABEL[item.cadence]}</Badge>}
-          {routine && item.completions?.length > 0 && <span className="text-xs text-muted-foreground">{item.completions.length}×</span>}
-          {item.resolved_at && <Badge variant="success">verified fixed</Badge>}
-          {item.assignee && <Badge variant="info" title={item.assignee.email}>{item.assignee.name || item.assignee.email}</Badge>}
-          {item.origin === "ai" && <Badge variant="info" title="Added by the AI analyst from your data">AI analyst</Badge>}
-          {tracked && <Badge variant="success" title="A tracked result exists for this item">measuring</Badge>}
-          {isBundle(item) && <Badge variant="info" title="Fixable in the website's source code">developer</Badge>}
-          <Badge variant="muted">{STATUS_LABEL[item.status] ?? item.status}</Badge>
-        </div>
+      <TD className="whitespace-nowrap text-xs text-muted-foreground">
+        <Badge variant={routine && item.due ? "info" : "outline"}>{frequencyLabel(item)}</Badge>
       </TD>
-      <TD className="whitespace-nowrap text-right align-middle text-lg font-semibold tabular-nums text-primary">{Math.round(item.impact)}</TD>
+      <TD className="whitespace-nowrap text-xs text-muted-foreground">{categoryLabel(item)}</TD>
+      <TD><TaskStatusBadge item={item} /></TD>
+      <TD><Badge variant={resultMode(item) === "auto" ? "info" : "muted"}>{modeLabel(item)}</Badge></TD>
+      <TD className="whitespace-nowrap text-right align-middle text-lg font-semibold tabular-nums text-primary">{hasImpactEstimate(item) ? Math.round(item.impact) : <span className="text-muted-foreground" data-tooltip="Impact has not been estimated">—</span>}</TD>
     </TR>
-  );
-}
-
-/** A divider-separated row in the left column while a task is open on the right (master–detail / "LinkedIn jobs"). */
-function ItemCard({ item, tracked, selected, onSelect }: { item: PlanItem; tracked?: boolean; selected: boolean; onSelect: (id: string) => void }) {
-  const routine = item.section === "routine";
-  const done = item.status === "done";
-  return (
-    <button type="button" onClick={() => onSelect(item.id)}
-      className={cn("block w-full border-l-2 p-3 text-left transition-colors",
-        selected ? "border-l-primary bg-primary/5" : "border-l-transparent hover:bg-slate-50 dark:hover:bg-slate-800/50",
-        done && "opacity-60")}>
-      <div className="flex items-start gap-2">
-        {isBundle(item) ? <BundleNo /> : <ItemNo n={item.seq} />}
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium">{item.title}</div>
-          <div className="mt-1 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-            <span>{GROUP_LABEL[item.section] ?? item.section}</span>
-            {routine && <Badge variant={item.due ? "info" : "outline"}>{CADENCE_LABEL[item.cadence]}</Badge>}
-            {item.resolved_at && <Badge variant="success">fixed</Badge>}
-            {tracked && <Badge variant="success">measuring</Badge>}
-            {done && <Badge variant="muted">done</Badge>}
-          </div>
-        </div>
-        <div className="shrink-0 text-sm font-semibold tabular-nums text-primary">{Math.round(item.impact)}</div>
-      </div>
-    </button>
   );
 }
 
@@ -436,148 +446,100 @@ function ItemCard({ item, tracked, selected, onSelect }: { item: PlanItem; track
 export function PlanItemPage() {
   const pid = useBrandId();
   const { itemId } = useParams<{ itemId: string }>();
-  const { data, isLoading, error } = useQuery({ queryKey: ["plan", pid], queryFn: () => api.get<Plan>(`/brands/${pid}/plan`), enabled: !!pid });
-  if (isLoading) return <Loading />;
-  if (error) return <ErrorBox error={error} />;
   const navigate = useNavigate();
   const brandPath = useBrandPath();
-  const all = data ? [...data.setup, ...(data.business ?? []), ...(data.strategy ?? []), ...data.fix, ...data.routine] : [];
-  const devItems = all.filter((i) => i.developer && i.status !== "skipped");
-  const item = itemId === DEV_BUNDLE_ID ? (devItems.length ? bundleOf(devItems) : undefined) : all.find((i) => i.id === itemId);
+  const { data, isLoading, error } = useQuery({ queryKey: ["plan", pid], queryFn: () => api.get<Plan>(`/brands/${pid}/plan`), enabled: !!pid, refetchInterval: 20000 });
+  if (itemId === "developer-fixes") return <CodeFixesRedirect />;
+  if (isLoading) return <Loading />;
+  if (error) return <ErrorBox error={error} />;
+  const all = data ? allPlanItems(data) : [];
+  const item = all.find(i => i.id === itemId);
   const back = <Link to="/plan" className="mb-4 inline-flex items-center gap-1 text-sm text-primary hover:underline"><ChevronLeft className="h-4 w-4" /> Back to plan</Link>;
   if (!item) return <div>{back}<EmptyState title="Task not found">It may have been completed or rebuilt. <Link className="text-primary underline" to="/plan">Open the plan</Link>.</EmptyState></div>;
   return (
     <div>
       {back}
-      {isBundle(item)
-        ? <BundleDetail bundle={item} members={devItems} pid={pid} onOpen={(id) => navigate(brandPath(`/plan/${id}`))} />
-        : <ItemDetail item={item} pid={pid} members={data!.members} />}
+      <ItemDetail key={item.id} item={item} pid={pid} members={data!.members} schedules={data?.result_schedules} onDeleted={() => navigate(brandPath("/plan"), { replace: true })} />
     </div>
   );
 }
 
-/** The developer bundle: one to-do list of every code-fixable task, with a Markdown download for hand-off to a
- *  developer or an AI coding assistant. Ticking a task marks the underlying plan item done (and back). */
-function BundleDetail({ bundle, members, pid, onOpen }: { bundle: PlanItem; members: PlanItem[]; pid: string; onOpen: (id: string) => void }) {
-  const { canEdit } = useBrandAccess();
-  const qc = useQueryClient();
-  const [includeDone, setIncludeDone] = useState(false);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["plan", pid] });
-  const setStatus = useMutation({ mutationFn: ({ id, status }: { id: string; status: string }) => api.post<PlanItem>(`/brands/${pid}/plan/items/${id}/status`, { status }), onSuccess: refresh });
-  const uncomplete = useMutation({ mutationFn: (id: string) => api.post<PlanItem>(`/brands/${pid}/plan/items/${id}/uncomplete`, {}), onSuccess: refresh });
-  const download = useMutation({
-    mutationFn: async () => {
-      const blob = await api.blob(`/brands/${pid}/plan/developer-brief${includeDone ? "?include_done=true" : ""}`);
-      saveBlob(blob, `website-fixes-${new Date().toISOString().slice(0, 10)}.md`);
-    },
-  });
-  const sorted = [...members].sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || b.priority - a.priority);
-  const open = members.filter((i) => i.status !== "done");
-  const pageCount = (i: PlanItem) => i.suggestions?.count ?? (Array.isArray(i.suggestions?.pages) ? i.suggestions.pages.length : 0);
-  return (
-    <div>
-      <div className="mb-4 flex items-start gap-3">
-        <BundleNo />
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold">{bundle.title}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Badge variant="muted">Fix once</Badge>
-            <Badge variant="info">developer</Badge>
-            <span>{members.length - open.length} of {members.length} done</span>
-          </div>
-        </div>
-      </div>
-      <RowSelection rows={sorted} rowKey={r => r.id}><div className="space-y-4 text-sm">
-        <p className="text-muted-foreground">{bundle.why}</p>
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-slate-50 p-3 dark:bg-slate-800/60">
-          <Button size="sm" onClick={() => download.mutate()} disabled={download.isPending || members.length === 0} title="Markdown with every task's affected URLs, steps and done-when condition"><Download className="h-3.5 w-3.5" /> {download.isPending ? "Preparing…" : "Download for developer (.md)"}</Button>
-          <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={includeDone} onChange={(e) => setIncludeDone(e.target.checked)} /> include completed tasks</label>
-          <span className="text-xs text-muted-foreground">Paste the file into Claude Code, Cursor or Copilot and ask it to work through the checklist.</span>
-          <ErrorBox error={download.error} />
-        </div>
-        {canEdit && <><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <BatchActions rows={sorted} actions={[
-          { label: "Mark done", allowed: i => i.status !== "done", run: i => setStatus.mutateAsync({ id: i.id, status: "done" }) },
-          { label: "Reopen", allowed: i => i.status === "done", run: i => uncomplete.mutateAsync(i.id) },
-        ]} /></>}
-        <ul className="divide-y divide-border rounded-md border">
-          {sorted.map((i) => {
-            const done = i.status === "done";
-            return (
-              <li key={i.id} className={cn("flex items-start gap-3 p-3", done && "opacity-60")}><SelectRow row={i} label={i.title} />
-                <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={done} disabled={!canEdit || setStatus.isPending || uncomplete.isPending}
-                  aria-label={done ? `Reopen “${i.title}”` : `Mark “${i.title}” done`}
-                  onChange={() => (done ? uncomplete.mutate(i.id) : setStatus.mutate({ id: i.id, status: "done" }))} />
-                <ItemNo n={i.seq} />
-                <div className="min-w-0 flex-1">
-                  <button type="button" className={cn("text-left font-medium hover:underline", done && "line-through")} onClick={() => onOpen(i.id)}>{i.title}</button>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                    <span>{CATEGORY_LABEL[i.category] ?? i.category}</span>
-                    {pageCount(i) > 0 && <span>· {pageCount(i)} page{pageCount(i) === 1 ? "" : "s"}</span>}
-                    {i.status === "in_progress" && <Badge variant="info">in progress</Badge>}
-                    {i.resolved_at && <Badge variant="success">verified fixed</Badge>}
-                    {i.assignee && <Badge variant="info" title={i.assignee.email}>{i.assignee.name || i.assignee.email}</Badge>}
-                  </div>
-                </div>
-                <div className="shrink-0 text-sm font-semibold tabular-nums text-primary" title="impact">{Math.round(i.impact)}</div>
-              </li>
-            );
-          })}
-        </ul>
-        <ErrorBox error={setStatus.error || uncomplete.error} />
-        <p className="text-xs text-muted-foreground">After the fixes are deployed, re-run the site audit from Run in the sidebar — tasks whose findings disappear are verified and closed automatically.</p>
-      </div></RowSelection>
-    </div>
-  );
-}
+/** Task details are shared by the full page and the drawer. */
+type ItemDetailProps = { item: PlanItem; pid: string; members: Plan["members"]; schedules?: ResultSchedules; onDeleted: () => void };
 
-/** Title, badges, impact and the full working area for one item — shared by the full page and the split-view pane. */
-function ItemDetail({ item, pid, members }: { item: PlanItem; pid: string; members: { id: string; email: string; name: string | null }[] }) {
+function ItemDetail({ item, pid, members, schedules, onDeleted, drawer = false }: ItemDetailProps & { drawer?: boolean }) {
   return (
     <div>
       <div className="mb-4 flex items-start gap-3">
         <ItemNo n={item.seq} />
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-semibold">{item.title}</h1>
+          {!drawer && <h1 className="text-xl font-semibold">{item.title}</h1>}
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Badge variant="muted">{GROUP_LABEL[item.section] ?? item.section}</Badge>
-            <Badge variant="muted">{CATEGORY_LABEL[item.category] ?? item.category}</Badge>
+            <Badge variant="muted">{frequencyLabel(item)}</Badge>
+            <Badge variant="muted">{categoryLabel(item)}</Badge>
+            <TaskStatusBadge item={item} />
+            {item.origin === "ai" && <span>Added by the AI analyst</span>}
+            {item.section === "routine" && item.completions?.length > 0 && (
+              <span>{item.completions.length} {item.completions.length === 1 ? "completion" : "completions"}</span>
+            )}
             {item.affects?.length > 0 && <span className="flex items-center gap-1"><Target className="h-3 w-3" /> Improves {item.affects.map((a) => a.label).join(", ")}</span>}
           </div>
         </div>
-        <div className="shrink-0 text-right">
+        {hasImpactEstimate(item) && <div className="shrink-0 text-right">
           <div className="text-xs text-muted-foreground">impact</div>
           <div className="text-2xl font-semibold tabular-nums text-primary">{Math.round(item.impact)}</div>
-        </div>
+        </div>}
       </div>
-      <ItemWorking item={item} pid={pid} members={members} />
+      <ItemWorking item={item} pid={pid} members={members} schedules={schedules} onDeleted={onDeleted} />
     </div>
   );
 }
 
 /** Everything you do for one item: the explanation, evidence, suggestions and action controls. Rendered on the
  *  item's dedicated page. */
-function ItemWorking({ item, pid, members }: { item: PlanItem; pid: string; members: { id: string; email: string; name: string | null }[] }) {
+function ItemWorking({ item, pid, members, schedules, onDeleted }: ItemDetailProps) {
   const { canEdit } = useBrandAccess();
   const routine = item.section === "routine";
   const qc = useQueryClient();
   const [note, setNote] = useState("");
-  const refresh = () => qc.invalidateQueries({ queryKey: ["plan", pid] });
+  const [resultDraft, setResultDraft] = useState<string | null>(null);
+  const refresh = () => refreshPlan(qc, pid);
   const complete = useMutation({ mutationFn: () => api.post<PlanItem>(`/brands/${pid}/plan/items/${item.id}/complete`, { note: note || null }), onSuccess: () => { setNote(""); refresh(); } });
-  const status = useMutation({ mutationFn: (st: string) => api.post<PlanItem>(`/brands/${pid}/plan/items/${item.id}/status`, { status: st }), onSuccess: refresh });
+  const status = useMutation({
+    mutationFn: (st: string) => api.post<PlanItem>(`/brands/${pid}/plan/items/${item.id}/status`, { status: st, note: note.trim() || undefined }),
+    onSuccess: () => { setNote(""); return refresh(); },
+  });
   const assign = useMutation({ mutationFn: (userId: string | null) => api.post<PlanItem>(`/brands/${pid}/plan/items/${item.id}/assign`, { user_id: userId }), onSuccess: refresh });
   const uncomplete = useMutation({ mutationFn: () => api.post<PlanItem>(`/brands/${pid}/plan/items/${item.id}/uncomplete`, {}), onSuccess: refresh });
-  const { data: linked } = useQuery({ queryKey: ["linked-actions", pid], queryFn: () => api.get<Record<string, { action_id: string; status: string }>>(`/brands/${pid}/actions/linked`) });
-  const tracked = linked?.[item.id];
-  const track = useMutation({
-    mutationFn: () => api.post<{ id: string }>(`/brands/${pid}/plan/items/${item.id}/track`, {}),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["linked-actions", pid] }); qc.invalidateQueries({ queryKey: ["actions", pid] }); refresh(); },
+  const remove = useMutation({
+    mutationFn: () => api.delete(`/brands/${pid}/plan/items/${item.id}`),
+    onSuccess: async () => { onDeleted(); await refresh(); },
+  });
+  const manualResult = resultMode(item) === "manual" && !routine;
+  const saveResult = useMutation({
+    mutationFn: (text: string) => api.put<PlanItem>(`/brands/${pid}/plan/items/${item.id}/manual-result`, { note: text }),
+    onSuccess: () => { setResultDraft(null); return refresh(); },
   });
   const writable = ["content", "video", "community", "backlinks", "ai_visibility", "brand"].includes(item.category);
   const done = item.status === "done";
   const sugg = item.suggestions || {};
   return (
     <div className="space-y-4 text-sm">
-      <p className="text-muted-foreground">{item.why}</p>
+      {item.why && <p className="whitespace-pre-line text-muted-foreground">{item.why}</p>}
+      <PlanItemResults item={item} pid={pid} canEdit={canEdit} schedules={schedules} />
+      {canEdit && done && manualResult && (
+        resultDraft === null ? <Button variant="outline" size="sm" onClick={() => setResultDraft(item.note ?? "")}>{item.note ? "Edit result" : "Add result"}</Button> :
+        <form className="space-y-2" onSubmit={e => { e.preventDefault(); if (resultDraft.trim()) saveResult.mutate(resultDraft.trim()); }}>
+          <Textarea aria-label="Result note" value={resultDraft} onChange={e => setResultDraft(e.target.value)} required />
+          <div className="flex gap-2"><Button size="sm" type="submit" disabled={saveResult.isPending || !resultDraft.trim()}>Save result</Button>
+            <Button size="sm" type="button" variant="ghost" disabled={saveResult.isPending} onClick={() => setResultDraft(null)}>Cancel</Button></div>
+          <ErrorBox error={saveResult.error} />
+        </form>
+      )}
+      {item.note && !(manualResult && done) && <p className="whitespace-pre-wrap break-words"><span className="font-medium">Note</span><br />{item.note}</p>}
+      {item.section === "manual" && !done && (item.target_urls?.length > 0 || item.target_keywords?.length > 0) && (
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Targets · {[...item.target_urls, ...item.target_keywords].join(", ")}</p>
+      )}
       {item.steps?.length > 0 && <ol className="list-decimal pl-5 space-y-1">{item.steps.map((st, n) => <li key={n}><StepText text={st} /></li>)}</ol>}
       {item.source === "business:listings" && <DestinationsPanel pid={pid} />}
       <ScorePanel item={item} />
@@ -593,19 +555,23 @@ function ItemWorking({ item, pid, members }: { item: PlanItem; pid: string; memb
       </div>
       {writable && <ContentPanel pid={pid} item={item} />}
       {canEdit && <div className="flex flex-wrap items-end gap-2 pt-1">
-        <Textarea readOnly={!canEdit} rows={1} className="min-h-[36px] flex-1 min-w-[min(100%,16rem)]" placeholder={routine ? "What did you do? (link, title…)" : "Note (optional)"} value={note} onChange={(e) => setNote(e.target.value)} />
+        {!done && !item.verification_source && <Textarea rows={1} aria-label={manualResult ? "Result note (optional)" : "Task note"} className="min-h-[36px] flex-1 min-w-[min(100%,16rem)]" placeholder={routine ? "What did you do? (link, title…)" : manualResult ? "Result note (optional)" : "Note (optional)"} value={note} onChange={(e) => setNote(e.target.value)} />}
         {routine ? <Button size="sm" onClick={() => complete.mutate()} disabled={complete.isPending}>Mark done today</Button>
+         : item.verification_source ? null
          : done ? <Button size="sm" variant="outline" onClick={() => uncomplete.mutate()} disabled={uncomplete.isPending}><Undo2 className="h-3.5 w-3.5" /> Undo</Button>
                 : <Button size="sm" onClick={() => status.mutate("done")} disabled={status.isPending}>Mark done</Button>}
-        {routine && item.completions?.length > 0 && <Button size="sm" variant="outline" onClick={() => uncomplete.mutate()} disabled={uncomplete.isPending} title="Remove the most recent entry and restore the previous due date"><Undo2 className="h-3.5 w-3.5" /> Undo last</Button>}
-        {!routine && (tracked
-          ? <Link to="/results" className="flex items-center gap-1 text-xs text-primary hover:underline self-center">See the measured result <ArrowRight className="h-3 w-3" /></Link>
-          : <Button size="sm" variant="outline" onClick={() => track.mutate()} disabled={track.isPending} title="Creates a tracked action so we can measure whether this worked">Track the result</Button>)}
-        {!done && <Button size="sm" variant="ghost" onClick={() => status.mutate("skipped")}>Not relevant</Button>}
-        <ErrorBox error={uncomplete.error} />
+        {routine && item.completions?.length > 0 && <Button size="sm" variant="outline" onClick={() => uncomplete.mutate()} disabled={uncomplete.isPending} data-tooltip="Remove the most recent entry and restore the previous due date"><Undo2 className="h-3.5 w-3.5" /> Undo last</Button>}
+        {!routine && item.status === "todo" && <Button size="sm" variant="outline" onClick={() => status.mutate("in_progress")} disabled={status.isPending}>Start task</Button>}
+        {item.status === "skipped" ? <Button size="sm" variant="outline" onClick={() => status.mutate("todo")} disabled={status.isPending}>Reopen</Button>
+          : !done && <Button size="sm" variant="ghost" onClick={() => status.mutate("skipped")} disabled={status.isPending}>Not relevant</Button>}
+        {item.section === "manual" && <Button size="sm" variant="ghost" className="text-red-700 dark:text-red-300" disabled={remove.isPending}
+          onClick={() => { if (window.confirm(`Remove “${item.title}” and its recorded results?`)) remove.mutate(); }}>Remove task</Button>}
+        <ErrorBox error={complete.error || status.error || uncomplete.error || remove.error} />
       </div>}
-      {routine && item.completions?.length > 0 && (
-        <div className="text-xs text-muted-foreground"><b>History:</b> {item.completions.slice(-5).reverse().map((c, n) => <div key={n}><TimeAgo value={c.at} />{c.note ? ` — ${c.note}` : ""}</div>)}</div>
+      {routine && item.completions?.length > 1 && (
+        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Earlier completions</summary>
+          {item.completions.slice(0, -1).reverse().map((c, n) => <div key={n}><TimeAgo value={c.at} />{c.note ? ` — ${c.note}` : ""}</div>)}
+        </details>
       )}
     </div>
   );
@@ -650,9 +616,9 @@ function DestinationsPanel({ pid }: { pid: string }) {
           <TBody>
             {data.destinations.map((d) => (
               <TR key={d.slug}><TD><SelectRow row={d} label={d.name} /></TD>
-                <TD><div className="font-medium">{d.name}</div>{d.description && <div className="max-w-md truncate text-xs text-muted-foreground" title={d.description}>{d.description}</div>}</TD>
+                <TD><div className="font-medium">{d.name}</div>{d.description && <div className="max-w-md truncate text-xs text-muted-foreground" data-tooltip={d.description}>{d.description}</div>}</TD>
                 <TD className="whitespace-nowrap text-xs text-muted-foreground">{d.type}</TD>
-                <TD className="max-w-xs text-xs text-muted-foreground"><span className="line-clamp-2" title={d.audience ?? ""}>{d.audience ?? "—"}</span></TD>
+                <TD className="max-w-xs text-xs text-muted-foreground"><span className="line-clamp-2" data-tooltip={d.audience ?? ""}>{d.audience ?? "—"}</span></TD>
                 <TD className="text-right tabular-nums text-xs">{d.domain_rating ?? "—"}</TD>
                 <TD className="whitespace-nowrap text-xs text-muted-foreground">{d.pricing ?? "—"}</TD>
                 <TD className="text-right">{link(d) && <a className="inline-flex items-center gap-1 text-xs text-primary hover:underline" href={link(d)} target="_blank" rel="noreferrer">Submit <ExternalLink className="h-3 w-3" /></a>}</TD>
@@ -670,9 +636,9 @@ function DestinationsPanel({ pid }: { pid: string }) {
                 </TR>
                 {showReddit && data.reddit.subreddits.map((d) => (
                   <TR key={d.slug} className="bg-slate-50/60 dark:bg-slate-800/40"><TD><SelectRow row={d} label={d.name} /></TD>
-                    <TD className="pl-9"><div className="font-medium">{d.name}</div>{d.description && <div className="max-w-md truncate text-xs text-muted-foreground" title={d.description}>{d.description}</div>}</TD>
+                    <TD className="pl-9"><div className="font-medium">{d.name}</div>{d.description && <div className="max-w-md truncate text-xs text-muted-foreground" data-tooltip={d.description}>{d.description}</div>}</TD>
                     <TD className="text-xs text-muted-foreground">subreddit</TD>
-                    <TD className="max-w-xs text-xs text-muted-foreground"><span className="line-clamp-2" title={d.audience ?? ""}>{d.audience ?? "—"}</span></TD>
+                    <TD className="max-w-xs text-xs text-muted-foreground"><span className="line-clamp-2" data-tooltip={d.audience ?? ""}>{d.audience ?? "—"}</span></TD>
                     <TD className="text-right tabular-nums text-xs">{d.domain_rating ?? "—"}</TD>
                     <TD className="text-xs text-muted-foreground">—</TD>
                     <TD className="text-right">{link(d) && <a className="inline-flex items-center gap-1 text-xs text-primary hover:underline" href={link(d)} target="_blank" rel="noreferrer">Open <ExternalLink className="h-3 w-3" /></a>}</TD>
@@ -766,7 +732,7 @@ function ContentPanel({ pid, item }: { pid: string; item: PlanItem }) {
             </Select>
           )}
           <Textarea readOnly={!canEdit} rows={2} placeholder="Anything specific to include? (optional)" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          {writers && writers.writers.length === 0 && <p className="text-xs text-amber-700 dark:text-amber-300">No AI provider configured. Add one under Configurations.</p>}
+          {writers && writers.writers.length === 0 && <p className="text-xs text-amber-700 dark:text-amber-300">No AI provider configured. Add one under Providers.</p>}
           <Button size="sm" onClick={() => generate.mutate()} disabled={generate.isPending || !form.topic}><SparkIcon className="h-3 w-3" /> {generate.isPending ? "Writing…" : "Generate draft"}</Button>
           {generate.isSuccess && <span className="ml-2 text-xs text-muted-foreground">Writing…</span>}
           <ErrorBox error={generate.error} />
@@ -830,7 +796,7 @@ function DraftCard({ pid, draft, itemId }: { pid: string; draft: ContentDraft; i
 function PathLink({ url, showHost = false }: { url: string; showHost?: boolean }) {
   const shown = (showHost ? url : url.replace(/^https?:\/\/[^/]+/, "")) || "/";
   return (
-    <a className="inline-block max-w-full truncate align-bottom text-primary hover:underline" href={url} target="_blank" rel="noreferrer" title={url}>
+    <a className="inline-block max-w-full truncate align-bottom text-primary hover:underline" href={url} target="_blank" rel="noreferrer" data-tooltip={url}>
       {shown}
     </a>
   );
@@ -936,7 +902,7 @@ function Suggestions({ s }: { s: Record<string, any> }) {
     blocks.push(panel(objects ? "Keywords with no page yet" : "Suggested from your own search data",
       <div className="flex flex-wrap gap-1 text-xs">{s.keywords.map((k: any, i: number) => (
         <code key={i} className="rounded border bg-white dark:bg-slate-900 px-1.5 py-0.5"
-              title={k?.importance != null ? `importance ${k.importance}` : undefined}>
+              data-tooltip={k?.importance != null ? `importance ${k.importance}` : undefined}>
           {typeof k === "string" ? k : String(k?.keyword ?? "")}
         </code>))}</div>, "kw"));
   }

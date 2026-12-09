@@ -129,7 +129,7 @@ function ConnectionRow({ conn, peer, provider, onRemove }: {
   const method = conn.config.auth_mode === "oauth" ? "OAuth" : provider.key === "bing_webmaster" ? "API key" : "Service Account";
   return <li className="flex flex-wrap items-center gap-2 py-1 text-sm">
     <div className="min-w-0 flex-1 basis-32 break-all">
-      {conn.provider_account_id ? <span title={conn.provider_account_id}>{shortenLoginId(conn.provider_account_id)}</span>
+      {conn.provider_account_id ? <span tabIndex={0} data-tooltip={conn.provider_account_id}>{shortenLoginId(conn.provider_account_id)}</span>
         : <span className="text-muted-foreground">{method === "OAuth" ? "Reconnect to identify login" : "Login ID unavailable"}</span>}
     </div>
     <Badge variant="outline">{method}</Badge>
@@ -137,9 +137,9 @@ function ConnectionRow({ conn, peer, provider, onRemove }: {
     <div className="ml-auto flex items-center">
       {method === "OAuth" && <OAuthButton iconOnly reconnect={provider.key === "bing_webmaster" || !!conn.credential_preview.refresh_token}
         endpoint={`/integrations/connections/${conn.id}/${provider.key === "bing_webmaster" ? "bing" : "google"}/oauth/start`} />}
-      <Button size="icon" variant="ghost" className="h-8 w-8" title="Test connection" aria-label="Test connection"
+      <Button size="icon" variant="ghost" className="h-8 w-8" data-tooltip="Test connection" aria-label="Test connection"
         onClick={() => test.mutate()} disabled={test.isPending}><BugPlay className="h-4 w-4" /></Button>
-      <Button size="icon" variant="ghost" className="h-8 w-8" title="Remove" aria-label="Remove" onClick={onRemove}><Trash2 className="h-4 w-4" /></Button>
+      <Button size="icon" variant="ghost" className="h-8 w-8" data-tooltip="Remove" aria-label="Remove" onClick={onRemove}><Trash2 className="h-4 w-4" /></Button>
     </div>
     {test.isPending && <span role="status" className="w-full text-xs text-muted-foreground">Testing connection…</span>}
     {test.data && <span role="status" className={`w-full text-xs ${test.data.ok ? "text-muted-foreground" : "text-destructive"}`}>{test.data.message}</span>}
@@ -167,7 +167,7 @@ function OAuthButton({ endpoint, disabled, iconOnly, reconnect }: {
   const Icon = reconnect ? RefreshCw : Link2;
   return <>
     <Button size={iconOnly ? "icon" : "sm"} variant={iconOnly ? "ghost" : "outline"} className={iconOnly ? "h-8 w-8" : undefined}
-      title={`${label} (opens in a new tab)`} aria-label={label} disabled={disabled || start.isPending} onClick={() => {
+      data-tooltip={`${label} (opens in a new tab)`} aria-label={label} disabled={disabled || start.isPending} onClick={() => {
         const tab = window.open("about:blank", "_blank");
         if (tab) tab.opener = null;
         start.mutate(tab);

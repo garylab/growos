@@ -45,7 +45,7 @@ export function SelectAllRows({ rows }: { rows?: readonly unknown[] }) {
   const { keys, selected, setSelected, busy } = selection;
   const all = new Set(rows ? rows.flatMap(row => keys.has(row) ? [keys.get(row)!] : []) : keys.values());
   const checked = [...all].filter(key => selected.has(key)).length;
-  return <input type="checkbox" aria-label="Select all matching rows" title="Select all matching rows"
+  return <input type="checkbox" aria-label="Select all matching rows" data-tooltip="Select all matching rows"
     disabled={busy || !all.size} checked={!!all.size && checked === all.size}
     ref={el => { if (el) el.indeterminate = checked > 0 && checked < all.size; }}
     onClick={e => e.stopPropagation()} onChange={e => {

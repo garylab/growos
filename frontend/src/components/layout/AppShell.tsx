@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ArrowUp, ChevronDown, Home, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Moon, Sun } from "lucide-react";
+import { ArrowUp, ChevronDown, Home, LogOut, PanelLeftClose, PanelLeftOpen, PanelRightClose, MessageCircle, Moon, Sun } from "lucide-react";
 import { ENTRY_NAV, NAV, firstTab, sectionTab, tabHref, type NavItem } from "@/lib/nav";
 import { api } from "@/lib/api";
 import { samePageUnder, useBrandId, useBrandPath, useBrands } from "@/hooks/useBrand";
@@ -83,6 +83,9 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const { canEdit, canManage } = useBrandAccess();
   const user = useAppStore((s) => s.user);
   const accountAdmin = !user || user.role === "admin";
+  const menu = entry
+    ? ENTRY_NAV.filter(item => accountAdmin || !item.adminOnly)
+    : NAV.filter(item => item.to === "/jobs" ? canEdit : canManage || !ADMIN_PAGES.has(item.to));
   const [navOpen, setNavOpen] = useState(false);
 
   const [navCollapsed, setNavCollapsed] = useState(false);
@@ -92,7 +95,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const toggleStyle = "relative z-10 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground";
 
   const backToRoot = !entry && (
-    <Link to="/" title="Back to brands" aria-label="Back to brands" onClick={() => setNavOpen(false)}
+    <Link to="/" data-tooltip="Back to brands" aria-label="Back to brands" onClick={() => setNavOpen(false)}
       className="rounded-md p-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <ArrowUp className="h-5 w-5" aria-hidden="true" />
     </Link>
@@ -111,9 +114,9 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
         )}
       >
         <div className="flex items-start gap-2 px-3 py-4">
-          <Link to="/" title="Home" aria-label="Home" onClick={() => setNavOpen(false)} className="rounded-md py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Home className="h-5 w-5" /></Link>
+          <Link to="/" data-tooltip="Home" aria-label="Home" onClick={() => setNavOpen(false)} className="rounded-md py-1.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Home className="h-5 w-5" /></Link>
           <div className="flex min-w-0 flex-col items-start gap-1.5 [&>div]:max-w-full">
-            <Link to="/" title="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
+            <Link to="/" data-tooltip="Home" onClick={() => setNavOpen(false)} className="rounded py-0.5 text-lg font-bold tracking-tight focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">GrowOS</Link>
             {entry && <AccountSwitcher />}
           </div>
           <div className="ml-auto flex items-center gap-1">
@@ -131,24 +134,34 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           </Select>
         </div>}
         <nav className="flex-1 overflow-y-auto overscroll-y-contain px-2 py-3 space-y-0.5">
-          {(entry ? ENTRY_NAV.filter((item) => accountAdmin || !item.adminOnly) : NAV.filter((item) => canManage || !ADMIN_PAGES.has(item.to)).map((item) => ({ ...item, to: scopedPath(item.to) }))).map((item) => (
-            <Fragment key={item.to}>
+          {menu.map(item => {
+            const destination = entry ? item : { ...item, to: scopedPath(item.to) };
+            const link = <NavEntry item={destination} onNavigate={() => setNavOpen(false)} />;
+            return <Fragment key={destination.to}>
               {item.dividerBefore && <MenuDivider />}
-              <NavEntry item={item} onNavigate={() => setNavOpen(false)} />
-            </Fragment>
-          ))}
-          {!entry && canEdit && <><MenuDivider /><RunJobsButton /></>}
+              {item.to === "/jobs" ? (
+                <div className="flex items-center gap-1 pr-1">
+                  <div className="min-w-0 flex-1">
+                    {canManage ? link : <span className="flex items-center gap-2 px-3 py-2 text-sm">
+                      <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />{item.label}
+                    </span>}
+                  </div>
+                  <RunJobsButton />
+                </div>
+              ) : link}
+            </Fragment>;
+          })}
         </nav>
         <div className="flex items-center gap-1 border-t px-2 py-2 text-muted-foreground">
           <UserMenu />
           <NotificationBell onNavigate={() => setNavOpen(false)} />
-          <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-label="Toggle dark mode" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
-          <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut className="h-4 w-4" /></button>
+          <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" data-tooltip={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-label="Toggle dark mode" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
+          <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" data-tooltip="Sign out" aria-label="Sign out" onClick={signOut}><LogOut className="h-4 w-4" /></button>
         </div>
       </aside>
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <header className="flex shrink-0 items-center gap-3 border-b bg-white px-3 py-1 dark:bg-slate-900 lg:hidden">
-          <Link to="/" title="Home" aria-label="Home" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><Home className="h-5 w-5" /></Link>
+          <Link to="/" data-tooltip="Home" aria-label="Home" className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"><Home className="h-5 w-5" /></Link>
           <div className="flex min-w-0 flex-col items-start gap-1.5 [&>div]:max-w-full">
             <Link to="/" className="rounded font-bold tracking-tight">GrowOS</Link>
             {entry && <AccountSwitcher />}
@@ -161,14 +174,14 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
         <main className="workspace min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
           <div className="flow-root w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
             <button aria-label="Open menu" aria-expanded={navOpen} className={cn(toggleStyle, "float-left mr-2 lg:hidden")} onClick={() => setNavOpen(true)}><PanelLeftOpen className="h-4 w-4" /></button>
-            <button aria-label={navCollapsed ? "Open menu" : "Collapse menu"} title={navCollapsed ? "Open menu" : "Collapse menu"}
+            <button aria-label={navCollapsed ? "Open menu" : "Collapse menu"} data-tooltip={navCollapsed ? "Open menu" : "Collapse menu"}
               aria-expanded={!navCollapsed} className={cn(toggleStyle, "float-left mr-2 hidden lg:block")} onClick={() => setNavCollapsed(v => !v)}>
               {navCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
-            {!entry && currentBrand && <button ref={chatTrigger} title={chatOpen ? "Collapse brand chat" : "Open brand chat"}
-              aria-label={chatOpen ? "Collapse brand chat" : "Brand chat"} aria-expanded={chatOpen}
-              className={cn(toggleStyle, "float-right ml-2")} onClick={() => setChatOpen(!chatOpen)}>
-              {chatOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+            {!entry && currentBrand && <button ref={chatTrigger} data-tooltip={chatOpen ? "Collapse brand chat" : "Open brand chat"}
+              aria-label={chatOpen ? "Collapse brand chat" : undefined} aria-expanded={chatOpen}
+              className={cn(toggleStyle, "float-right ml-2 inline-flex items-center gap-1.5 text-sm font-medium")} onClick={() => setChatOpen(!chatOpen)}>
+              {chatOpen ? <PanelRightClose className="h-4 w-4" /> : <><MessageCircle aria-hidden="true" className="h-4 w-4" />Ask</>}
             </button>}
             {/* Keyed by URL so the boundary resets when you navigate away from a page that crashed. */}
             <ErrorBoundary key={location.pathname + location.search}>

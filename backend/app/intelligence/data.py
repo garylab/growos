@@ -343,7 +343,7 @@ def latest_performance(db: Session, domain_id: uuid.UUID) -> list[PerformanceObs
            .group_by(PerformanceObservation.url, PerformanceObservation.strategy, PerformanceObservation.measurement_type).subquery())
     q = select(PerformanceObservation).join(sub, and_(PerformanceObservation.url == sub.c.url, PerformanceObservation.strategy == sub.c.strategy,
                                                     PerformanceObservation.measurement_type == sub.c.measurement_type,
-                                                    PerformanceObservation.observed_at == sub.c.t))
+                                                    PerformanceObservation.observed_at == sub.c.t)).where(PerformanceObservation.domain_id == domain_id)
     return db.scalars(q).all()
 
 

@@ -149,7 +149,7 @@ def inspect(run_id: uuid.UUID, code: str | None = None, inspector: str | None = 
     if result.get("pages_skipped_unrendered"):
         result["note"] += (f" {result['pages_skipped_unrendered']} page(s) were skipped because they arrived as an "
                            "empty app shell: their content is built by JavaScript, which this check does not run. "
-                           "Connect SerpApi Extract under Configurations → Website crawling to inspect them.")
+                           "Connect SerpApi Extract under Providers → Website crawling to inspect them.")
     elif result.get("pages_rendered"):
         result["note"] += f" {result['pages_rendered']} page(s) needed JavaScript and were rendered via SerpApi Extract."
     return result
@@ -270,7 +270,7 @@ def backlinks(domain: Domain = Depends(get_domain), limit: int = Query(500, le=2
                          .order_by(desc(ReferringDomain.observed_on)).limit(1))
     if provider is None:
         return {"available": False, "connected_provider": connected_provider(db, domain.brand_id),
-                "reason": "No backlink data yet. Connect a provider under Configurations → Backlinks, then run a sync."}
+                "reason": "No backlink data yet. Connect a provider under Providers → Backlinks, then run a sync."}
     days = db.scalars(select(ReferringDomain.observed_on).where(ReferringDomain.domain_id == domain.id,
                                                                 ReferringDomain.provider_key == provider)
                       .group_by(ReferringDomain.observed_on).order_by(desc(ReferringDomain.observed_on)).limit(2)).all()
@@ -405,7 +405,7 @@ def keyword_metrics(brand: Brand = Depends(get_brand), db: Session = Depends(get
     latest = _latest_day(db, KeywordMetric, KeywordMetric.brand_id == brand.id)
     if latest is None:
         return {"available": False, "connected_provider": connected_provider(db, brand.id, "keyword_metrics"),
-                "reason": "No keyword data yet. Connect a provider that prices keywords under Configurations → "
+                "reason": "No keyword data yet. Connect a provider that prices keywords under Providers → "
                           "Keyword & SERP data, then sync."}
     days = db.scalars(select(KeywordMetric.observed_on).where(KeywordMetric.brand_id == brand.id)
                       .group_by(KeywordMetric.observed_on).order_by(desc(KeywordMetric.observed_on)).limit(2)).all()

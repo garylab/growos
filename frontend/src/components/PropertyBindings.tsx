@@ -58,7 +58,7 @@ export function PropertyBindingsCard() {
   return (
     <div className="space-y-3 pt-3">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button size="sm" variant="outline" className="px-2" aria-label="Reload properties" title="Reload properties"
+        <Button size="sm" variant="outline" className="px-2" aria-label="Reload properties" data-tooltip="Reload properties"
           onClick={() => refresh.mutate()} disabled={refresh.isPending}>
           <RefreshCw className={`h-3.5 w-3.5 ${refresh.isPending ? "animate-spin" : ""}`} />
         </Button>
@@ -79,7 +79,7 @@ export function PropertyBindingsCard() {
         <Table>
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
             <TH>Brand</TH>
-            {COLUMNS.map((c) => <TH key={c.key}><div className="flex items-center gap-1.5"><span title={c.name}>{c.shortName}{c.key === bing.key ? "" : " name"}</span><InfoHint label={`${c.heading} explanation`} width="w-80" hover>{c.hint}</InfoHint><span className="ml-auto text-right font-normal">{c.field === "ga4_property" ? "Account ID / Property ID" : "Connection ID"}</span></div></TH>)}
+            {COLUMNS.map((c) => <TH key={c.key}><div className="flex items-center gap-1.5"><span data-tooltip={c.name}>{c.shortName}{c.key === bing.key ? "" : " name"}</span><InfoHint label={`${c.heading} explanation`} width="w-80" hover>{c.hint}</InfoHint><span className="ml-auto text-right font-normal">{c.field === "ga4_property" ? "Account ID / Property ID" : "Connection ID"}</span></div></TH>)}
           </TR></THead>
           <TBody>
             {data.domains.map((d) => {
@@ -123,8 +123,8 @@ export function PropertyBindingsCard() {
                         value={selected ?? (current ? saved : empty)} menuPlacement="auto" menuPosition="fixed" menuPortalTarget={document.body}
                         options={menuOptions}
                         formatOptionLabel={o => <div className="flex items-center justify-between gap-3">
-                          <span className="min-w-0 truncate" title={o.property?.connection_name}>{o.label}</span>
-                          {o.ids && <span className="min-w-0 truncate text-right text-xs tabular-nums text-muted-foreground" title={o.ids}>{o.ids}</span>}
+                          <span className="min-w-0 truncate" data-tooltip={o.property?.connection_name}>{o.label}</span>
+                          {o.ids && <span className="min-w-0 truncate text-right text-xs tabular-nums text-muted-foreground" data-tooltip={o.ids}>{o.ids}</span>}
                         </div>}
                         getOptionLabel={o => [o.label, o.ids].filter(Boolean).join(" ")}
                         onChange={o => {

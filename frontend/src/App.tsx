@@ -13,8 +13,7 @@ import { SeoPage } from "@/pages/Seo";
 import { AIVisibilityPage } from "@/pages/AIVisibility";
 import { BrandPage } from "@/pages/Brand";
 import { CompetitorsPage } from "@/pages/Competitors";
-import { ActionsPage } from "@/pages/Actions";
-import { ConfigurationsPage } from "@/pages/Configurations";
+import { ProvidersPage } from "@/pages/Providers";
 import { ConnectionsPage } from "@/pages/Connections";
 import { SettingsPage } from "@/pages/Settings";
 import { JobsPage } from "@/pages/Jobs";
@@ -83,7 +82,7 @@ function Gate() {
         <Route path="/team" element={<TeamPage />} />
         <Route element={<AccountAdminOnly />}>
           <Route path="/setup" element={<Setup />} />
-          <Route path="/configurations" element={<ConfigurationsPage />} />
+          <Route path="/providers" element={<ProvidersPage />} />
           <Route path="/connections" element={<ConnectionsPage />} />
         </Route>
         <Route path="/account/notifications" element={<NotificationsPage />} />
@@ -100,8 +99,8 @@ function Gate() {
         <Route path="geo/:tab?" element={<AIVisibilityPage />} />
         <Route path="brand/:tab?" element={<BrandPage />} />
         <Route path="competitors/:tab?" element={<CompetitorsPage />} />
-        <Route path="results" element={<ActionsPage />} />
-        <Route path="actions" element={<Navigate to="../results" replace />} />
+        <Route path="results" element={<Navigate to="../plan?status=all" replace />} />
+        <Route path="actions" element={<Navigate to="../plan?status=all" replace />} />
         <Route element={<BrandAdminOnly />}>
           <Route path="jobs" element={<JobsPage />} />
           <Route path="settings" element={<SettingsPage />} />

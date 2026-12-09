@@ -37,7 +37,7 @@ function RegistrationCard({ me }: { me: Me }) {
           <dt className="text-muted-foreground">Name</dt>
           <dd>{me.name || "—"}</dd>
           <dt className="text-muted-foreground">Email</dt>
-          <dd className="truncate" title={me.email}>{me.email}</dd>
+          <dd className="truncate" data-tooltip={me.email}>{me.email}</dd>
           <dt className="text-muted-foreground">Status</dt>
           <dd>{me.is_active ? "Active" : <span className="text-red-600 dark:text-red-400">Disabled</span>}</dd>
           <dt className="text-muted-foreground">Last signed in</dt>

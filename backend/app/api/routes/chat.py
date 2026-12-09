@@ -102,7 +102,7 @@ def _stream(brand_id, question, history, turn_id, attempt, conversation_id):
         yield frame({"type": "error", "message": error})
 
 
-NO_PROVIDER = "Choose a chat provider and model under Configurations → LLM settings to use brand chat."
+NO_PROVIDER = "Choose a chat provider and model under Providers → LLM settings to use brand chat."
 ANALYST_ERROR = "The chat model could not complete this answer. Try again or check the chat provider in LLM settings."
 
 

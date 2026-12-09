@@ -10,7 +10,7 @@ export function UserMenu() {
   return (
     <NavLink
       to="/profile"
-      title={`${label} — your profile`}
+      data-tooltip={`${label} — your profile`}
       className={({ isActive }) => cn(
         "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800",
         isActive && "bg-slate-100 dark:bg-slate-800",

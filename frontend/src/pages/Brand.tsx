@@ -102,7 +102,7 @@ export function BrandPage() {
                 <TD className="text-xs whitespace-nowrap">{m.source_name ?? m.provider_key}</TD>
                 <TD className="text-xs whitespace-nowrap">{m.engagement.author_url ? <a className="text-primary hover:underline" href={String(m.engagement.author_url)} target="_blank" rel="noreferrer">{m.author ?? "View profile"}</a> : (m.author ?? "—")}</TD>
                 <TD><Badge variant={m.entity_type === "brand" ? "default" : "warning"}>{m.entity_name}</Badge></TD>
-                <TD className="max-w-md text-sm"><a className="font-medium text-primary hover:underline" href={m.source_url ?? "#"} target="_blank" rel="noreferrer">{mentionLinkLabel(m)}</a><div className="text-xs text-muted-foreground line-clamp-2 cursor-help" title={m.content_excerpt ?? undefined}>{m.content_excerpt}</div></TD>
+                <TD className="max-w-md text-sm"><a className="font-medium text-primary hover:underline" href={m.source_url ?? "#"} target="_blank" rel="noreferrer">{mentionLinkLabel(m)}</a><div className="text-xs text-muted-foreground line-clamp-2 cursor-help" data-tooltip={m.content_excerpt ?? undefined}>{m.content_excerpt}</div></TD>
                 <TD><StatusBadge status={m.sentiment} /></TD>
                 <TD className="text-xs">{m.intent !== "none" ? m.intent.replace(/_/g, " ") : "—"}</TD>
                 <TD className="text-xs">{m.topics.join(", ")}</TD>

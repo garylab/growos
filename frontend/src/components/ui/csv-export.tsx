@@ -61,11 +61,11 @@ export function CsvExportButton<T>({ filename, rows, columns, actions, defaultRo
   return (
     <span className="inline-flex items-center gap-2">
       <BatchActions rows={rows} actions={actions} />
-      <Button size="sm" variant="outline" className="px-2" onClick={refresh} disabled={refreshing} aria-label="Refresh data" title="Refresh data">
+      <Button size="sm" variant="outline" className="px-2" onClick={refresh} disabled={refreshing} aria-label="Refresh data" data-tooltip="Refresh data">
         <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <Button size="icon" variant="outline" onClick={() => { setSubset(selection?.selected.size ? rows.filter(row => selection.selected.has(selection.keys.get(row)!)) : null); setOpen(true); }} aria-label={label} title={label}>
+        <Button size="icon" variant="outline" onClick={() => { setSubset(selection?.selected.size ? rows.filter(row => selection.selected.has(selection.keys.get(row)!)) : null); setOpen(true); }} aria-label={label} data-tooltip={label}>
           <Download className="h-4 w-4" />
         </Button>
         <DialogContent title="Export CSV" description={`${exportItems.length} matching row${exportItems.length === 1 ? "" : "s"}. Select the columns to include.`}>

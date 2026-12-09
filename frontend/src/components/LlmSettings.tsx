@@ -65,7 +65,7 @@ function ModelPicker({ purpose, choice, data, onChange }: {
           }}
         />
         <Button type="button" size="icon" variant="ghost" className="h-9 w-8 shrink-0" disabled={catalog.isFetching || refreshing}
-          title="Refresh models" aria-label={`Refresh ${purpose.toLowerCase()} models`} onClick={() => refresh.mutate(selected.id)}>
+          data-tooltip="Refresh models" aria-label={`Refresh ${purpose.toLowerCase()} models`} onClick={() => refresh.mutate(selected.id)}>
           <RefreshCw className={`h-4 w-4 ${catalog.isFetching || refreshing ? "animate-spin" : ""}`} />
         </Button>
       </div>
@@ -126,10 +126,10 @@ export function LlmSettings() {
   const [open, setOpen] = useState(false);
   const query = useQuery({ queryKey: ["llm-settings"], queryFn: () => api.get<SettingsData>("/integrations/llm-settings"), enabled: open });
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button variant="ghost" size="icon" aria-label="LLM settings" title="LLM settings">
+    <DialogTrigger asChild><Button variant="ghost" size="icon" aria-label="LLM settings" data-tooltip="LLM settings">
       <Settings className="h-4 w-4" />
     </Button></DialogTrigger>
-    <DialogContent title="LLM settings" className="left-auto right-0 top-0 h-dvh max-h-dvh max-w-xl translate-x-0 translate-y-0 rounded-none">
+    <DialogContent title="LLM settings" drawer>
       {query.isLoading && <Loading />}
       <ErrorBox error={query.error} />
       {query.data && <SettingsForm data={query.data} close={() => setOpen(false)} />}

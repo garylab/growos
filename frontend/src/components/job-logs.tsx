@@ -24,7 +24,7 @@ export function JobLogs({ jobId }: { jobId: string }) {
         {copyState === "failed" && <span className="text-xs text-red-600 dark:text-red-300">Could not copy</span>}
         <Button size="icon" variant="outline" onClick={copyLogs} disabled={!logText}
           className="h-8 w-8" aria-label={copyState === "copied" ? "Logs copied" : "Copy logs"}
-          title={copyState === "copied" ? "Copied" : "Copy logs"}>
+          data-tooltip={copyState === "copied" ? "Copied" : "Copy logs"}>
           {copyState === "copied" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
         </Button>
       </div>

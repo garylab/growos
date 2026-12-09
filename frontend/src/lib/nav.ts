@@ -1,4 +1,4 @@
-import { BarChart3, Bot, Building2, ClipboardCheck, LayoutDashboard, ListChecks, ListTodo, Megaphone, Plug, SlidersHorizontal, Settings, UserCog, UserRound, Users, type LucideIcon } from "lucide-react";
+import { BarChart3, Bot, Building2, ClipboardCheck, LayoutDashboard, ListTodo, Megaphone, Plug, SlidersHorizontal, Settings, UserCog, UserRound, Users, type LucideIcon } from "lucide-react";
 
 export interface NavTab {
   id: string;
@@ -53,7 +53,6 @@ const competitors: NavTab[] = [
 export const NAV: NavItem[] = [
   { to: "/overview", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/plan", label: "Growth Plan", icon: ClipboardCheck },
-  { to: "/results", label: "Results", icon: ListChecks },
   { to: "/geo", label: "GEO AI Visibility", icon: Bot, tabs: geo, dividerBefore: true },
   { to: "/seo", label: "SEO Performance", icon: BarChart3, tabs: seo },
   { to: "/brand", label: "Brand Monitoring", icon: Megaphone, tabs: brandMonitoring },
@@ -66,7 +65,7 @@ export const ENTRY_NAV: NavItem[] = [
   { to: "/", label: "Brands", icon: Building2, end: true },
   // Provider keys are the account's, shared by every brand, so they are managed here rather than brand by brand.
   { to: "/connections", label: "Connections", icon: Plug, adminOnly: true },
-  { to: "/configurations", label: "Configurations", icon: SlidersHorizontal, adminOnly: true },
+  { to: "/providers", label: "Providers", icon: SlidersHorizontal, adminOnly: true },
   { to: "/team", label: "Members", icon: UserCog },
   { to: "/account", label: "Account", icon: UserRound },
 ];

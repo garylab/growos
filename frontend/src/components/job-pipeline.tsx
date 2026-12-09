@@ -47,7 +47,7 @@ function JobBox({ job, onOpen }: { job: Job; onOpen: () => void }) {
   const domain = typeof job.params?.domain_id === "string" ? String(job.params.domain_id).slice(0, 8) : null;
   return (
     <li className="relative before:absolute before:-left-4 before:top-7 before:w-4 before:border-t before:border-slate-300 dark:before:border-slate-700">
-      <button type="button" onClick={onOpen} title={`${title} — ${jobCaption(job)}`}
+      <button type="button" onClick={onOpen} data-tooltip={`${title} — ${jobCaption(job)}`}
         className={cn("w-full rounded-lg border bg-white p-3 text-left shadow-sm transition-colors hover:border-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-slate-900", style.box)}>
         <span className="flex items-start gap-2">
           <Icon aria-hidden="true" className={cn("mt-0.5 h-4 w-4 shrink-0", style.iconClass, style.spin && "animate-spin")} />

@@ -130,7 +130,7 @@ def _generic_details(sugg: dict[str, Any]) -> list[str]:
     """Any other structured hints the rule attached (robots URL, missing tags, blocked crawlers, detected signals…)."""
     rows = []
     for k, v in sugg.items():
-        if k in _SKIP_SUGGESTION_KEYS or v in (None, "", [], {}):
+        if k.startswith("verification_") or k in _SKIP_SUGGESTION_KEYS or v in (None, "", [], {}):
             continue
         label = k.replace("_", " ")
         if isinstance(v, (str, int, float, bool)):

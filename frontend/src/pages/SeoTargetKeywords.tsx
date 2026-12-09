@@ -46,7 +46,7 @@ export function TargetKeywordsTab({ pid }: { pid: string }) {
         <CardTitle info="Keywords you want to be found for. Volume, difficulty and CPC come from the connected keyword provider and are estimates, not measurements. Only target keywords are priced and rank-checked.">Target</CardTitle>
         {canEdit && <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={suggest} disabled={enqueue.isPending}
-                  title="Read this brand's website — Search Console demand, the page copy, then an AI reading of the site — and propose keywords. The first run fills this list; later runs only add inspiration.">Suggest from website</Button>
+                  data-tooltip="Read this brand's website — Search Console demand, the page copy, then an AI reading of the site — and propose keywords. The first run fills this list; later runs only add inspiration.">Suggest from website</Button>
           <Button size="sm" onClick={() => setAddOpen(true)}>Add</Button>
         </div>}
         </div>
@@ -65,8 +65,8 @@ export function TargetKeywordsTab({ pid }: { pid: string }) {
         <div className="mb-3 flex items-center justify-between gap-3">
         <CardTitle info="Ideas found through keyword discovery. They are not tracked or priced until promoted.">Inspiration</CardTitle>
         {canEdit && <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={suggest} disabled={enqueue.isPending} title="Propose keywords from your own website: Search Console demand, your page copy, then an AI reading of the site.">Suggest from website</Button>
-          <Button size="sm" variant="outline" onClick={() => enqueue.mutate({ task_type: "discover_keywords", params: {} })} disabled={enqueue.isPending} title="Expand your target keywords into ideas using Google autocomplete, People Also Ask and Trends.">Discover</Button>
+          <Button size="sm" variant="outline" onClick={suggest} disabled={enqueue.isPending} data-tooltip="Propose keywords from your own website: Search Console demand, your page copy, then an AI reading of the site.">Suggest from website</Button>
+          <Button size="sm" variant="outline" onClick={() => enqueue.mutate({ task_type: "discover_keywords", params: {} })} disabled={enqueue.isPending} data-tooltip="Expand your target keywords into ideas using Google autocomplete, People Also Ask and Trends.">Discover</Button>
         </div>}
         </div>
         <div className="flex-1">
@@ -138,7 +138,7 @@ function KeywordTable({ pid, keywords, onDelete }: { pid: string; keywords: Keyw
   if (!keywords.length) return <p className="text-sm text-muted-foreground">No target keywords yet.</p>;
   return <RowSelection rows={rows} rowKey={r => r.id}>
     {data?.available ? <p className="text-xs text-muted-foreground">{data.provider} · {data.observed_on} · {fmtInt(data.totals!.total_volume)} searches/mo across {data.totals!.keywords} priced keyword(s){data.totals!.unpriced > 0 && ` · ${data.totals!.unpriced} not priced yet`}</p>
-      : !data?.connected_provider && <p className="text-xs text-muted-foreground">Connect a provider under Configurations → Keyword & SERP data to see volume, difficulty and CPC.</p>}
+      : !data?.connected_provider && <p className="text-xs text-muted-foreground">Connect a provider under Providers → Keyword & SERP data to see volume, difficulty and CPC.</p>}
     <div className="mb-3 flex gap-2"><SearchBox className="w-56 max-w-full" placeholder="Filter keywords…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="target-keywords.csv" actions={canEdit ? [{ label: "Remove", confirm: true, run: row => onDelete(row.id) }] : []} rows={rows} columns={columns} /></div></div>
     <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Keyword</TH><TH className="text-right">Volume</TH><TH className="text-right">Difficulty</TH><TH className="text-right">CPC</TH><TH>Intent</TH><TH className="text-right">Priority</TH><TH /></TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
       <TD className="text-sm">{keyword.text}<div className="text-xs text-muted-foreground">{keyword.language}-{keyword.country}</div></TD>

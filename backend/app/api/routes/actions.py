@@ -13,12 +13,14 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_editable_domain, get_editable_brand, get_domain, get_brand
 from app.core.db import get_db
 from app.models import ActionRecord, AnalyticsEvent, Domain, OutcomeMeasurement, PlanItem, Brand
-from app.models.growth import ACTION_STATUSES
+from app.models.growth import ACTION_STATUSES, PLAN_TO_ACTION_STATUS
 from app.schemas.growth import ActionIn, ActionOut, ActionUpdate, OutcomeOut
+from app.services.manual_tasks import add_manual_task
 from app.services.outcomes import measure_action
+from app.services.plan_tracking import refresh_action_targets
 
-# This router is the "Results" feature in the UI (menu item "Results", route /results). The model is named
-# ActionRecord and the API path is /actions for historical reasons; the two names refer to the same thing.
+# Growth Plan uses these records to store the implementation date and the metrics measured for each task.
+_ACTION_TO_PLAN_STATUS = {action: plan for plan, action in PLAN_TO_ACTION_STATUS.items()}
 router = APIRouter(prefix="/brands/{brand_id}", tags=["actions"])
 
 
@@ -53,16 +55,13 @@ def list_actions(brand: Brand = Depends(get_brand), status: str | None = None, d
         stmt = stmt.where(ActionRecord.status == status)
     actions = list(db.scalars(stmt).all())
     plan = _plan_items_for(db, brand.id, actions)
-    # A linked result reads its target pages/keywords from the live plan item (single source of truth), so they
-    # cannot drift from the plan; the stored snapshot is only the fallback for manual or orphaned results.
     out = []
     for a in actions:
         view = ActionOut.model_validate(a)
         pi = plan.get(a.id)
         if pi is not None:
             view.plan_item_id = pi.id
-            view.target_urls = pi.target_urls
-            view.target_keywords = pi.target_keywords
+            refresh_action_targets(view, pi)
         out.append(view)
     return out
 
@@ -79,7 +78,12 @@ def linked_plan_items(brand: Brand = Depends(get_brand), db: Session = Depends(g
     for a in actions:
         pi = plan.get(a.id)
         if pi is not None:
-            out[str(pi.id)] = {"action_id": str(a.id), "status": a.status}
+            view = ActionOut.model_validate(a)
+            refresh_action_targets(view, pi)
+            out[str(pi.id)] = {"action_id": str(a.id), "status": a.status, "target_urls": view.target_urls,
+                               "target_keywords": view.target_keywords, "target_prompt_ids": view.target_prompt_ids,
+                               "started_at": a.started_at, "completed_at": a.completed_at, "owner": a.owner, "notes": a.notes,
+                               "created_at": a.created_at}
     return out
 
 
@@ -87,24 +91,46 @@ def linked_plan_items(brand: Brand = Depends(get_brand), db: Session = Depends(g
 def create_action(body: ActionIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
     if body.status not in ACTION_STATUSES:
         raise HTTPException(400, f"status must be one of {ACTION_STATUSES}")
-    a = ActionRecord(brand_id=brand.id, **body.model_dump())
-    if a.plan_item_id:  # record the stable key so the link survives plan regeneration
-        pi = db.get(PlanItem, a.plan_item_id)
-        if pi is not None and pi.brand_id == brand.id:
-            a.plan_item_key = pi.key
-    if a.status == "in_progress":
-        a.started_at = datetime.now(UTC)
+    a = ActionRecord(id=uuid.uuid4(), brand_id=brand.id, **body.model_dump())
+    now = datetime.now(UTC)
+    if body.status == "in_progress":
+        a.started_at = now
+    elif body.status == "done":
+        a.completed_at = now
+    if body.plan_item_id is not None:
+        pi = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand.id, PlanItem.id == body.plan_item_id).with_for_update())
+        if pi is None:
+            raise HTTPException(404, "Plan item not found")
+        existing = db.scalar(select(ActionRecord).where(ActionRecord.plan_item_id == pi.id))
+        if existing is not None:
+            return existing
+    else:
+        pi = add_manual_task(db, brand.id, title=a.title, description=a.description, target_urls=a.target_urls,
+                             target_keywords=a.target_keywords, status=_ACTION_TO_PLAN_STATUS[a.status], note=a.notes,
+                             last_done_at=a.completed_at, actor=a.owner, legacy_action_id=a.id)
+        if a.target_prompt_ids:
+            pi.suggestions = {"target_prompt_ids": a.target_prompt_ids}
+    a.plan_item_id, a.plan_item_key = pi.id, pi.key
     db.add(a)
     db.commit()
     db.refresh(a)
     return a
 
 
+def _action_for_update(db: Session, brand_id: uuid.UUID, action_id: uuid.UUID) -> tuple[ActionRecord, PlanItem | None]:
+    # Plan completion and deletion lock the task first. Take locks in the same order for older API clients.
+    target = select(ActionRecord).where(ActionRecord.id == action_id, ActionRecord.brand_id == brand_id)
+    item_id = db.scalar(target.with_only_columns(ActionRecord.plan_item_id))
+    item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.id == item_id).with_for_update()) if item_id else None
+    action = db.scalar(target.with_for_update())
+    if action is None:
+        raise HTTPException(404, "Action not found")
+    return action, item
+
+
 @router.patch("/actions/{action_id}", response_model=ActionOut)
 def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
-    a = db.get(ActionRecord, action_id)
-    if a is None or a.brand_id != brand.id:
-        raise HTTPException(404, "Action not found")
+    a, pi = _action_for_update(db, brand.id, action_id)
     data = body.model_dump(exclude_unset=True)
     if "status" in data:
         if data["status"] not in ACTION_STATUSES:
@@ -115,6 +141,25 @@ def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depen
             a.completed_at = datetime.now(UTC)
     for k, v in data.items():
         setattr(a, k, v)
+    # A manual action from an older client is the same piece of work shown in Growth Plan.
+    if pi is not None and pi.section == "manual":
+        if "status" in data:
+            pi.status = _ACTION_TO_PLAN_STATUS[a.status]
+            if a.status != "done":
+                a.completed_at = None
+            pi.last_done_at = a.completed_at
+        if "title" in data:
+            pi.title = a.title
+        if "description" in data:
+            pi.why = a.description or ""
+        if "target_urls" in data:
+            pi.target_urls = a.target_urls
+        if "target_keywords" in data:
+            pi.target_keywords = a.target_keywords
+        if "target_prompt_ids" in data:
+            pi.suggestions = {**pi.suggestions, "target_prompt_ids": a.target_prompt_ids}
+        if "notes" in data:
+            pi.note = a.notes
     db.commit()
     db.refresh(a)
     return a
@@ -122,22 +167,21 @@ def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depen
 
 @router.delete("/actions/{action_id}", status_code=204)
 def delete_action(action_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
-    a = db.get(ActionRecord, action_id)
-    if a is None or a.brand_id != brand.id:
-        raise HTTPException(404, "Action not found")
+    a, pi = _action_for_update(db, brand.id, action_id)
     db.delete(a)
+    if pi is not None and pi.key == f"legacy-action:{a.id}":
+        db.delete(pi)
     db.commit()
 
 
 @router.post("/actions/{action_id}/measure", response_model=list[OutcomeOut])
 def measure(action_id: uuid.UUID, window_days: int = Query(28, ge=7, le=90), brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
-    a = db.get(ActionRecord, action_id)
-    if a is None or a.brand_id != brand.id:
+    a = db.scalar(select(ActionRecord).where(ActionRecord.id == action_id, ActionRecord.brand_id == brand.id).with_for_update())
+    if a is None:
         raise HTTPException(404, "Action not found")
-    # Measure against the live plan item's targets when linked, and refresh the stored snapshot so it stays current.
     pi = _plan_items_for(db, brand.id, [a]).get(a.id)
     if pi is not None:
-        a.target_urls, a.target_keywords = pi.target_urls, pi.target_keywords
+        refresh_action_targets(a, pi)
     return measure_action(db, a, window_days)
 
 

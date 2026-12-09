@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
-PLAN_SECTIONS = ("setup", "business", "strategy", "fix", "routine")
+PLAN_SECTIONS = ("setup", "business", "strategy", "fix", "routine", "manual")
 PLAN_CADENCES = ("once", "daily", "weekly", "monthly")
 PLAN_STATUSES = ("todo", "in_progress", "done", "skipped")
 
@@ -26,7 +26,7 @@ class PlanItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # a rebuild — so a task keeps the same number for the life of the brand even as the plan is re-synced.
     seq: Mapped[int | None] = mapped_column(Integer)
     key: Mapped[str] = mapped_column(String(300), nullable=False)
-    section: Mapped[str] = mapped_column(String(20), nullable=False)       # setup | business | strategy | fix | routine
+    section: Mapped[str] = mapped_column(String(20), nullable=False)
     cadence: Mapped[str] = mapped_column(String(20), default="once", nullable=False)
     category: Mapped[str] = mapped_column(String(40), nullable=False)      # website | content | video | community | backlinks | conversion | competitors | ai_visibility | business | setup
     title: Mapped[str] = mapped_column(String(300), nullable=False)

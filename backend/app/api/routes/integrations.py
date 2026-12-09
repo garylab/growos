@@ -297,7 +297,7 @@ def add_list_credential(group: str, body: ListCredentialIn, db: Session = Depend
     if not spec:
         raise HTTPException(404, "Unknown provider")
     if spec.get("needs_endpoint"):
-        raise HTTPException(400, "Set the endpoint in Configurations first.")
+        raise HTTPException(400, "Set the endpoint in Providers first.")
     values = {k: v.strip() for k, v in body.credentials.items() if v.strip()}
     if set(values) != {f.key for f in spec["cls"].credential_fields}:
         raise HTTPException(400, "Complete all fields for this credential.")

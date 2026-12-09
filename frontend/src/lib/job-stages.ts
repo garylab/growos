@@ -53,7 +53,7 @@ export const jobDetails: Record<string, JobDetail> = {
     payment: "Connected paid sources may charge credits or usage fees to search for brand names, aliases and competitors. Public sources such as Hacker News and Bluesky do not themselves consume paid provider credits.",
   },
   build_growth_plan: { stage: "plan", title: "Rebuild growth plan", description: "Prioritize actions using the latest saved data." },
-  measure_outcomes: { stage: "plan", title: "Re-measure action results", description: "Compare action results against first-party data." },
+  measure_outcomes: { stage: "plan", title: "Verify tasks and measure results", description: "Check completion evidence and update measured results for Growth Plan tasks." },
   snapshot_scorecard: { stage: "plan", title: "Scorecard snapshot", description: "Save today’s scores to track progress over time." },
   generate_content: { stage: "plan", title: "Write content", description: "Draft content for a planned action." },
 };

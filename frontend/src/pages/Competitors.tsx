@@ -82,7 +82,7 @@ function sourceBadge(source: string | undefined) {
   const how = source.startsWith("suggested:ai_citations") ? "found in AI answer citations"
     : source.startsWith("suggested:ai:") ? `suggested by ${source.slice("suggested:ai:".length)} reading your site`
     : source;
-  return <Badge variant="muted" title={how}>auto-detected</Badge>;
+  return <Badge variant="muted" data-tooltip={how}>auto-detected</Badge>;
 }
 
 function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; competitors: Competitor[]; domains: Domain[]; onEdit: (c: Competitor) => void }) {
@@ -222,12 +222,12 @@ function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean
             <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>URL</TH><TH>Competitor</TH><TH>Status</TH><TH>Last checked</TH><TH>Changed last time</TH><TH /></TR></THead>
             <TBody>{pagedRows.items.map((r) => (
               <TR key={`${r.domainId}:${r.url}`}><TD><SelectRow row={r} label={r.url} /></TD>
-                <TD className="text-xs max-w-md truncate" title={r.url}>{r.url}</TD>
+                <TD className="text-xs max-w-md truncate" data-tooltip={r.url}>{r.url}</TD>
                 <TD>{r.competitor}</TD>
                 <TD>{r.obs?.status_code ?? <span className="text-xs text-muted-foreground">—</span>}</TD>
                 <TD className="text-xs"><TimeAgo value={r.obs?.last_observed_at} fallback="never" /></TD>
                 <TD>{r.obs?.changed_last_time
-                  ? <Link to="/competitors/page-changes" title="See what changed"><Badge variant="warning" className="cursor-pointer hover:opacity-80">yes</Badge></Link>
+                  ? <Link to="/competitors/page-changes" data-tooltip="See what changed"><Badge variant="warning" className="cursor-pointer hover:opacity-80">yes</Badge></Link>
                   : <span className="text-muted-foreground">no</span>}</TD>
                 <TD className="whitespace-nowrap text-right">{canEdit && <>
                   <Button size="sm" variant="ghost" onClick={() => setEditing(r)}>Edit</Button>
@@ -358,7 +358,7 @@ function KeywordGap({ pid }: { pid: string }) {
     return <EmptyState title="No ranking data yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Sync ranked keywords” — one call per site.</>
-        : <>Connect a provider under <Link className="text-primary underline" to="/configurations">Configurations → Keyword & SERP data</Link>, then sync.</>}
+        : <>Connect a provider under <Link className="text-primary underline" to="/providers">Providers → Keyword & SERP data</Link>, then sync.</>}
     </EmptyState>;
   }
   const t = data.totals!;

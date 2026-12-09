@@ -33,7 +33,7 @@ function WorkflowStage({ stage, index, jobs, checked, disabled, onChange }: Work
         return <li key={job.task_type} className="relative h-16 before:absolute before:-left-[17px] before:top-6 before:w-4 before:border-t before:border-slate-300 dark:before:border-slate-700">
           <div className={cn("relative flex h-full items-center rounded-lg border bg-white shadow-sm transition-colors dark:bg-slate-900",
             checked(job) ? "border-primary/50 ring-1 ring-primary/10" : "border-border hover:border-slate-400")}>
-            <label title={description} className={cn("min-w-0 flex-1 cursor-pointer p-3", disabled && "pointer-events-none opacity-60")}>
+            <label data-tooltip={description} className={cn("min-w-0 flex-1 cursor-pointer p-3", disabled && "pointer-events-none opacity-60")}>
               <span className="flex items-start gap-2">
                 <input type="checkbox" aria-describedby={`${id}-description`} className="mt-0.5 h-4 w-4 shrink-0 accent-primary"
                   checked={checked(job)} disabled={disabled} onChange={(event) => onChange(job.task_type, event.target.checked)} />

@@ -214,7 +214,7 @@ def get_adapter(db: Session, brand_id: uuid.UUID | None, provider_key: str) -> t
     cls = get_adapter_class(provider_key)
     if not cls.requires_connection:
         return build_connectionless_adapter(provider_key, account_id=db.info.get("account_id"), db=db), None
-    raise ProviderNotConfigured(f"Provider '{cls.display_name}' is not configured. Add it under Configurations.")
+    raise ProviderNotConfigured(f"Provider '{cls.display_name}' is not configured. Add it under Providers.")
 
 
 def website_adapter(db: Session, provider_key: str, connection_id: uuid.UUID | None):

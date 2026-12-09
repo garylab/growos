@@ -70,7 +70,7 @@ def drafts_from_context(context):
                "After 4–8 weeks: compare impressions, clicks, engaged visits and conversions for the pilot pages; expand topics that help users. Use the weekly article routine for ongoing publishing."],
               impact=80, effort=4, suggestions={"topics": topics[:12],
               "success_criteria": ["One reviewed topic hub and 3–5 useful supporting articles are live, reachable and connected to a relevant product journey."],
-              "measurement": "Record baseline, publication dates and the actual pilot URLs in the tracked action. Track the selected pages in Results and review Search Console and analytics after 4–8 weeks; growth is not guaranteed."}, **common),
+              "measurement": "Add each pilot to Growth Plan with its published URL and mark it done when it goes live. Review its search and analytics measurements on the task after 4–8 weeks."}, **common),
         Draft("strategy:qa_library", "strategy", "ai_visibility", "Build or improve an expert-reviewed Q&A library",
               "Clear, accurate answers can serve visitors and give search and AI systems useful material to reference. "
               "Prioritize questions customers actually ask; adding Q&A pages does not guarantee AI citations.",

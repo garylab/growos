@@ -15,7 +15,7 @@ export function NotificationBell({ onNavigate }: { onNavigate?: () => void }) {
   if (!user) return null;
   const unread = data?.unread ?? 0;
   return (
-    <Link to="/account/notifications" onClick={onNavigate} title="Notifications"
+    <Link to="/account/notifications" onClick={onNavigate} data-tooltip="Notifications"
       aria-label={unread ? `Notifications (${unread} unread)` : "Notifications"}
       className="relative inline-flex rounded-md p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
       <Bell className="h-4 w-4" />

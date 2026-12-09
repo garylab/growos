@@ -193,15 +193,15 @@ export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject
     <div className="flex shrink-0 items-center gap-1 border-b px-3 py-2">
       <MessageCircle aria-hidden className="mr-1 h-5 w-5 shrink-0 text-primary" />
       <h2 className="min-w-0 flex-1 truncate font-semibold">{brand.brand_name || brand.name}</h2>
-      <Button size="icon" variant="ghost" aria-label="New chat" title="New chat" disabled={!!pending || busy || restore === "waiting"}
+      <Button size="icon" variant="ghost" aria-label="New chat" data-tooltip="New chat" disabled={!!pending || busy || restore === "waiting"}
         onClick={() => { selectChat(null); requestAnimationFrame(() => input.current?.focus()); }}>
         <SquarePen className="h-4 w-4" />
       </Button>
-      <Button size="icon" variant="ghost" aria-label="History" title="History" disabled={!!pending || busy || restore === "waiting"}
+      <Button size="icon" variant="ghost" aria-label="History" data-tooltip="History" disabled={!!pending || busy || restore === "waiting"}
         aria-pressed={showHistory} onClick={() => showHistory ? setShowHistory(false) : openHistory()}>
         <History className="h-4 w-4" />
       </Button>
-      {compact && <Button size="icon" variant="ghost" aria-label="Collapse brand chat" title="Collapse chat" onClick={close}><PanelRightClose className="h-4 w-4" /></Button>}
+      {compact && <Button size="icon" variant="ghost" aria-label="Collapse brand chat" data-tooltip="Collapse chat" onClick={close}><PanelRightClose className="h-4 w-4" /></Button>}
     </div>
     {showHistory ? <div className="min-h-0 flex-1 overflow-y-auto p-3">
       <h3 className="mb-2 text-sm font-semibold">Chat history</h3>

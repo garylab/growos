@@ -34,7 +34,7 @@ export function SearchBox({ value, onSearch, placeholder, className }: Props) {
           <button
             type="button"
             aria-label="Clear search"
-            title="Clear"
+            data-tooltip="Clear"
             onClick={clear}
             className="absolute inset-y-0 right-0 flex items-center px-2.5 text-muted-foreground hover:text-foreground"
           >
@@ -42,7 +42,7 @@ export function SearchBox({ value, onSearch, placeholder, className }: Props) {
           </button>
         )}
       </div>
-      <Button type="button" variant="outline" size="icon" className="shrink-0" aria-label="Search" title="Search" onClick={submit}>
+      <Button type="button" variant="outline" size="icon" className="shrink-0" aria-label="Search" data-tooltip="Search" onClick={submit}>
         <Search className="h-4 w-4" />
       </Button>
     </div>

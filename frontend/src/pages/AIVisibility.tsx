@@ -130,7 +130,7 @@ function VisibilityTab({ pid }: { pid: string }) {
   const promptRows = useMemo(() => (data?.by_prompt ?? []).filter((row) => !filter || `${row.prompt} ${row.provider} ${row.intent ?? ""} ${row.topic ?? ""}`.toLowerCase().includes(filter.toLowerCase())), [data?.by_prompt, filter]);
   const pagedPrompts = usePaged(promptRows);
   if (isLoading) return <Loading />;
-  if (!data?.summary.run_id) return <EmptyState title="No sampling run yet">Add prompts, configure an AI provider under <Link className="text-primary underline" to="/configurations">Configurations</Link>, then run them.</EmptyState>;
+  if (!data?.summary.run_id) return <EmptyState title="No sampling run yet">Add prompts, configure an AI provider under <Link className="text-primary underline" to="/providers">Providers</Link>, then run them.</EmptyState>;
   const s = data.summary, p = data.previous;
   const comps = Object.entries(s.competitors);
   const competitorSeries = [
@@ -292,7 +292,7 @@ function AddCompetitorButton({ pid, domain, competitors }: { pid: string; domain
   if (!canEdit) return null;
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => add.mutate()} disabled={add.isPending} title={`Track ${domain} as a competitor (name, alias and website are filled in)`}>
+      <Button size="sm" variant="outline" onClick={() => add.mutate()} disabled={add.isPending} data-tooltip={`Track ${domain} as a competitor (name, alias and website are filled in)`}>
         <Plus className="h-3 w-3" /> Add as competitor
       </Button>
       {add.error ? <div className="text-xs text-red-700 dark:text-red-300 mt-1">{(add.error as Error).message}</div> : null}

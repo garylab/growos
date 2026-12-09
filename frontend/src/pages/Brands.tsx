@@ -42,14 +42,14 @@ export function BrandsPage() {
       ) : (
         <ul aria-label="Brands" className="divide-y divide-border">
           {brands?.map((brand) => (
-            <li key={brand.id} className="flex items-center"><SelectRow row={brand} label={brand.brand_name || brand.name} />
+            <li key={brand.id} className="group flex items-center"><SelectRow row={brand} label={brand.brand_name || brand.name} />
               <Link to={brandPath(brand.slug)} aria-label={`Open ${brand.brand_name || brand.name}`}
                 className="flex min-w-0 flex-1 items-center gap-2 pl-2 py-4 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring sm:gap-4">
                 <BrandLogo brand={brand} />
                 <h2 className="min-w-0 break-words text-base font-semibold">{brand.brand_name || brand.name}</h2>
-                {brand.website_url && <span className="max-w-[45%] break-all text-sm font-light text-muted-foreground">/ {new URL(brand.website_url).hostname}</span>}
+                {brand.website_url && <span className="max-w-[45%] break-all text-sm font-extralight text-muted-foreground/80 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">{new URL(brand.website_url).hostname}</span>}
               </Link>
-              {manageable.includes(brand) && <Link to={brandPath(brand.slug, "/settings")} title={`Settings for ${brand.brand_name || brand.name}`}
+              {manageable.includes(brand) && <Link to={brandPath(brand.slug, "/settings")} data-tooltip={`Settings for ${brand.brand_name || brand.name}`}
                 aria-label={`Settings for ${brand.brand_name || brand.name}`}
                 className="ml-auto shrink-0 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                 <Settings aria-hidden="true" className="h-4 w-4" />
