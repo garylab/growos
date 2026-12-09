@@ -6,6 +6,7 @@ import { api, ApiError, type Brand } from "@/lib/api";
 import { useAppStore } from "@/store/app";
 import { brandPath } from "@/hooks/useBrand";
 import { Button } from "@/components/ui/button";
+import { PanelResizeHandle, type PanelWidth } from "@/components/ui/panel-resize";
 import { ChatReply } from "@/components/ChatReply";
 import { capturePageContext, type PageContext } from "@/lib/chat-page-context";
 
@@ -45,12 +46,12 @@ interface Conversation { id: string; title: string; updated_at: string }
 interface ConversationDetail extends Conversation { exchanges: Exchange[] }
 const questions = ["Why did traffic change last month?", "What should I work on first?"];
 
-export function BrandChat({ brand, trigger, pageContent }: {
+export function BrandChat({ brand, trigger, pageContent, size, compact }: {
   brand: Brand; trigger: RefObject<HTMLButtonElement>; pageContent: RefObject<HTMLDivElement>;
+  size: PanelWidth; compact: boolean;
 }) {
   const open = useAppStore(s => s.chatOpen);
   const setOpen = useAppStore(s => s.setChatOpen);
-  const [compact, setCompact] = useState(() => !window.matchMedia("(min-width: 1024px)").matches);
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const base = `/brands/${brand.id}/chat`;
   const userId = useAppStore(s => s.user?.id ?? "system");
@@ -72,12 +73,6 @@ export function BrandChat({ brand, trigger, pageContent }: {
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = useRef(false);
-  useEffect(() => {
-    const screen = window.matchMedia("(min-width: 1024px)");
-    const update = () => setCompact(!screen.matches);
-    screen.addEventListener("change", update);
-    return () => screen.removeEventListener("change", update);
-  }, []);
   useEffect(() => { if (open) end.current?.scrollIntoView({ block: "nearest" }); }, [open, pending, partial, exchanges]);
   useEffect(() => { if (open && !compact) input.current?.focus(); }, [open, compact]);
 
@@ -251,16 +246,17 @@ export function BrandChat({ brand, trigger, pageContent }: {
       </div>
     </form></>}
     {error && <p role="alert" className="px-3 pb-2 text-sm text-destructive">{error}</p>}
+    <PanelResizeHandle panel={size} edge="left" label="Resize chat" />
   </>;
   if (!open) return null;
   if (compact) return <Dialog.Root open onOpenChange={v => { if (!v) close(); }}>
     <Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
       <Dialog.Content aria-describedby={undefined} onCloseAutoFocus={e => e.preventDefault()}
-        className="fixed inset-y-0 right-0 z-50 flex h-dvh w-full max-w-sm flex-col bg-background shadow-xl">
+        style={{ width: size.width }} className="fixed inset-y-0 right-0 z-50 flex h-dvh flex-col bg-background shadow-xl">
         <Dialog.Title className="sr-only">Brand chat</Dialog.Title>{panel}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
-  return <section aria-label="Brand chat" className="flex h-full w-[22rem] shrink-0 flex-col border-l bg-background xl:w-96"
+  return <section aria-label="Brand chat" style={{ width: size.width }} className="relative flex h-full shrink-0 flex-col border-l bg-background"
     onKeyDown={e => { if (e.key === "Escape") close(); }}>{panel}</section>;
 }

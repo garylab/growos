@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chooseColumnOption, openColumnFilter } from "./table-filters";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZfoAAAAASUVORK5CYII=", "base64");
@@ -613,6 +613,84 @@ test("table header filters fit a narrow workspace across pages and restore keybo
       await expect(trigger).toBeFocused();
     });
   }
+});
+
+async function dragPanelEdge(page: Page, name: string, deltaX: number) {
+  const handle = page.getByRole("separator", { name, exact: true });
+  await handle.hover();
+  const bounds = await handle.boundingBox();
+  if (!bounds) throw new Error(`Missing resize handle: ${name}`);
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + deltaX, y, { steps: 5 });
+  await page.mouse.up();
+}
+
+function panelWidth(panel: Locator) {
+  return panel.evaluate(el => Math.round(el.getBoundingClientRect().width));
+}
+
+test("menu and chat widths can be dragged independently and survive a reload", async ({ page }) => {
+  await mockApp(page);
+  await page.setViewportSize({ width: 1440, height: 880 });
+  await page.goto("/brand/mockreal/overview");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  const menu = page.locator("aside");
+  const chat = page.getByRole("region", { name: "Brand chat" });
+  const menuWidth = await panelWidth(menu);
+  const chatWidth = await panelWidth(chat);
+
+  await dragPanelEdge(page, "Resize menu", 60);
+  await expect.poll(() => panelWidth(menu)).toBe(menuWidth + 60);
+  await dragPanelEdge(page, "Resize chat", -90);
+  await expect.poll(() => panelWidth(chat)).toBe(chatWidth + 90);
+  await dragPanelEdge(page, "Resize chat", 30);
+  await expect.poll(() => panelWidth(chat)).toBe(chatWidth + 60);
+  await page.reload();
+  await expect.poll(() => panelWidth(menu)).toBe(menuWidth + 60);
+  await expect.poll(() => panelWidth(chat)).toBe(chatWidth + 60);
+
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect.poll(() => panelWidth(page.getByRole("main"))).toBeGreaterThanOrEqual(320);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overlay = page.getByRole("dialog", { name: "Brand chat" });
+  await expect(overlay).toBeVisible();
+  expect(await panelWidth(overlay)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 880 });
+  await expect.poll(() => panelWidth(chat)).toBe(chatWidth + 60);
+  await expect.poll(() => panelWidth(menu)).toBe(menuWidth + 60);
+});
+
+test("detail drawers remember dragged widths after reopening and across viewport changes", async ({ page }) => {
+  await mockApp(page, { viewer: true });
+  await page.route("**/api/brands/mockreal-id/plan", route => route.fulfill({ json: {
+    summary: {}, setup: [], business: [], strategy: [], routine: [], manual: [], members: [],
+    fix: [{ id: "links", seq: 1, title: "Repair links", section: "fix", category: "website", cadence: "once",
+      status: "todo", steps: [], target_urls: [], target_keywords: [], evidence: [], suggestions: {} }],
+  } }));
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await page.goto("/brand/mockreal/plan?item=links");
+  const drawer = page.getByRole("dialog", { name: "Repair links" });
+  const initial = await panelWidth(drawer);
+  await dragPanelEdge(page, "Resize drawer", -80);
+  await expect.poll(() => panelWidth(drawer)).toBe(initial + 80);
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(drawer).toHaveCount(0);
+  await page.getByRole("button", { name: "Repair links", exact: true }).click();
+  await expect.poll(() => panelWidth(drawer)).toBe(initial + 80);
+  await page.reload();
+  await expect.poll(() => panelWidth(drawer)).toBe(initial + 80);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect.poll(() => panelWidth(drawer)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await expect.poll(() => panelWidth(drawer)).toBe(initial + 80);
+  const handle = drawer.getByRole("separator", { name: "Resize drawer" });
+  await handle.press("ArrowRight");
+  await expect.poll(() => panelWidth(drawer)).toBeLessThan(initial + 80);
+  await handle.press("ArrowLeft");
+  await expect.poll(() => panelWidth(drawer)).toBe(initial + 80);
 });
 
 test("overview fits the available workspace on phones and beside an open chat", async ({ page }) => {

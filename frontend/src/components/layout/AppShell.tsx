@@ -14,6 +14,7 @@ import { Select } from "../ui/input";
 import { NotificationBell } from "../NotificationBell";
 import { UserMenu } from "../UserMenu";
 import { ErrorBoundary } from "../ui/misc";
+import { PanelResizeHandle, usePanelWidth, useViewportWidth } from "../ui/panel-resize";
 
 const ROW = "flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-slate-800";
 const ACTIVE = "bg-slate-100 dark:bg-slate-800 font-medium text-primary";
@@ -93,6 +94,22 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const setChatOpen = useAppStore(s => s.setChatOpen);
   const chatTrigger = useRef<HTMLButtonElement>(null);
   const pageContent = useRef<HTMLDivElement>(null);
+  const viewportWidth = useViewportWidth();
+  const compact = viewportWidth < 1024;
+  // Docked panels share the space around the workspace. Mobile panels overlay it.
+  const dockedSpace = viewportWidth - 320;
+  const minChatWidth = 280;
+  const chatVisible = !entry && currentBrand && chatOpen;
+  const sidebar = usePanelWidth("sidebar", {
+    defaultWidth: compact ? 256 : 240,
+    minWidth: 180,
+    maxWidth: compact ? viewportWidth : dockedSpace - (chatVisible ? minChatWidth : 0),
+  });
+  const chat = usePanelWidth("chat", {
+    defaultWidth: !compact && viewportWidth < 1280 ? 352 : 384,
+    minWidth: minChatWidth,
+    maxWidth: compact ? viewportWidth : Math.max(minChatWidth, dockedSpace - (navCollapsed ? 0 : sidebar.width)),
+  });
   const toggleStyle = "relative z-10 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground";
 
   const backToRoot = !entry && (
@@ -107,9 +124,10 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
       {/* Backdrop for the mobile drawer */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden onClick={() => setNavOpen(false)} />}
       <aside
+        style={{ width: sidebar.width }}
         className={cn(
-          "w-64 shrink-0 border-r bg-white dark:bg-slate-900 flex flex-col h-full",
-          "fixed inset-y-0 left-0 z-40 transition-transform duration-200 lg:static lg:translate-x-0 lg:w-60",
+          "shrink-0 border-r bg-white dark:bg-slate-900 flex flex-col h-full",
+          "fixed inset-y-0 left-0 z-40 transition-transform duration-200 lg:relative lg:translate-x-0",
           navCollapsed && "lg:hidden",
           navOpen ? "translate-x-0" : "-translate-x-full",
         )}
@@ -159,6 +177,9 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" data-tooltip={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"} aria-label="Toggle dark mode" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}</button>
           <button className="shrink-0 rounded p-1.5 hover:bg-slate-100 hover:text-foreground dark:hover:bg-slate-800" data-tooltip="Sign out" aria-label="Sign out" onClick={signOut}><LogOut className="h-4 w-4" /></button>
         </div>
+        {/* Docked, keep the handle outside the menu so its scrollbar can still be dragged. */}
+        {(compact ? navOpen : !navCollapsed) && <PanelResizeHandle panel={sidebar} edge="right" label="Resize menu"
+          className="lg:translate-x-full lg:justify-start" />}
       </aside>
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         <header className="flex shrink-0 items-center gap-3 border-b bg-white px-3 py-1 dark:bg-slate-900 lg:hidden">
@@ -192,7 +213,8 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
           </div>
         </main>
       </div>
-      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} trigger={chatTrigger} pageContent={pageContent} />}
+      {!entry && currentBrand && <BrandChat key={`${user?.id}:${brandId}`} brand={currentBrand} trigger={chatTrigger}
+        pageContent={pageContent} size={chat} compact={compact} />}
     </div>
   );
 }
