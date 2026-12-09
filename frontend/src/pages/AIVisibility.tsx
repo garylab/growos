@@ -130,7 +130,7 @@ function VisibilityTab({ pid }: { pid: string }) {
   const promptRows = useMemo(() => (data?.by_prompt ?? []).filter((row) => !filter || `${row.prompt} ${row.provider} ${row.intent ?? ""} ${row.topic ?? ""}`.toLowerCase().includes(filter.toLowerCase())), [data?.by_prompt, filter]);
   const pagedPrompts = usePaged(promptRows);
   if (isLoading) return <Loading />;
-  if (!data?.summary.run_id) return <EmptyState title="No sampling run yet">Add prompts, configure an AI provider under <Link className="text-primary underline" to="/integrations">Integrations</Link>, then run them.</EmptyState>;
+  if (!data?.summary.run_id) return <EmptyState title="No sampling run yet">Add prompts, configure an AI provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations</Link>, then run them.</EmptyState>;
   const s = data.summary, p = data.previous;
   const comps = Object.entries(s.competitors);
   const competitorSeries = [

@@ -267,7 +267,7 @@ test("search toolbars fit a narrow workspace across pages", async ({ page }) => 
   await page.route(base + "/geo/visibility", route => route.fulfill({ json: { summary: { competitors: {} } } }));
   await page.route(base + "/plan", route => route.fulfill({ json: { summary: {}, setup: [{ id: "task", title: "Review website", section: "setup", category: "business", impact: 1, status: "todo" }], fix: [], routine: [], members: [] } }));
   await page.setViewportSize({ width: 320, height: 800 });
-  for (const path of ["/team", "/integrations", "/mockreal/results", "/mockreal/geo/answers", "/mockreal/competitors", "/mockreal/seo/page-performance", "/mockreal/plan"]) {
+  for (const path of ["/team", "/mockreal/results", "/mockreal/geo/answers", "/mockreal/competitors", "/mockreal/seo/page-performance", "/mockreal/plan"]) {
     await test.step(path, async () => {
       await page.goto(path);
       const search = page.getByRole("button", { name: "Search", exact: true }).first();
@@ -440,7 +440,7 @@ for (const role of ["viewer", "editor"] as const) {
       await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
     }
     // Integrations is an account page for administrators; a brand member is sent back to the brand list.
-    for (const url of ["/mockreal/integrations", "/integrations"]) {
+    for (const url of ["/integrations/connections", "/integrations/configurations"]) {
       await page.goto(url);
       await expect(page).toHaveURL(/\/$/);
     }
@@ -568,24 +568,24 @@ test("RSS connections are created in account Integrations and cannot be set up i
   await expect(page.getByRole("button", { name: /add rss/i })).toHaveCount(0);
   expect(requests.some(r => r.path === "/integrations/connections")).toBe(false);
 
-  await page.goto("/integrations");
+  await page.goto("/integrations/configurations");
   await expect(page.getByText("AI analyst", { exact: true })).toHaveCount(0);
   const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Provider", exact: true }) });
   await expect(table.getByText("Bing Webmaster")).toHaveCount(0);
   const bundled = table.getByRole("row").last();
   await expect(bundled).toContainText("RSS feed");
   await expect(table.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
-  await bundled.getByRole("button", { name: "Configure" }).click();
+  await bundled.getByRole("button", { name: "Configure RSS feed" }).click();
   const dialog = page.getByRole("dialog", { name: "Configure RSS feed" });
+  await expect(dialog.getByText("Display name", { exact: true })).toHaveCount(0);
   await expect(dialog.getByText("Used by", { exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const saved = requests.find(r => r.path === "/integrations/connections" && r.method === "POST");
-  expect(saved?.body.provider_key).toBe("rss");
-  expect(saved?.body.brand_id).toBeUndefined();
+  const saved = requests.find(r => r.path === "/integrations/configurations" && r.method === "PUT");
+  expect(saved?.body).toEqual([{ provider_key: "rss", config: { feeds: "" } }]);
   await page.getByRole("link", { name: "Connections" }).click();
   await expect(page.getByRole("heading", { name: "Bing Webmaster" })).toBeVisible();
-  await page.getByRole("button", { name: "Add connection" }).click();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Configure Bing Webmaster" })).toBeVisible();
 });
 
@@ -608,17 +608,30 @@ test("account administrator creation skips individual brand assignments", async 
 
 test("account administrators choose a website's Google connection and the shared analyst", async ({ page }) => {
   await mockApp(page);
-  let analyst = "openai";
+  const modelOptions = ["openai", "gemini"].map(id => ({
+    id, provider: id, label: id, available: true, can_analyze: true, model: id + "-visibility", analysis_model: id + "-analysis",
+  }));
+  let models = { analyst: { source: "openai", model: "openai-analysis" }, visibility: [{ source: "openai", model: "openai-visibility" }] };
   let grant = "grant-one";
   const options = ["grant-one", "grant-two"].map(id => ({
-    connection_id: id, connection_name: id, value: "sc-domain:mockreal.com", label: "mockreal.com", detail: "",
+    connection_id: id, connection_name: id === "grant-one" ? "Google Search Console" : "Agency account", value: "sc-domain:mockreal.com", label: "mockreal.com", detail: "",
   }));
-  await page.route("**/api/integrations/analyst-options", route => route.fulfill({ json:
-    ["openai", "gemini"].map(id => ({ id, display_name: id, model: null, is_default: id === analyst })),
-  }));
-  await page.route("**/api/integrations/analyst", route => {
-    analyst = route.request().postDataJSON().connection_id;
-    return route.fulfill({ status: 204 });
+  await page.route("**/api/integrations/credential-lists", route => route.fulfill({ json: [
+    { id: "Gemini", name: "Gemini", entries: [], environment: [], fields: [] },
+  ] }));
+  await page.route("**/api/integrations/llm-settings", route => {
+    if (route.request().method() === "PUT") {
+      models = route.request().postDataJSON();
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { ...models, options: modelOptions } });
+  });
+  let catalogRefreshes = 0;
+  let catalogReads = 0;
+  await page.route("**/api/integrations/llm-settings/models?*", route => {
+    if (new URL(route.request().url()).searchParams.has("refresh")) catalogRefreshes++;
+    else catalogReads++;
+    return route.fulfill({ json: catalogRefreshes ? ["custom-analysis", "second-model"] : ["second-model"] });
   });
   let reloads = 0;
   await page.route("**/api/integrations/property-bindings/refresh", route => {
@@ -627,8 +640,10 @@ test("account administrators choose a website's Google connection and the shared
   });
   await page.route("**/api/integrations/property-bindings", route => route.fulfill({ json: {
     domains: [{ id: "site-1", brand_name: "MockReal", hostname: "mockreal.com", base_url: "https://mockreal.com",
-      gsc_property: options[0].value, gsc_connection_id: grant, ga4_property: null, ga4_connection_id: null, bing_site_url: null }],
-    providers: { google_search_console: { connected: true, error: null, options } },
+      gsc_property: options[0].value, gsc_connection_id: grant, ga4_property: "123", ga4_connection_id: "ga-grant", bing_site_url: null }],
+    providers: { google_search_console: { connected: true, error: null, options }, google_analytics_4: { connected: true, error: null, options: [
+      { connection_id: "ga-grant", connection_name: "Google Analytics 4", account_id: "456", value: "123", label: "MockReal (123)", detail: "Hireland · mockreal.com" },
+    ] } },
   } }));
   await page.route("**/api/integrations/property-bindings/site-1", route => {
     const body = route.request().postDataJSON();
@@ -637,22 +652,114 @@ test("account administrators choose a website's Google connection and the shared
     return route.fulfill({ status: 204 });
   });
   await page.goto("/account");
-  const selector = page.getByRole("combobox", { name: "Account AI analyst" });
+  await expect(page.getByText("AI analyst", { exact: true })).toHaveCount(0);
+  await page.goto("/integrations/configurations");
+  await page.getByRole("button", { name: "LLM settings" }).click();
+  const drawer = page.getByRole("dialog", { name: "LLM settings" });
+  const selector = drawer.getByLabel("Analysis provider");
   await selector.selectOption("gemini");
-  await expect(selector).toHaveValue("gemini");
+  await drawer.getByRole("button", { name: "Refresh analysis models" }).click();
+  await drawer.getByLabel("Analysis model", { exact: true }).fill("custom-an");
+  await expect(drawer.getByRole("option", { name: "second-model" })).toHaveCount(0);
+  await drawer.getByRole("option", { name: "custom-analysis", exact: true }).click();
+  expect(catalogRefreshes).toBe(1);
+  await expect(drawer.getByLabel("Chat provider")).toHaveValue("");
+  await drawer.getByLabel("Chat provider").selectOption("openai");
+  await drawer.getByLabel("Chat model", { exact: true }).fill("chat-only");
+  await drawer.getByRole("option", { name: "Use “chat-only”" }).click();
+  await drawer.getByRole("button", { name: "Add model" }).click();
+  await drawer.getByLabel("Visibility provider").last().selectOption("openai");
+  await drawer.getByLabel("Visibility model", { exact: true }).last().fill("second");
+  await drawer.getByRole("option", { name: "second-model", exact: true }).click();
+  await drawer.getByRole("button", { name: "Save" }).click();
+  await expect(drawer).toHaveCount(0);
+  expect(models.visibility).toHaveLength(2);
+  const previousReads = catalogReads;
+  await page.getByRole("button", { name: "LLM settings" }).click();
+  await expect(drawer.getByText("custom-analysis", { exact: true })).toBeVisible();
+  expect(catalogReads).toBe(previousReads);
+  expect(catalogRefreshes).toBe(1);
+  await drawer.getByRole("button", { name: "Cancel" }).click();
+  const connectionProviders = [
+    { key: "bing_webmaster", display_name: "Bing Webmaster Tools" },
+    { key: "google_search_console", display_name: "Google Search Console" },
+    { key: "google_analytics_4", display_name: "Google Analytics 4" },
+  ];
+  await page.route("**/api/integrations/providers", route => route.fulfill({ json: { providers: connectionProviders.map(p => ({ ...p, requires_connection: true, credential_fields: [{ key: "service_account_json", label: "Service account JSON", help: "" }, { key: "client_secret", label: "OAuth client secret" }], config_fields: [] })) } }));
+  await page.route("**/api/integrations/connections", route => route.fulfill({ json: [{ id: "ga-grant", google_grant_id: "grant-one", provider_key: "google_analytics_4", provider_account_id: "118000000000415", display_name: "Google Analytics 4",
+    is_enabled: true, status: "healthy", config: { auth_mode: "oauth" }, credential_preview: {} }, ...options.map(o => ({
+    id: o.connection_id, provider_key: "google_search_console", display_name: o.connection_name, provider_account_id: o.connection_id === "grant-one" ? "118000000000415" : "987654321012345",
+    is_enabled: true, status: "healthy", config: { auth_mode: o.connection_id === "grant-one" ? "oauth" : "service_account" }, credential_preview: {},
+  }))] }));
   await page.goto("/integrations/connections");
+  const analyticsLogins = page.getByRole("list", { name: "Google GA4 & Search Console connections" });
+  const loginId = analyticsLogins.getByText("11800...00415", { exact: true });
+  await loginId.hover();
+  await expect(loginId).toHaveAttribute("title", "118000000000415");
+  await expect(analyticsLogins).not.toContainText("456");
+  await expect(page.getByRole("table").getByRole("link", { name: "https://mockreal.com", exact: true })).toHaveAttribute("href", "https://mockreal.com");
   const property = page.getByRole("combobox", { name: "Search Console property for mockreal.com" });
-  const selection = JSON.stringify(["grant-two", options[0].value]);
-  await property.selectOption(selection);
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Google GA4 & Search Console", "Bing Webmaster Tools"]);
+  for (const heading of await page.getByRole("heading", { level: 2 }).all()) {
+    const fillsHeading = await heading.evaluate(el => Math.abs(el.firstElementChild!.getBoundingClientRect().width - el.clientWidth) < 1);
+    expect(fillsHeading).toBe(true);
+  }
+  const accounts = page.getByRole("heading", { name: "Google GA4 & Search Console", exact: true }).locator("..");
+  await expect(accounts.getByRole("listitem").first()).toContainText("11800...00415");
+  await expect(accounts).toContainText("98765...12345");
+  await expect(accounts.getByText("OAuth", { exact: true })).toBeVisible();
+  await expect(accounts.getByText("Service Account", { exact: true })).toBeVisible();
+  await expect(accounts.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await page.route("**/api/integrations/connections/grant-one/check", r => r.fulfill({ json: { ok: true, message: "Grant verified" } }));
+  await accounts.getByRole("button", { name: "Test connection" }).first().click();
+  await expect(accounts.getByText("Grant verified")).toBeVisible();
+  await expect(accounts.getByRole("listitem").first()).not.toContainText("GSC");
+  await expect(page.getByText("Hireland · mockreal.com", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("combobox").first()).toHaveAccessibleName("Analytics property for mockreal.com");
+  const serviceKey = JSON.stringify({ type: "service_account", client_email: "service@example.test", private_key: "test-only", token_uri: "https://oauth2.googleapis.com/token" });
+  {
+    const key = "google_search_console", name = "Google GA4 & Search Console";
+    const card = page.getByRole("heading", { name, exact: true }).locator("..");
+    await card.getByRole("button", { name: "Add", exact: true }).click();
+    const modal = page.getByRole("dialog", { name: `Add ${name}` });
+    await expect(modal.getByRole("textbox")).toHaveCount(1);
+    await expect(modal.getByRole("combobox")).toHaveCount(0);
+    await expect(modal.getByRole("button", { name: "Save" })).toBeDisabled();
+    await modal.getByLabel("Service account JSON").fill(serviceKey);
+    await page.route("**/api/integrations/providers/google_*/test", route => {
+      expect(route.request().postDataJSON()).toMatchObject({ config: { auth_mode: "service_account" }, credentials: { service_account_json: serviceKey } });
+      return route.fulfill({ json: { ok: true, message: "Access verified" } });
+    });
+    await modal.getByRole("button", { name: "Test", exact: true }).click();
+    await expect(modal.getByRole("status")).toHaveText("Access verified Access verified");
+    const created = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/api/integrations/connections"));
+    await modal.getByRole("button", { name: "Save" }).click();
+    expect((await created).postDataJSON()).toEqual({ provider_key: key, config: { auth_mode: "service_account" }, credentials: { service_account_json: serviceKey } });
+    await expect(modal).toHaveCount(0);
+  }
+  const ga4 = page.getByRole("combobox", { name: "Analytics property for mockreal.com" });
+  await ga4.click();
+  await expect(page.getByText("GA4 name", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: "MockReal 456 / 123" })).toBeVisible();
+  await ga4.press("Escape");
+  await property.click();
+  await expect(page.getByText("GSC name", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: "mockreal.com grant-on", exact: true })).toBeVisible();
+  await page.getByRole("option", { name: "mockreal.com grant-tw", exact: true }).click();
   await expect.poll(() => grant).toBe("grant-two");
-  await page.goto("/account");
+  await page.goto("/integrations/configurations");
+  await page.getByRole("button", { name: "LLM settings" }).click();
   await expect(selector).toHaveValue("gemini");
+  await expect(drawer.getByLabel("Chat provider")).toHaveValue("openai");
+  await expect(drawer.getByText("chat-only", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("custom-analysis", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("second-model", { exact: true })).toBeVisible();
   await page.goto("/integrations/connections");
-  await expect(property).toHaveValue(selection);
+  await expect(page.getByRole("cell").filter({ has: property })).toContainText("grant-tw");
   expect(reloads).toBe(0);
   await page.getByRole("button", { name: "Reload properties" }).click();
   await expect.poll(() => reloads).toBe(1);
-  await expect(property).toHaveValue(selection);
+  await expect(page.getByRole("cell").filter({ has: property })).toContainText("grant-tw");
 });
 
 test("brand chat answers follow-ups, keeps the conversation when collapsed and resets on brand switch", async ({ page }) => {
@@ -799,7 +906,7 @@ test("switching accounts shows only that account's brands and survives refresh",
   await page.route("**/api/brands", route => route.fulfill({
     json: route.request().headers()["x-account-id"] === client.id ? [hirelala] : [mockreal],
   }));
-  for (const path of ["/integrations", "/team", "/account"]) {
+  for (const path of ["/integrations/configurations", "/team", "/account"]) {
     await page.goto(path);
     await expect(page.locator("aside").getByRole("button", { name: "Switch account" })).toBeVisible();
   }
@@ -849,27 +956,29 @@ test("switching accounts shows only that account's brands and survives refresh",
 test("SerpApi lists each AI connection by surface under one vendor heading", async ({ page }) => {
   await mockApp(page);
   const provider = { key: "serpapi_ai", display_name: "SerpApi AI surfaces (AI Overview / AI Mode / Gemini / Copilot)",
-    vendor: "SerpApi", category: "ai", features: [], requires_connection: true, credential_fields: [], config_fields: [] };
+    vendor: "SerpApi", category: "ai", features: [], requires_connection: true, credential_fields: [],
+    config_fields: [{ key: "surface", type: "select", label: "Surface", default: "google_ai_overview", options: ["google_ai_overview", "bing_copilot", "google_gemini"] }] };
   await page.route("**/api/integrations/providers", r => r.fulfill({ json: { providers: [provider,
-    { ...provider, key: "serpapi_youtube", category: "brand", display_name: "YouTube search (SerpApi)" }], categories: {}, planned: [] } }));
+    { ...provider, key: "serpapi_youtube", config_fields: [], category: "brand", display_name: "YouTube search (SerpApi)" }], categories: {}, planned: [] } }));
   const base = { provider_key: provider.key, status: "healthy", is_enabled: true };
   await page.route("**/api/integrations/connections", r => r.fulfill({ json: [
     { ...base, id: "a", display_name: "SerpApi AI surfaces (AI Overview / AI Mode / Copilot)", config: { surface: "bing_copilot" } },
     { ...base, id: "b", display_name: "SerpApi — Google Gemini", config: { surface: "google_gemini" } },
     { ...base, id: "c", provider_key: "serpapi_youtube", display_name: "Campaign (SerpApi)", config: {} },
   ] }));
-  await page.goto("/integrations");
-  await page.getByText("SerpApi", { exact: true }).click();
-  const row = page.getByRole("row").filter({ has: page.getByText("AI surfaces", { exact: true }) });
-  await expect(row.getByText("Copilot", { exact: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: "Add", exact: true })).toBeVisible();
-  await expect(row.getByText("healthy", { exact: true })).toHaveCount(1);
-  const gemini = page.getByRole("row").filter({ has: page.getByText("Gemini", { exact: true }) });
-  await expect(gemini.getByText("healthy", { exact: true })).toBeVisible();
-  const youtube = page.getByRole("row").filter({ hasText: "YouTube search" });
-  await expect(youtube.getByText("Campaign", { exact: true })).toBeVisible();
-  await expect(youtube.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
-  await expect(page.getByText(/\(SerpApi\)/)).toHaveCount(0);
+  await page.route("**/api/integrations/credential-lists", route => route.fulfill({ json: [
+    { id: "SerpApi", name: "SerpApi", provider_keys: [provider.key, "serpapi_youtube"],
+      connection_ids: ["a", "b", "c"], entries: [], environment: [], fields: [{ key: "api_key", label: "API key", secret: true }] },
+  ] }));
+  await page.goto("/integrations/configurations");
+  await page.getByRole("button", { name: "Configure SerpApi" }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("heading", { name: "AI surfaces" })).toHaveCount(2);
+  await expect(drawer.getByText("Copilot", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Gemini", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "YouTube search" })).toBeVisible();
+  await drawer.getByRole("button", { name: "Add surface" }).click();
+  await expect(drawer.getByRole("heading", { name: "AI surfaces" })).toHaveCount(3);
 });
 
 test("the notification bell opens the paginated feed and updates its unread count", async ({ page }) => {
@@ -909,12 +1018,14 @@ test("the notification bell opens the paginated feed and updates its unread coun
   await expect(page.getByRole("button", { name: "Mark read", exact: true })).toHaveCount(0);
 });
 
-test("Credentials lists plain provider names, environment fallbacks and add/delete actions", async ({ page }) => {
+test("Configurations lists plain provider names, environment fallbacks and add/delete actions", async ({ page }) => {
   await mockApp(page);
   let entries: {id: string; preview: string; last_test?: { ok: boolean; checked_at: string }}[] = [];
   const field = { key: "api_key", label: "API key", secret: true };
   await page.route("**/api/integrations/credential-lists", route => route.fulfill({ json: [
     ...["Perplexity", "OpenRouter", "Claude", "OpenAI"].map(name => ({ id: name, name, entries: [], environment: [], fields: [field] })),
+    { id: "Instagram", name: "Instagram", entries: [], environment: [], environment_variables: ["INSTAGRAM_USER_ID", "INSTAGRAM_ACCESS_TOKEN"],
+      fields: [{ key: "user_id", label: "Instagram professional account ID", secret: false }, { key: "access_token", label: "Facebook user access token", secret: true }] },
     { id: "Google", name: "Google", entries, environment: ["GOOGLE_API_KEY"], fields: [field] },
     { id: "OpenAI-compatible API", name: "OpenAI-compatible API", entries: [], environment: [], fields: [field] },
     { id: "Gemini", name: "Gemini", entries: [], environment: [], environment_variables: ["GEMINI_API_KEY"], fields: [field] },
@@ -933,12 +1044,23 @@ test("Credentials lists plain provider names, environment fallbacks and add/dele
     entries = [];
     return route.fulfill({ status: 204 });
   });
-  await page.goto("/integrations");
-  await page.getByRole("link", { name: "Credentials", exact: true }).click();
+  await page.goto("/integrations/configurations");
+  await expect(page).toHaveURL(/\/integrations\/configurations$/);
+  await expect(page.getByRole("heading", { name: /^Configurations/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Credentials", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "Configurations", exact: true }).click();
   const google = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Google", exact: true }) });
   const llm = page.getByRole("rowgroup", { name: "LLM", exact: true });
+  const instagram = page.getByRole("rowgroup", { name: "Social platforms" }).getByRole("row").filter({ hasText: "Instagram" });
+  await instagram.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(instagram.getByLabel("Instagram professional account ID")).toBeVisible();
+  await expect(instagram.getByLabel("Facebook user access token")).toHaveAttribute("type", "password");
+  await instagram.getByRole("button", { name: "Cancel" }).click();
   const sectionHeader = llm.locator('th[scope="rowgroup"]');
-  await expect(sectionHeader).toHaveAttribute("colspan", "3");
+  await expect(sectionHeader).toHaveAttribute("colspan", "4");
+  await expect(llm.getByRole("button", { name: /^Configure/ })).toHaveCount(0);
+  const heights = await page.locator('th[scope="rowgroup"]').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
+  expect(new Set(heights).size).toBe(1);
   const wasDark = await page.locator("html").evaluate(el => el.classList.contains("dark"));
   for (const dark of [false, true]) {
     await page.locator("html").evaluate((el, value) => el.classList.toggle("dark", value), dark);
@@ -947,6 +1069,7 @@ test("Credentials lists plain provider names, environment fallbacks and add/dele
   }
   await page.locator("html").evaluate((el, value) => el.classList.toggle("dark", value), wasDark);
   await expect(llm.getByRole("cell", { name: "Gemini", exact: true })).toBeVisible();
+  await expect(llm.getByRole("cell", { name: "Claude", exact: true }).locator("svg")).toHaveAttribute("fill", "#D97757");
   await expect(llm.locator("td:first-child")).toHaveText([
     "OpenAI", "Claude", "Gemini", "OpenRouter", "Perplexity", "OpenAI-compatible API",
   ]);
@@ -956,8 +1079,9 @@ test("Credentials lists plain provider names, environment fallbacks and add/dele
   const margins = await page.getByRole("table").getByRole("button", { name: "Add", exact: true }).evaluateAll(buttons =>
     buttons.map(button => {
       const cell = button.closest("td")!;
-      return cell.getBoundingClientRect().right - parseFloat(getComputedStyle(cell).paddingRight) - button.getBoundingClientRect().right;
+      return button.getBoundingClientRect().left - cell.getBoundingClientRect().left - parseFloat(getComputedStyle(cell).paddingLeft);
     }));
+  await expect(google.getByRole("button", { name: "Add", exact: true })).toHaveCSS("border-left-width", "0px");
   expect(margins.every(margin => Math.abs(margin) < 1)).toBe(true);
   await google.getByRole("button", { name: "Add", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -1001,4 +1125,155 @@ test("Credentials lists plain provider names, environment fallbacks and add/dele
   await expect(compatible.getByLabel("API key", { exact: true })).toBeVisible();
   await compatible.getByRole("button", { name: "Cancel" }).click();
   await expect(compatible.getByRole("button", { name: "Add" })).toBeFocused();
+});
+
+test("Ahrefs drawer saves both services together and preserves edits on failure", async ({ page }) => {
+  await mockApp(page);
+  const providers = [
+    { key: "ahrefs_backlinks", display_name: "Ahrefs API v3", field: "limit", label: "Referring domains per sync" },
+    { key: "ahrefs_keywords", display_name: "Ahrefs Keywords & Site Explorer", field: "ranked_limit", label: "Ranked keywords per host" },
+  ].map(p => ({ ...p, vendor: "Ahrefs", credential_fields: [],
+    config_fields: [{ key: p.field, label: p.label, type: "number", default: 500, options: [] }] }));
+  const connections: { id: string; provider_key: string; config: Record<string, number> }[] = [{ id: "backlinks", provider_key: providers[0].key, config: { limit: 100 } }];
+  await page.route("**/api/integrations/credential-lists", route => route.fulfill({ json: [
+    { id: "Ahrefs", name: "Ahrefs", provider_keys: providers.map(p => p.key), connection_ids: connections.map(c => c.id),
+      environment: [], entries: [], fields: [] },
+  ] }));
+  await page.route("**/api/integrations/providers", route => route.fulfill({ json: { providers } }));
+  await page.route("**/api/integrations/connections", route => route.fulfill({ json: connections }));
+  let attempts = 0;
+  await page.route("**/api/integrations/configurations", route => {
+    const changes = route.request().postDataJSON();
+    expect(changes).toEqual([
+      { provider_key: providers[0].key, connection_id: "backlinks", config: { limit: 50 } },
+      { provider_key: providers[1].key, config: { ranked_limit: 250 } },
+    ]);
+    if (++attempts === 1) return route.fulfill({ status: 409, json: { detail: "Conflict saving settings" } });
+    connections[0].config = changes[0].config;
+    connections.push({ id: "keywords", provider_key: providers[1].key, config: changes[1].config });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/integrations/configurations");
+  const configure = page.getByRole("button", { name: "Configure Ahrefs" });
+  await configure.click();
+  const drawer = page.getByRole("dialog", { name: "Configure Ahrefs" });
+  await expect(drawer.getByRole("heading", { name: "API v3", exact: true })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Keywords & Site Explorer" })).toBeVisible();
+  const limit = drawer.getByLabel("Referring domains per sync");
+  const keywords = drawer.getByLabel("Ranked keywords per host");
+  await expect(limit).toHaveValue("100");
+  await keywords.fill("250");
+  await limit.fill("50");
+  const save = drawer.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toHaveCount(1);
+  await save.click();
+  await expect(drawer.getByText("Conflict saving settings")).toBeVisible();
+  await expect(keywords).toHaveValue("250");
+  await save.click();
+  await expect(drawer).toHaveCount(0);
+  await configure.click();
+  await expect(limit).toHaveValue("50");
+  await expect(keywords).toHaveValue("250");
+});
+
+test("scrolling the configurations table keeps the sidebar anchored to the viewport", async ({ page }) => {
+  await mockApp(page);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.route("**/api/integrations/credential-lists", route => route.fulfill({ json:
+    Array.from({ length: 45 }, (_, i) => ({ id: String(i), name: "Provider " + i, provider_keys: [],
+      fields: [], entries: [], environment: [], environment_variables: [] })) }));
+  await page.goto("/integrations/configurations");
+  await expect(page.getByText("Provider 44", { exact: true })).toBeAttached();
+  const main = page.getByRole("main");
+  await expect(main).toHaveCSS("overscroll-behavior-y", "contain");
+  await expect(page.locator("html")).toHaveCSS("overscroll-behavior-y", "none");
+  await main.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await main.hover();
+  await page.mouse.wheel(0, 1600);
+  await page.mouse.wheel(0, 1600);
+  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => main.evaluate(el => el.scrollTop + el.clientHeight < el.scrollHeight)).toBe(true);
+  await expect.poll(() => page.locator("aside").evaluate(el =>
+    [el.getBoundingClientRect().top, el.getBoundingClientRect().bottom - innerHeight, window.scrollY,
+      document.documentElement.scrollHeight - innerHeight])).toEqual([0, 0, 0, 0]);
+});
+
+test("search providers follow the configured order and LinkedIn search can use Apify defaults", async ({ page }) => {
+  await mockApp(page);
+  const names = ["Google", "SerpApi", "DataForSEO", "Ahrefs", "Semrush", "Apify"];
+  const providers = [
+    { key: "apify_linkedin_posts", display_name: "LinkedIn post search" },
+    { key: "apify_semrush_backlinks", display_name: "Backlinks" },
+  ].map(p => ({ ...p, vendor: "Apify", credential_fields: [{ key: "apify_token" }],
+    config_fields: [{ key: "max_posts", type: "number", label: "Maximum posts", default: 25 }] }));
+  await page.route("**/api/integrations/providers", r => r.fulfill({ json: { providers } }));
+  await page.route("**/api/integrations/credential-lists", r => r.fulfill({ json: [...names].reverse().map(name => ({
+    id: name, name, provider_keys: name === "Apify" ? providers.map(p => p.key) : [], entries: [], fields: [], environment: [],
+  })) }));
+  let saved: unknown;
+  await page.route("**/api/integrations/configurations", r => {
+    saved = r.request().postDataJSON();
+    return r.fulfill({ status: 204 });
+  });
+  await page.goto("/integrations/configurations");
+  const group = page.getByRole("rowgroup", { name: "Search and web data" });
+  await expect(group.locator("td:first-child")).toHaveText(names);
+  await group.getByRole("button", { name: "Configure Apify" }).click();
+  await page.getByLabel("Enable LinkedIn post search").check();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(saved).toEqual([{ provider_key: "apify_linkedin_posts", config: { max_posts: 25 } }]);
+});
+
+test("Bing supports separate accounts and opens OAuth in a new tab", async ({ page, context }) => {
+  await mockApp(page);
+  const name = "Bing Webmaster Tools";
+  const accounts = ["first-bing", "second-bing"].map(id => ({
+    id, provider_key: "bing_webmaster", display_name: name, is_enabled: true, status: "healthy",
+    config: {}, credential_preview: { api_key: "masked" },
+  }));
+  await page.route("**/api/integrations/providers", r => r.fulfill({ json: { providers: [{
+    key: "bing_webmaster", display_name: name, requires_connection: true, credential_fields: [], config_fields: [],
+  }] } }));
+  await page.route("**/api/integrations/connections", r => r.fulfill({ json: accounts }));
+  await page.route("**/api/integrations/bing/status", r => r.fulfill({ json: { configured: true } }));
+  await page.route("**/api/integrations/bing/connect", r => r.fulfill({ json: { auth_url: "https://www.bing.com/webmasters/oauth/authorize" } }));
+  await context.route("https://www.bing.com/webmasters/oauth/authorize", r => r.fulfill({ body: "Consent" }));
+  let bound = "";
+  await page.route("**/api/integrations/property-bindings", r => r.fulfill({ json: {
+    domains: [{ id: "example", hostname: "example.com", brand_name: "Example", base_url: "https://example.com", bing_connection_id: bound, bing_site_url: bound ? "https://example.com/" : null }],
+    providers: { bing_webmaster: { connected: true, options: accounts.map(c => ({
+      connection_id: c.id, connection_name: c.display_name, label: "https://example.com/", value: "https://example.com/", detail: "",
+    })) } },
+  } }));
+  await page.route("**/api/integrations/property-bindings/example", r => {
+    const body = r.request().postDataJSON();
+    expect(body).toMatchObject({ field: "bing_site_url", value: "https://example.com/", connection_id: "second-bing" });
+    bound = body.connection_id;
+    return r.fulfill({ status: 204 });
+  });
+  await page.goto("/integrations/connections");
+  const logins = page.getByRole("list", { name: "Bing Webmaster Tools connections" });
+  await expect(logins.getByRole("listitem").first()).toContainText("Login ID unavailable");
+  await expect(logins).not.toContainText("https://example.com/");
+  await expect(page.getByRole("table")).toContainText("Not set");
+  await page.getByRole("combobox", { name: "Bing site for example.com" }).click();
+  await page.getByRole("option", { name: "example.com second-b", exact: true }).click();
+  await expect.poll(() => bound).toBe("second-bing");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("dialog").getByText("Display name")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const popup = context.waitForEvent("page");
+  await page.getByRole("button", { name: "Connect New", exact: true }).click();
+  const tab = await popup;
+  await expect(tab).toHaveURL("https://www.bing.com/webmasters/oauth/authorize");
+  expect(await tab.evaluate(() => window.opener)).toBeNull();
+  await expect(page).toHaveURL(/\/integrations\/connections$/);
+  await mockApp(tab);
+  const closed = tab.waitForEvent("close");
+  const refreshed = page.waitForRequest(req => req.url().endsWith("/api/integrations/connections"));
+  await tab.goto(new URL("/integrations/connections?connected=bing_webmaster", page.url()).href, { waitUntil: "commit" });
+  await Promise.all([closed, refreshed]);
+  await expect(page.getByText("Connected bing webmaster.")).toBeVisible();
 });

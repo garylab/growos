@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type Connection, type ProviderMeta } from "@/lib/api";
@@ -33,10 +32,10 @@ export function ConfigFieldInputs({ fields, config, onChange }: { fields: Config
   return <>
     {fields.filter((f) => visible(f.show_if, config)).map((f) => (
       <Field key={f.key} label={f.label} help={f.help}>
-        {f.type === "boolean" ? <input type="checkbox" checked={!!config[f.key]} onChange={(e) => onChange({ ...config, [f.key]: e.target.checked })} />
-          : f.type === "select" ? <Select value={String(config[f.key] ?? "")} onChange={(e) => onChange({ ...config, [f.key]: e.target.value })}>{f.options.map((o) => <option key={o}>{o}</option>)}</Select>
-          : f.type === "textarea" || f.key === "feeds" ? <Textarea rows={4} value={String(config[f.key] ?? "")} onChange={(e) => onChange({ ...config, [f.key]: e.target.value })} placeholder={f.key === "feeds" ? "https://news.google.com/rss/search?q=%22Your+Brand%22\nhttps://example.com/blog/feed" : undefined} />
-          : <Input type={f.type === "number" ? "number" : "text"} step="any" value={String(config[f.key] ?? "")} onChange={(e) => onChange({ ...config, [f.key]: f.type === "number" ? Number(e.target.value) : e.target.value })} />}
+        {f.type === "boolean" ? <input aria-label={f.label} type="checkbox" checked={!!config[f.key]} onChange={(e) => onChange({ ...config, [f.key]: e.target.checked })} />
+          : f.type === "select" ? <Select aria-label={f.label} value={String(config[f.key] ?? "")} onChange={(e) => onChange({ ...config, [f.key]: e.target.value })}>{f.options.map((o) => <option key={o}>{o}</option>)}</Select>
+          : f.type === "textarea" || f.key === "feeds" ? <Textarea aria-label={f.label} rows={4} value={String(config[f.key] ?? "")} onChange={(e) => onChange({ ...config, [f.key]: e.target.value })} placeholder={f.key === "feeds" ? "https://news.google.com/rss/search?q=%22Your+Brand%22\nhttps://example.com/blog/feed" : undefined} />
+          : <Input aria-label={f.label} type={f.type === "number" ? "number" : "text"} step="any" value={String(config[f.key] ?? "")} onChange={(e) => onChange({ ...config, [f.key]: f.type === "number" ? Number(e.target.value) : e.target.value })} />}
       </Field>
     ))}
   </>;
@@ -63,17 +62,30 @@ export function ConnectionDiagnostics({ conn, result, pending }: { conn?: Connec
   );
 }
 
-export function ConnectionForm({ provider, conn, onDone, mode = "settings" }: {
-  provider: ProviderMeta; conn?: Connection; mode?: "settings" | "connections"; onDone: () => void;
+export function ConnectionForm({ provider, conn, onDone }: {
+  provider: ProviderMeta; conn?: Connection; onDone: () => void;
 }) {
   const qc = useQueryClient();
   const [creds, setCreds] = useState<Record<string, string>>({});
-  const [config, setConfig] = useState<Record<string, unknown>>(() => Object.fromEntries(provider.config_fields.map((f) => [f.key, conn?.config[f.key] ?? f.default])));
-  const [name, setName] = useState(cleanProviderName(conn?.display_name ?? provider.display_name));
+  const serviceAccount = !conn && (provider.key === "google_search_console" || provider.key === "google_analytics_4");
+  const fields = serviceAccount ? [] : provider.config_fields;
+  const credentialFields = provider.credential_fields.filter(f => serviceAccount ? f.key === "service_account_json" : !provider.vendor_slots?.[f.key]);
+  const [validation, setValidation] = useState("");
+  const ready = !serviceAccount || !!creds.service_account_json?.trim();
+  function validate() {
+    if (!serviceAccount) return true;
+    try {
+      const key = JSON.parse(creds.service_account_json);
+      if (key?.type === "service_account" && key.client_email && key.private_key && key.token_uri) return true;
+    } catch { /* Display the same message for malformed and incomplete keys. */ }
+    setValidation("Paste the complete service account key JSON downloaded from Google Cloud.");
+    return false;
+  }
+  const [config, setConfig] = useState<Record<string, unknown>>(() => serviceAccount ? { auth_mode: "service_account" } : Object.fromEntries(fields.map(f => [f.key, conn?.config[f.key] ?? f.default])));
   const save = useMutation({
     mutationFn: () => conn
-      ? api.patch(`/integrations/connections/${conn.id}`, { display_name: name, config, credentials: creds })
-      : api.post("/integrations/connections", { provider_key: provider.key, display_name: name, credentials: creds, config }),
+      ? api.patch(`/integrations/connections/${conn.id}`, { config, credentials: creds })
+      : api.post("/integrations/connections", { provider_key: provider.key, credentials: creds, config }),
     onSuccess: onDone,
   });
   const remove = useMutation({
@@ -81,16 +93,21 @@ export function ConnectionForm({ provider, conn, onDone, mode = "settings" }: {
     onSuccess: onDone,
   });
   const test = useMutation({
-    mutationFn: () => !provider.requires_connection && !conn
+    mutationFn: async () => {
+      if (serviceAccount) {
+        const checks = await Promise.all(["google_search_console", "google_analytics_4"].map(key =>
+          api.post<TestResult>(`/integrations/providers/${key}/test`, { connection_id: null, credentials: creds, config })));
+        return { ok: checks.every(check => check.ok), message: checks.map(check => check.message).join(" ") };
+      }
+      return !provider.requires_connection && !conn
       ? api.post<TestResult>(`/integrations/providers/${provider.key}/check`)
-      : api.post<TestResult>(`/integrations/providers/${provider.key}/test`, { connection_id: conn?.id ?? null, credentials: creds, config }),
+      : api.post<TestResult>(`/integrations/providers/${provider.key}/test`, { connection_id: conn?.id ?? null, credentials: creds, config });
+    },
     onSuccess: () => conn && qc.invalidateQueries({ queryKey: ["connections"] }),
   });
   return (
-    <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-      <Field label="Display name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-      {mode === "settings" && provider.credential_fields.length > 0 && <Link className="text-sm text-primary underline" to="/integrations/credentials">Manage provider credentials</Link>}
-      {mode !== "settings" && provider.credential_fields.filter(f => !provider.vendor_slots?.[f.key]).map((f) => {
+    <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (ready && validate()) save.mutate(); }}>
+      {credentialFields.map((f) => {
         // A credential the deployment supplies from the environment is not something to demand here: drop the
         // required marker and name the variable, so a blank field reads as deliberate rather than unfinished.
         const envVar = provider.env_credentials?.[f.key];
@@ -99,19 +116,22 @@ export function ConnectionForm({ provider, conn, onDone, mode = "settings" }: {
           + (conn?.credential_preview[f.key] ? ` Current: ${conn.credential_preview[f.key]} (leave blank to keep)` : "");
         return (
         <Field key={f.key} label={`${f.label}${f.required && !envVar ? " *" : ""}`} help={help}>
-          {f.key.endsWith("_json") ? <Textarea rows={4} value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} /> : f.secret ? <PasswordInput autoComplete="off" value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} /> : <Input type="text" autoComplete="off" value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} />}
+          {f.key.endsWith("_json") ? <Textarea rows={4} aria-label={f.label} autoComplete="off" spellCheck={false} value={creds[f.key] ?? ""} onChange={(e) => { setValidation(""); test.reset(); setCreds({ ...creds, [f.key]: e.target.value }); }} /> : f.secret ? <PasswordInput autoComplete="off" value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} /> : <Input type="text" autoComplete="off" value={creds[f.key] ?? ""} onChange={(e) => setCreds({ ...creds, [f.key]: e.target.value })} />}
           {conn?.credential_preview[f.key] && !conn.credential_preview[f.key].startsWith("from ") &&
             <Button type="button" size="sm" variant="outline" disabled={remove.isPending}
               onClick={() => { if (window.confirm(`Remove the saved ${f.label} for this connection?`)) remove.mutate(f.key); }}>Remove override</Button>}
         </Field>);
       })}
-      <ConfigFieldInputs fields={provider.config_fields} config={config} onChange={setConfig} />
-      <ConnectionDiagnostics conn={conn} result={test.data} pending={test.isPending} />
+      <ConfigFieldInputs fields={fields} config={config} onChange={setConfig} />
+      {serviceAccount ? <>
+        {validation && <p role="alert" className="text-sm text-destructive">{validation}</p>}
+        {test.data && <p role="status" className={test.data.ok ? "text-sm text-muted-foreground" : "text-sm text-destructive"}>{test.data.message}</p>}
+      </> : <ConnectionDiagnostics conn={conn} result={test.data} pending={test.isPending} />}
       <ErrorBox error={test.error} />
       <ErrorBox error={save.error || remove.error} />
       <div className="flex gap-2">
-        <Button type="submit" disabled={save.isPending}>Save</Button>
-        <Button type="button" variant="outline" onClick={() => test.mutate()} disabled={test.isPending}>Test</Button>
+        <Button type="submit" disabled={!ready || save.isPending || test.isPending}>Save</Button>
+        <Button type="button" variant="outline" onClick={() => { if (validate()) test.mutate(); }} disabled={!ready || save.isPending || test.isPending}>{test.isPending ? "Testing…" : "Test"}</Button>
       </div>
     </form>
   );

@@ -102,8 +102,8 @@ def _stream(brand_id, question, history, turn_id, attempt, conversation_id):
         yield frame({"type": "error", "message": error})
 
 
-NO_PROVIDER = "An account administrator can enable an AI analyst in Integrations to use brand chat."
-ANALYST_ERROR = "The AI analyst could not complete this answer. Try again or check the account AI connection."
+NO_PROVIDER = "Choose a chat provider and model under Configurations → LLM settings to use brand chat."
+ANALYST_ERROR = "The chat model could not complete this answer. Try again or check the chat provider in LLM settings."
 
 
 @router.post("")

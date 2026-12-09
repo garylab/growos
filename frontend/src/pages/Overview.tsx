@@ -90,7 +90,7 @@ export function Overview() {
       {nothingConfigured && (
         <div className="mb-6">
           <EmptyState title="No data collected yet">
-            Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>, then connect providers under <Link className="text-primary underline" to="/integrations">Integrations</Link>.
+            Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>, then connect providers under <Link className="text-primary underline" to="/integrations/configurations">Integrations</Link>.
           </EmptyState>
         </div>
       )}

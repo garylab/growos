@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     database_url: str = Field(alias="DATABASE_URL")
 
-    # Master key used to derive the Fernet key that encrypts provider credentials at rest.
+    # Master secret for credential encryption at rest.
     app_secret_key: str = Field(alias="APP_SECRET_KEY")
     # Optional shared access token for the API/UI. Strongly recommended when exposed through a tunnel.
     app_auth_token: str = Field(default="", alias="APP_AUTH_TOKEN")
@@ -51,6 +51,8 @@ class Settings(BaseSettings):
 
     # App-level Google OAuth client (one-time setup in Google Cloud Console). Enables one-click "Connect with Google"
     # for Search Console and Analytics. Per-connection client credentials, if entered, take precedence.
+    bing_oauth_client_id: str = Field(default="", alias="BING_OAUTH_CLIENT_ID")
+    bing_oauth_client_secret: str = Field(default="", alias="BING_OAUTH_CLIENT_SECRET")
     google_oauth_client_id: str = Field(default="", alias="GOOGLE_OAUTH_CLIENT_ID")
     google_oauth_client_secret: str = Field(default="", alias="GOOGLE_OAUTH_CLIENT_SECRET")
     # App-level Google API key for PageSpeed Insights / Chrome UX Report (raises the keyless quota). Optional.
@@ -64,6 +66,10 @@ class Settings(BaseSettings):
     semrush_api_key: str = Field(default="", alias="SEMRUSH_API_KEY")
     dataforseo_login: str = Field(default="", alias="DATAFORSEO_LOGIN")
     dataforseo_password: str = Field(default="", alias="DATAFORSEO_PASSWORD")
+    instagram_user_id: str = Field(default="", alias="INSTAGRAM_USER_ID")
+    instagram_access_token: str = Field(default="", alias="INSTAGRAM_ACCESS_TOKEN")
+    reddit_client_id: str = Field(default="", alias="REDDIT_CLIENT_ID")
+    reddit_client_secret: str = Field(default="", alias="REDDIT_CLIENT_SECRET")
     bluesky_handle: str = Field(default="", alias="BLUESKY_HANDLE")
     bluesky_app_password: str = Field(default="", alias="BLUESKY_APP_PASSWORD")
     x_bearer_token: str = Field(default="", alias="X_BEARER_TOKEN")

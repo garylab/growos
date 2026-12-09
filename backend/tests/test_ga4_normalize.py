@@ -46,3 +46,24 @@ def test_ga4_registered_and_describes_credentials():
     assert all(p["key"] != "google_analytics_4" for p in PLANNED_ADAPTERS)
     desc = ADAPTERS["google_analytics_4"].describe()
     assert {f["key"] for f in desc["credential_fields"]} == {"service_account_json", "client_id", "client_secret", "refresh_token"}
+
+
+def test_ga4_retries_legacy_conversion_name_when_key_events_is_unavailable(monkeypatch):
+    import httpx
+    from app.adapters.analytics import ga4
+
+    adapter = GoogleAnalytics4Adapter()
+    monkeypatch.setattr(adapter, "_headers", lambda: {})
+    requested = []
+
+    def report(url, *, headers, json, timeout):
+        metric = json["metrics"][2]["name"]
+        requested.append(metric)
+        if metric == "keyEvents":
+            return httpx.Response(400, json={"error": {"message": "Invalid metric keyEvents"}})
+        return httpx.Response(200, json={"rows": [], "rowCount": 0})
+
+    monkeypatch.setattr(ga4.httpx, "post", report)
+    result = adapter.collect({"property_id": "123", "start_date": date(2026, 1, 1), "end_date": date(2026, 1, 1)})
+    assert requested == ["keyEvents", "conversions"]
+    assert result.meta["conversion_metric"] == "conversions"

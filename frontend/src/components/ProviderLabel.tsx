@@ -1,3 +1,9 @@
+import {
+  siBluesky, siClaude, siGoogle, siGooglechrome, siGooglegemini, siInstagram, siLighthouse, siMastodon,
+  siOllama, siOpenrouter, siPagespeedinsights, siPerplexity, siReddit, siRss, siSemrush, siX,
+  siYcombinator, siYoutube, type SimpleIcon,
+} from "simple-icons";
+import openAI from "@/assets/simple-icons-14.15.0-openai.json";
 import { Braces, ChartNoAxesColumn, Database, Gauge, Globe, Link2, Monitor, Rss, Search, type LucideIcon } from "lucide-react";
 
 const labels: Record<string, [LucideIcon, string]> = {
@@ -12,13 +18,36 @@ const labels: Record<string, [LucideIcon, string]> = {
   custom_source: [Database, "Custom source"],
 };
 
-export function ProviderLabel({ id, name }: { id: string; name: string }) {
+const logos: Record<string, Pick<SimpleIcon, "path" | "hex">> = {
+  bluesky: siBluesky, claude: siClaude, gemini: siGooglegemini, google: siGoogle,
+  crux: siGooglechrome, pagespeed_insights: siPagespeedinsights, "hacker news": siYcombinator,
+  instagram: siInstagram, lighthouse_cli: siLighthouse, mastodon: siMastodon, ollama: siOllama, openai: openAI,
+  openrouter: siOpenrouter, perplexity: siPerplexity, reddit: siReddit, rss: siRss,
+  semrush: siSemrush, "x / twitter": siX, youtube_data: siYoutube,
+};
+
+const localLogos: Record<string, string> = {
+  google_analytics_4: "google.svg", google_search_console: "google.svg", bing_webmaster: "microsoft.svg",
+  ahrefs: "ahrefs.jpg", apify: "apify.png", dataforseo: "dataforseo.jpg",
+  serpapi: "serpapi.jpg", siteone: "siteone-crawler.svg",
+};
+
+export function ProviderLabel({ id, name, brand, fullName }: { id: string; name: string; brand?: string; fullName?: boolean }) {
   const label = labels[id];
-  if (!label) return <span className="break-words">{name}</span>;
-  const [Icon, shortName] = label;
-  return <span className="inline-flex items-center gap-1.5 align-middle" title={name}>
-    <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-    <span aria-hidden="true">{shortName}</span>
-    <span className="sr-only">{name}</span>
+  const logo = brand ? logos[id.toLowerCase()] ?? logos[brand.toLowerCase()] : undefined;
+  const localLogo = localLogos[id.toLowerCase()] ?? localLogos[brand?.toLowerCase() ?? ""];
+  if (!label && !logo && !localLogo) return <span className="break-words">{name}</span>;
+  const Icon = label?.[0];
+  const shortName = fullName ? undefined : label?.[1];
+  const darkLogo = logo?.hex === "000000" || logo === openAI;
+  return <span className={`${fullName ? "flex w-full" : "inline-flex"} min-w-0 items-center gap-1.5 align-middle`} title={name}>
+    {localLogo ? <img src={`/logos/${localLogo}`} alt=""
+      className={`${fullName ? "h-4 w-4" : ""} max-h-[16px] max-w-[16px] shrink-0 object-contain ${id === "siteone" ? "invert dark:invert-0" : "rounded-sm"}`} />
+    : logo ? <svg aria-hidden="true" viewBox="0 0 24 24" fill={`#${logo.hex}`}
+      className={`h-4 w-4 shrink-0 ${darkLogo ? "dark:rounded-sm dark:bg-slate-100 dark:p-px" : ""}`}>
+      <path d={logo.path} />
+    </svg> : Icon && <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />}
+    {shortName ? <><span aria-hidden="true">{shortName}</span><span className="sr-only">{name}</span></>
+      : <span className="break-words">{name}</span>}
   </span>;
 }

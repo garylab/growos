@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Domain, Brand, PromptDefinition
 from app.services.providers import list_connections_for
+from app.tasks.brand import LINKEDIN_BACKUP
 from app.tasks.backlinks import connected_provider as backlinks_provider
 from app.tasks.search_data import search_data_connections
 
@@ -35,16 +36,14 @@ def build_catalog(db: Session, brand: Brand) -> list[dict[str, Any]]:
         ("crawl_domain", "Website crawl & SEO audit", FREE, "domain", bool(domains)),
         ("measure_performance", "Page speed (Lighthouse / PageSpeed)", FREE, "domain", bool(domains)),
         ("sync_search_console", "Google Search Console", FREE, "domain", any(d.gsc_property for d in domains)),
-        # No per-domain setting needed: an unset Bing site URL means the website's own URL, which is the form
-        # Bing verifies and returns. So the job is offered as soon as the account has Bing connected.
-        ("sync_bing_webmaster", "Bing Webmaster Tools", FREE, "domain", bool(domains) and any(
+        ("sync_bing_webmaster", "Bing Webmaster Tools", FREE, "domain", any(d.bing_site_url for d in domains) and any(
             c.provider_key == "bing_webmaster" for c in list_connections_for(db, brand.id, "search_performance"))),
         ("sync_analytics", "Website analytics (GA4)", FREE, "domain", any(d.ga4_property for d in domains)),
         ("build_growth_plan", "Rebuild growth plan", FREE, "brand", True),
         ("measure_outcomes", "Re-measure action results", FREE, "brand", True),
         ("snapshot_scorecard", "Scorecard snapshot", FREE, "brand", True),
         ("run_ai_visibility", "AI visibility sampling (LLM tokens)", PAID, "brand",
-         bool(list_connections_for(db, brand.id, "ai")) and active_prompts > 0),
+         any(c.visibility_models != [] for c in list_connections_for(db, brand.id, "ai")) and active_prompts > 0),
         # Free when Search Console or a crawl can answer it, but it falls back to an AI read of the site, so it is
         # filed as paid: the dialog defaults it off and the user decides.
         ("suggest_keywords", "Suggest keywords from your website (may use AI tokens)", PAID, "brand", bool(domains)),
@@ -57,7 +56,7 @@ def build_catalog(db: Session, brand: Brand) -> list[dict[str, Any]]:
         ("sync_backlinks", "Backlinks (credits)", PAID, "domain",
          backlinks_provider(db, brand.id) is not None),
         ("monitor_brand_mentions", "Brand mentions (credits)", PAID, "brand",
-         bool(list_connections_for(db, brand.id, "brand"))),
+         any(c.provider_key != LINKEDIN_BACKUP for c in list_connections_for(db, brand.id, "brand"))),
     ]
     return [{"task_type": t, "label": label, "cost": cost, "scope": scope, "default": cost == FREE}
             for (t, label, cost, scope, available) in specs if available]
@@ -82,6 +81,8 @@ def enqueue_selected(db: Session, brand: Brand, task_types: list[str],
             continue
         if spec["scope"] == "domain":
             for d in domains:
+                if t == "sync_bing_webmaster" and not d.bing_site_url:
+                    continue
                 params: dict[str, Any] = {"domain_id": str(d.id)}
                 if t == "sync_search_console":
                     params["days"] = 90

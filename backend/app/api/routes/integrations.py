@@ -9,7 +9,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.dialects.postgresql import insert
 from pydantic import AnyHttpUrl, BaseModel, Field
 from typing import Literal
@@ -17,29 +18,114 @@ from sqlalchemy.orm import Session, undefer
 
 from app.adapters.base import ProviderError
 from app.adapters.registry import ADAPTERS, CATEGORIES, PLANNED_ADAPTERS, get_adapter_class
-from app.adapters.google_auth import build_auth_url, exchange_code
+from app.adapters.google_auth import build_auth_url, exchange_code, fetch_userinfo
 from app.api.deps import require_admin
+from app.api.routes.llm_settings import PROVIDERS as LLM_PROVIDERS, router as llm_settings_router
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.secrets import decrypt_credentials, encrypt_credentials, mask_secret
+from app.services import bing_oauth
 from app.services.credential_lists import credential_group, pool_entries
 from app.models.account import INITIAL_ACCOUNT
 from app.models.provider import CredentialCheck, VendorCredentials
-from app.models import CrawlRun, Domain, OAuthState, Brand, ProviderConnection
+from app.models import ProviderUsage, CrawlRun, Domain, OAuthState, Brand, ProviderConnection
 from app.schemas.integrations import ConnectionIn, ConnectionOut, ConnectionTestIn, ConnectionUpdate
-from app.services.providers import (GOOGLE_PROVIDERS, build_adapter, build_connectionless_adapter, credential_preview,
-                                     ENV_CREDENTIALS, env_destination_matches, env_credential_vars, google_client_credentials,
+from app.services.providers import (GOOGLE_PROVIDERS, connection_credentials, build_adapter, build_connectionless_adapter, credential_preview,
+                                     ENV_CREDENTIALS, is_preferred_analyst, env_destination_matches, env_credential_vars, google_client_credentials,
                                      run_health_check, upsert_credentials, vendor_slots, vendor_values, resolved_credentials)
 
 router = APIRouter(prefix="/integrations", tags=["integrations"], dependencies=[Depends(require_admin)])
+router.include_router(llm_settings_router)
 # Google redirects the user's browser here, so this endpoint cannot require a session. It is protected instead by the
 # one-time `state` token: random, stored hashed-by-value in the database, single use and valid for 15 minutes.
 public_router = APIRouter(prefix="/integrations", tags=["integrations"])
+NAMED_WEBSITE_CONNECTIONS = {*GOOGLE_PROVIDERS, "bing_webmaster"}
 OAUTH_STATE_TTL = timedelta(minutes=15)
+
+
+def _google_identifier(credentials: dict, oauth: bool) -> str | None:
+    if oauth:
+        return credentials.get("google_subject")
+    info = credentials.get("service_account_json") or {}
+    if isinstance(info, str):
+        try:
+            info = json.loads(info)
+        except ValueError:
+            return None
+    if isinstance(info, dict):
+        return info.get("client_id") or info.get("client_email")
+    return None
+
+
+def _lock_grants(db, account, provider):
+    if provider in GOOGLE_PROVIDERS:
+        provider = "google_website"
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(str(account)), func.hashtext(provider))))
+
+
+def _matching_grant(db, provider, credentials, oauth):
+    account = db.info.get("account_id") or INITIAL_ACCOUNT
+    def identifier(values):
+        if provider == "bing_webmaster":
+            return bing_oauth.webmaster_id(values) if oauth else values.get("api_key")
+        return _google_identifier(values, oauth)
+
+    target = identifier(credentials)
+    if not target:
+        return None
+    # Serialize lookup and insert even when there are no existing rows to lock.
+    _lock_grants(db, account, provider)
+    rows = db.scalars(select(ProviderConnection).where(ProviderConnection.account_id == account,
+                      ProviderConnection.provider_key == provider)).all()
+    for row in rows:
+        if (row.config.get("auth_mode") == "oauth") == oauth and identifier(connection_credentials(row)) == target:
+            return row
+    return None
+
+
+def _save_google_login(db, values, oauth, selected=None):
+    """Keep each service's bindings and cached properties, with one encrypted grant per login."""
+    account = db.info.get("account_id") or INITIAL_ACCOUNT
+    mode = "oauth" if oauth else "service_account"
+    _lock_grants(db, account, GOOGLE_PROVIDERS[0])
+    services = []
+    for key in GOOGLE_PROVIDERS:
+        row = _matching_grant(db, key, values, oauth)
+        if selected is not None and selected.provider_key == key:
+            if row is not None and row.id != selected.id:
+                # A legacy grant just proved it belongs to an already identified login.
+                field = Domain.gsc_connection_id if key == "google_search_console" else Domain.ga4_connection_id
+                db.execute(update(Domain).where(field == selected.id).values({field: row.id}))
+                db.execute(update(ProviderUsage).where(ProviderUsage.connection_id == selected.id).values(connection_id=row.id))
+                db.delete(selected)
+            else:
+                row = selected
+        if row is None:
+            cls = get_adapter_class(key)
+            row = ProviderConnection(id=uuid.uuid4(), account_id=account, provider_key=key,
+                                     category=cls.category, display_name=cls.display_name, config={})
+            db.add(row)
+        row.config = {**row.config, "auth_mode": mode}
+        services.append(row)
+    parent, analytics = services
+    # Replace the complete grant so an override from an older OAuth client cannot
+    # be mixed with a refresh token issued for the deployment's current client.
+    if decrypt_credentials(parent.credentials_encrypted) != values:
+        parent.credentials_encrypted = encrypt_credentials(values)
+        parent.status = analytics.status = "unverified"
+        parent.property_options = analytics.property_options = None
+    db.flush()
+    analytics.google_grant_id = parent.id
+    analytics.credentials_encrypted = None
+    return services
 
 
 def _out(conn: ProviderConnection) -> ConnectionOut:
     o = ConnectionOut.model_validate(conn)
+    if conn.provider_key in GOOGLE_PROVIDERS:
+        o.provider_account_id = _google_identifier(connection_credentials(conn), conn.config.get("auth_mode") == "oauth")
+    elif conn.provider_key == "bing_webmaster" and conn.config.get("auth_mode") == "oauth":
+        o.provider_account_id = bing_oauth.webmaster_id(decrypt_credentials(conn.credentials_encrypted))
     o.credential_preview = credential_preview(conn)
     return o
 
@@ -52,6 +138,8 @@ def _same_settings(db: Session, provider_key: str, config: dict[str, Any],
     rows that agree on both are not two connections, they are one added twice: every collection task would run them
     both and the account would be billed twice for identical calls.
     """
+    if provider_key in NAMED_WEBSITE_CONNECTIONS:
+        return None
     rows = db.scalars(select(ProviderConnection).where(ProviderConnection.provider_key == provider_key,
                                                        ProviderConnection.brand_id.is_(None))).all()
     return next((c for c in rows if c.id != exclude_id and (c.config or {}) == config), None)
@@ -111,6 +199,7 @@ def _credential_groups(db):
             if key != base:
                 name += f" · {conn.display_name}"
             group = groups.setdefault(key, {"name": name, "cls": cls, "connections": []})
+            group.setdefault("provider_keys", set()).add(cls.key)
             if conn:
                 group["connections"].append(conn)
     # Keep credentials removable even after their custom endpoint configuration was deleted.
@@ -147,6 +236,7 @@ def credential_lists(db: Session = Depends(get_db)):
     account = db.info.get("account_id") or INITIAL_ACCOUNT
     result = []
     compatible_entries = []
+    compatible_connections = []
     checks = {(c.provider_group, c.entry): c for c in db.scalars(
         select(CredentialCheck).where(CredentialCheck.account_id == account))}
 
@@ -184,6 +274,7 @@ def credential_lists(db: Session = Depends(get_db)):
                 env = {}
 
         if cls.key == "openai_compatible":
+            compatible_connections.extend(str(c.id) for c in spec["connections"])
             endpoint = next((c.config.get("base_url") for c in spec["connections"] if c.config.get("base_url")), None)
             for entry in entries:
                 compatible_entries.append({**entry, "endpoint": entry.get("endpoint") or endpoint, "group": group})
@@ -192,6 +283,9 @@ def credential_lists(db: Session = Depends(get_db)):
             entries = compatible_entries
         result.append({"id": group, "name": spec["name"], "entries": entries, "environment": list(env.values()),
                        "environment_variables": supported,
+                       "provider_keys": sorted(spec.get("provider_keys", {cls.key})),
+                       "connection_ids": compatible_connections if cls.key == "openai_compatible" else [str(c.id) for c in spec["connections"]],
+                       "default_endpoint": get_settings().openai_compatible_base_url if cls.key == "openai_compatible" and account == INITIAL_ACCOUNT else None,
                        "needs_endpoint": spec.get("needs_endpoint", False),
                        "fields": [{"key": f.key, "label": f.label, "secret": f.secret} for f in cls.credential_fields]})
     return sorted(result, key=lambda r: r["name"].casefold())
@@ -335,7 +429,7 @@ def _remove_stored_field(conn, field):
     values = decrypt_credentials(conn.credentials_encrypted)
     if field in values:
         del values[field]
-        if conn.provider_key in GOOGLE_PROVIDERS:
+        if conn.provider_key in NAMED_WEBSITE_CONNECTIONS:
             conn.property_options = None
         conn.credentials_encrypted = encrypt_credentials(values) if values else None
         conn.status = "unverified"
@@ -383,6 +477,13 @@ def list_connections(brand_id: uuid.UUID | None = None, db: Session = Depends(ge
 
 @router.post("/connections", response_model=ConnectionOut, status_code=201)
 def create_connection(body: ConnectionIn, db: Session = Depends(get_db)):
+    conn = _create_connection(body, db)
+    db.commit()
+    db.refresh(conn)
+    return _out(conn)
+
+
+def _create_connection(body: ConnectionIn, db: Session):
     try:
         cls = get_adapter_class(body.provider_key)
     except KeyError as exc:
@@ -398,25 +499,25 @@ def create_connection(body: ConnectionIn, db: Session = Depends(get_db)):
     # The category comes from the config, not the class: a custom endpoint is filed under the job it was set up
     # for, which is what decides who collects from it.
     config = {k: v for k, v in (body.config or {}).items() if k != "use_for_analysis"}
-    # Adding what is already there is a no-op on the row count: the existing connection takes any name or key
-    # typed this time, so a second Add behaves like an edit rather than leaving a duplicate behind.
-    existing = _same_settings(db, cls.key, config)
+    # Provider configuration names come from the catalog. Website connections can have account-specific labels.
+    name = body.display_name if cls.key in NAMED_WEBSITE_CONNECTIONS else None
+    if cls.key in GOOGLE_PROVIDERS and _google_identifier(creds, False):
+        return _save_google_login(db, creds, False)[GOOGLE_PROVIDERS.index(cls.key)]
+    existing = (_matching_grant(db, cls.key, creds, False) if cls.key in NAMED_WEBSITE_CONNECTIONS
+                else _same_settings(db, cls.key, config))
     if existing is not None:
-        if body.display_name:
-            existing.display_name = body.display_name
+        if name:
+            existing.display_name = name
         if upsert_credentials(existing, creds):
             existing.status = "unverified"
-        db.commit()
-        db.refresh(existing)
-        return _out(existing)
+        return existing
     conn = ProviderConnection(brand_id=body.brand_id, provider_key=cls.key,
                               category=cls.category_for_config(config),
-                              display_name=body.display_name or cls.display_name, config=config)
+                              display_name=name or cls.display_name, config=config,
+                              visibility_models=[] if cls.key in LLM_PROVIDERS else None)
     upsert_credentials(conn, creds)
     db.add(conn)
-    db.commit()
-    db.refresh(conn)
-    return _out(conn)
+    return conn
 
 
 @router.patch("/connections/{connection_id}", response_model=ConnectionOut)
@@ -424,15 +525,22 @@ def update_connection(connection_id: uuid.UUID, body: ConnectionUpdate, db: Sess
     conn = db.get(ProviderConnection, connection_id, with_for_update=True)
     if conn is None:
         raise HTTPException(404, "Connection not found")
-    if body.display_name is not None:
+    _update_connection(conn, body, db)
+    db.commit()
+    db.refresh(conn)
+    return _out(conn)
+
+
+def _update_connection(conn: ProviderConnection, body: ConnectionUpdate, db: Session):
+    if conn.provider_key in NAMED_WEBSITE_CONNECTIONS and body.display_name is not None:
         conn.display_name = body.display_name
     changes = {k: v for k, v in (body.config or {}).items() if k != "use_for_analysis"}
     merged_config = {**(conn.config or {}), **changes}
     if merged_config != (conn.config or {}):
-        if _same_settings(db, conn.provider_key, merged_config, exclude_id=connection_id) is not None:
+        if _same_settings(db, conn.provider_key, merged_config, exclude_id=conn.id) is not None:
             raise HTTPException(409, "Another connection for this provider already uses these settings. "
                                      "Edit that one, or remove this duplicate.")
-        if merged_config != conn.config and conn.provider_key in GOOGLE_PROVIDERS:
+        if merged_config != conn.config and conn.provider_key in NAMED_WEBSITE_CONNECTIONS:
             conn.property_options = None
         conn.config = merged_config
         # Changing what the endpoint returns moves the connection to the matching category, and so hands it to a
@@ -447,9 +555,33 @@ def update_connection(connection_id: uuid.UUID, body: ConnectionUpdate, db: Sess
         allowed = {f.key for f in cls.credential_fields}
         if upsert_credentials(conn, {k: v for k, v in body.credentials.items() if k in allowed}):
             conn.status = "unverified"
-    db.commit()
-    db.refresh(conn)
-    return _out(conn)
+
+
+class ConfigurationChange(BaseModel):
+    provider_key: str
+    connection_id: uuid.UUID | None = None
+    config: dict[str, Any]
+
+
+@router.put("/configurations", status_code=204)
+def save_configurations(changes: list[ConfigurationChange], db: Session = Depends(get_db)):
+    try:
+        for change in sorted(changes, key=lambda row: str(row.connection_id or "")):
+            if change.connection_id is None:
+                _create_connection(ConnectionIn(provider_key=change.provider_key, config=change.config), db)
+            else:
+                conn = db.get(ProviderConnection, change.connection_id, with_for_update=True)
+                if conn is None or conn.provider_key != change.provider_key:
+                    raise HTTPException(404, "Provider connection unavailable.")
+                _update_connection(conn, ConnectionUpdate(config=change.config), db)
+            db.flush()
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Another connection already uses these settings. Reopen the drawer and try again.") from exc
+    except HTTPException:
+        db.rollback()
+        raise
 
 
 @router.delete("/connections/{connection_id}", status_code=204)
@@ -457,6 +589,8 @@ def delete_connection(connection_id: uuid.UUID, db: Session = Depends(get_db)):
     conn = db.get(ProviderConnection, connection_id)
     if conn is None:
         raise HTTPException(404, "Connection not found")
+    if conn.google_grant_id:
+        conn = db.get(ProviderConnection, conn.google_grant_id)
     db.delete(conn)
     db.commit()
 
@@ -466,6 +600,12 @@ def check_connection(connection_id: uuid.UUID, db: Session = Depends(get_db)):
     conn = db.get(ProviderConnection, connection_id)
     if conn is None:
         raise HTTPException(404, "Connection not found")
+    if conn.provider_key in GOOGLE_PROVIDERS:
+        parent = db.get(ProviderConnection, conn.google_grant_id) if conn.google_grant_id else conn
+        peer = db.scalar(select(ProviderConnection).where(ProviderConnection.google_grant_id == parent.id))
+        if peer:
+            results = [run_health_check(db, service) for service in (parent, peer)]
+            return {"ok": all(result["ok"] for result in results), "message": " ".join(result["message"] for result in results)}
     return run_health_check(db, conn)
 
 
@@ -562,8 +702,8 @@ def _google_conn(db: Session, connection_id: uuid.UUID) -> ProviderConnection:
     return conn
 
 
-def _redirect_uri() -> str:
-    return f"{get_settings().public_base_url.rstrip('/')}/api/integrations/google/oauth/callback"
+def _redirect_uri(vendor: str = "google") -> str:
+    return f"{get_settings().public_base_url.rstrip('/')}/api/integrations/{vendor}/oauth/callback"
 
 
 @router.get("/google/status")
@@ -574,46 +714,59 @@ def google_status():
             "client_id": s.google_oauth_client_id, "api_key_configured": bool(s.google_api_key)}
 
 
-def _start_oauth(db: Session, conn: ProviderConnection, brand_id: uuid.UUID | None) -> dict[str, str]:
-    creds = google_client_credentials(decrypt_credentials(conn.credentials_encrypted))
-    if not creds["client_id"] or not creds["client_secret"]:
-        raise HTTPException(400, "No Google OAuth client configured. Set GOOGLE_OAUTH_CLIENT_ID/SECRET in .env (one-time) "
-                                 "or enter a client ID and secret on this connection.")
+@router.get("/bing/status")
+def bing_status():
+    settings = get_settings()
+    return {"configured": bool(settings.bing_oauth_client_id and settings.bing_oauth_client_secret),
+            "redirect_uri": _redirect_uri("bing")}
+
+
+def _start_oauth(db: Session, provider_key: str, conn: ProviderConnection | None = None) -> dict[str, str]:
     now = datetime.now(UTC)
-    db.execute(delete(OAuthState).where(OAuthState.expires_at < now))  # housekeeping
-    state = secrets.token_urlsafe(24)
-    db.add(OAuthState(state=state, provider_key=conn.provider_key, connection_id=conn.id, brand_id=brand_id,
-                      expires_at=now + OAUTH_STATE_TTL))
+    state = secrets.token_urlsafe(32)
+    bing = provider_key == "bing_webmaster"
+    uri = _redirect_uri("bing" if bing else "google")
+    if bing:
+        try:
+            url = bing_oauth.authorize_url(uri, state)
+        except ProviderError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    else:
+        creds = google_client_credentials(connection_credentials(conn) if conn else {})
+        if not creds["client_id"] or not creds["client_secret"]:
+            raise HTTPException(400, "Configure the Google OAuth client first.")
+        url = build_auth_url(creds["client_id"], uri, state, " ".join(["openid", *(get_adapter_class(key).oauth_scope for key in GOOGLE_PROVIDERS)]))
+    db.execute(delete(OAuthState).where(OAuthState.expires_at < now))
+    db.add(OAuthState(state=state, provider_key=provider_key, connection_id=conn.id if conn else None,
+                      account_id=db.info.get("account_id") or INITIAL_ACCOUNT, expires_at=now + OAUTH_STATE_TTL))
     db.commit()
-    scope = getattr(get_adapter_class(conn.provider_key), "oauth_scope")
-    return {"auth_url": build_auth_url(creds["client_id"], _redirect_uri(), state, scope), "redirect_uri": _redirect_uri()}
+    return {"auth_url": url, "redirect_uri": uri}
 
 
 @router.get("/google/connect")
 def google_connect(provider_key: str = Query(...), db: Session = Depends(get_db)):
-    """One-click connect: creates (or reuses) the account-level connection for a Google provider and returns the consent URL.
-
-    A Google grant is to an account, which holds properties for any number of brands, so there is one connection
-    shared by all of them; which property each website reads from is chosen per brand afterwards.
-    """
     if provider_key not in GOOGLE_PROVIDERS:
         raise HTTPException(400, "Not a Google provider")
-    cls = get_adapter_class(provider_key)
-    conn = db.scalar(select(ProviderConnection).where(ProviderConnection.provider_key == provider_key,
-                                                      ProviderConnection.brand_id.is_(None)))
-    if conn is None:
-        conn = ProviderConnection(brand_id=None, provider_key=provider_key, category=cls.category,
-                                  display_name=cls.display_name, config={"auth_mode": "oauth"}, status="unverified")
-        db.add(conn)
-        db.commit()
-        db.refresh(conn)
-    return _start_oauth(db, conn, None)
+    return _start_oauth(db, provider_key)
+
+
+@router.get("/bing/connect")
+def bing_connect(db: Session = Depends(get_db)):
+    return _start_oauth(db, "bing_webmaster")
+
+
+@router.get("/connections/{connection_id}/bing/oauth/start")
+def bing_oauth_start(connection_id: uuid.UUID, db: Session = Depends(get_db)):
+    conn = db.get(ProviderConnection, connection_id)
+    if not conn or conn.provider_key != "bing_webmaster" or conn.config.get("auth_mode") != "oauth":
+        raise HTTPException(404, "Bing OAuth connection not found")
+    return _start_oauth(db, conn.provider_key, conn)
 
 
 @router.get("/connections/{connection_id}/google/oauth/start")
 def google_oauth_start(connection_id: uuid.UUID, db: Session = Depends(get_db)):
     conn = _google_conn(db, connection_id)
-    return _start_oauth(db, conn, conn.brand_id)
+    return _start_oauth(db, conn.provider_key, conn)
 
 
 # Backwards-compatible alias
@@ -624,33 +777,90 @@ def gsc_oauth_start(connection_id: uuid.UUID, db: Session = Depends(get_db)):
 
 @public_router.get("/google/oauth/callback")
 def google_oauth_callback(code: str | None = None, state: str = Query(...), error: str | None = None, db: Session = Depends(get_db)):
-    st = db.get(OAuthState, state)
-    if st is not None:
-        db.delete(st)  # single use
-        db.commit()
-    if st is None or st.expires_at < datetime.now(UTC):
+    return _finish_oauth(db, "google", state, code, error)
+
+
+@public_router.get("/bing/oauth/callback")
+def bing_oauth_callback(state: str, code: str | None = None, error: str | None = None, db: Session = Depends(get_db)):
+    return _finish_oauth(db, "bing", state, code, error)
+
+
+def _finish_oauth(db, vendor, state, code, error):
+    allowed = ("bing_webmaster",) if vendor == "bing" else GOOGLE_PROVIDERS
+    st = db.scalar(delete(OAuthState).where(OAuthState.state == state, OAuthState.provider_key.in_(allowed),
+                   OAuthState.expires_at > datetime.now(UTC)).returning(OAuthState))
+    if st is None:
         raise HTTPException(400, "Invalid or expired OAuth state. Click Connect again.")
-    conn = db.get(ProviderConnection, st.connection_id)
-    if conn is None:
-        raise HTTPException(404, "Connection not found")
-    # Integrations is an account page; after connecting, the properties still to be picked are pointed out per brand.
-    db.info["account_id"] = conn.account_id
+    db.commit()
+    db.info["account_id"] = st.account_id
     return_path = "/integrations/connections"
     if error or not code:
-        return RedirectResponse(url=f"{return_path}?error={error or 'access_denied'}", status_code=302)
-    creds = google_client_credentials(decrypt_credentials(conn.credentials_encrypted))
+        return RedirectResponse(url=f"{return_path}?error=access_denied", status_code=302)
+    if st.connection_id:
+        _lock_grants(db, st.account_id, st.provider_key)
+        conn = db.get(ProviderConnection, st.connection_id, with_for_update=True)
+        if conn is None or conn.provider_key != st.provider_key:
+            raise HTTPException(404, "Connection not found")
+    else:
+        cls = get_adapter_class(st.provider_key)
+        conn = ProviderConnection(account_id=st.account_id, provider_key=cls.key, display_name=cls.display_name,
+                                  category=cls.category, config={"auth_mode": "oauth"})
     try:
-        token = exchange_code(creds["client_id"], creds["client_secret"], code, _redirect_uri())
+        if vendor == "bing":
+            values = bing_oauth.tokens(grant_type="authorization_code", code=code, redirect_uri=_redirect_uri("bing"))
+        else:
+            creds = google_client_credentials(connection_credentials(conn))
+            token = exchange_code(creds["client_id"], creds["client_secret"], code, _redirect_uri())
+            scopes = set(token.get("scope", "").split())
+            if not all(get_adapter_class(key).oauth_scope in scopes for key in GOOGLE_PROVIDERS):
+                raise ProviderError("Grant read-only access to both Analytics and Search Console to connect this login.")
+            subject = fetch_userinfo(token["access_token"]).get("sub")
+            if not subject:
+                raise ProviderError("Google did not return an account ID. Reconnect and grant access again.")
+            values = {"refresh_token": token.get("refresh_token"), "google_subject": subject}
+            saved = connection_credentials(conn)
+            values.update({key: saved[key] for key in ("client_id", "client_secret") if saved.get(key)})
+            previous_subject = saved.get("google_subject")
+            if previous_subject and previous_subject != subject:
+                raise ProviderError("Reconnect with the original Google account or use Connect New.")
+        if vendor == "bing":
+            previous = bing_oauth.webmaster_id(decrypt_credentials(conn.credentials_encrypted))
+            incoming = bing_oauth.webmaster_id(values)
+            if not incoming:
+                raise ProviderError("Bing did not identify the signed-in login. Authorize again to connect it.")
+            values["bing_subject"] = incoming
+            if previous and incoming != previous:
+                raise ProviderError("Reconnect with the original Bing account or use Connect New.")
+            existing = _matching_grant(db, st.provider_key, values, True)
+            if existing:
+                if st.connection_id and existing.id != st.connection_id:
+                    raise ProviderError("This provider account is already connected in another row.")
+                conn = existing
     except ProviderError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if not token.get("refresh_token"):
-        raise HTTPException(400, "Google did not return a refresh token; remove the app's access in your Google account and retry.")
-    upsert_credentials(conn, {"refresh_token": token["refresh_token"]})
-    conn.config = {**(conn.config or {}), "auth_mode": "oauth"}
+    if not values.get("refresh_token"):
+        raise HTTPException(400, "Authorization did not return a refresh token. Grant access again.")
+    if vendor == "google":
+        services = _save_google_login(db, values, True, conn if st.connection_id else None)
+    else:
+        conn.config = {**(conn.config or {}), "auth_mode": "oauth"}
+        upsert_credentials(conn, values)
+        db.add(conn)
+        services = [conn]
     db.commit()
-    result = run_health_check(db, conn)
-    match = _auto_match_properties(db, conn, st.brand_id) if result["ok"] else {"matched": [], "unmatched": []}
-    qs = f"connected={conn.provider_key}"
+    match = {"matched": set(), "unmatched": set()}
+    for service in services:
+        result = run_health_check(db, service)
+        if vendor == "google" and result["ok"]:
+            found = _auto_match_properties(db, service, st.brand_id)
+            for key in match:
+                match[key].update(found[key])
+            options = _property_options(service)
+            if not options["error"]:
+                db.execute(update(ProviderConnection).where(ProviderConnection.id == service.id,
+                           ProviderConnection.updated_at == service.updated_at).values(property_options=options["options"]))
+                db.commit()
+    qs = "connected=google" if vendor == "google" else f"connected={conn.provider_key}"
     if match["matched"]:
         qs += f"&matched={len(match['matched'])}"
     if match["unmatched"]:
@@ -730,7 +940,9 @@ def _property_options(conn: ProviderConnection | None) -> dict[str, Any]:
                            "scope": "brand" if conn.brand_id else "global", "error": None, "options": []}
     try:
         adapter = build_adapter(conn)
-        if conn.provider_key == "google_search_console":
+        if conn.provider_key == "bing_webmaster":
+            out["options"] = adapter.site_options()
+        elif conn.provider_key == "google_search_console":
             for site in adapter.list_sites():  # type: ignore[attr-defined]
                 url = site.get("siteUrl") or ""
                 if not url:
@@ -755,7 +967,8 @@ def _property_options(conn: ProviderConnection | None) -> dict[str, Any]:
                 numeric = name.removeprefix("properties/")
                 if not numeric:
                     continue
-                out["options"].append({"value": numeric, "label": f"{prop.get('display_name') or numeric} ({numeric})",
+                out["options"].append({"value": numeric, "label": prop.get("display_name") or numeric,
+                                       "account_id": prop.get("account_id") or None,
                                        "detail": " · ".join(filter(None, [prop.get("account"),
                                                                           ", ".join(sorted(set(hosts.get(name, []))))]))})
     except Exception as exc:  # noqa: BLE001 — surfaced in the response
@@ -767,7 +980,7 @@ def _property_options(conn: ProviderConnection | None) -> dict[str, Any]:
 @router.post("/property-bindings/refresh")
 def refresh_property_options(db: Session = Depends(get_db)):
     connections = db.scalars(select(ProviderConnection).where(
-        ProviderConnection.provider_key.in_(GOOGLE_PROVIDERS), ProviderConnection.is_enabled.is_(True)
+        ProviderConnection.provider_key.in_(NAMED_WEBSITE_CONNECTIONS), ProviderConnection.is_enabled.is_(True)
     ).order_by(ProviderConnection.id)).all()
     errors = []
     for conn in connections:
@@ -789,7 +1002,7 @@ def property_bindings(db: Session = Depends(get_db)):
                          .where(Domain.role == "primary", Domain.is_active.is_(True))
                          .order_by(Brand.brand_name, Domain.hostname)).all()
     providers = {}
-    for key in GOOGLE_PROVIDERS:
+    for key in (*GOOGLE_PROVIDERS, "bing_webmaster"):
         options = []
         connections = db.scalars(select(ProviderConnection).options(undefer(ProviderConnection.property_options)).where(
             ProviderConnection.provider_key == key, ProviderConnection.is_enabled.is_(True)
@@ -800,13 +1013,13 @@ def property_bindings(db: Session = Depends(get_db)):
         providers[key] = {"connected": bool(connections), "error": None, "options": options,
                           "needs_refresh": any(c.property_options is None for c in connections)}
     return {"domains": [{"id": d.id, "brand_name": brand_name, "hostname": d.hostname, "base_url": d.base_url,
-                         "gsc_property": d.gsc_property, "ga4_property": d.ga4_property, "bing_site_url": d.bing_site_url,
+                         "gsc_property": d.gsc_property, "ga4_property": d.ga4_property, "bing_site_url": d.bing_site_url, "bing_connection_id": d.bing_connection_id,
                          "gsc_connection_id": d.gsc_connection_id, "ga4_connection_id": d.ga4_connection_id}
                         for d, brand_name in domains], "providers": providers}
 
 
 class BindingUpdate(BaseModel):
-    field: Literal["gsc_property", "ga4_property", "bing_site_url"]
+    field: Literal["gsc_property", "ga4_property", "bing_site_url", "bing_connection_id"]
     value: str | None = Field(max_length=500)
     connection_id: uuid.UUID | None = None
 
@@ -816,6 +1029,22 @@ def set_binding(domain_id: uuid.UUID, body: BindingUpdate, db: Session = Depends
     domain = db.get(Domain, domain_id)
     if domain is None or domain.role != "primary":
         raise HTTPException(404, "Website not found")
+    if body.field == "bing_connection_id":
+        if body.connection_id:
+            conn = db.get(ProviderConnection, body.connection_id)
+            if not conn or conn.provider_key != "bing_webmaster" or not conn.is_enabled:
+                raise HTTPException(400, "Choose an enabled Bing connection")
+        domain.bing_connection_id = body.connection_id
+        db.commit()
+        return
+    if body.field == "bing_site_url" and "connection_id" in body.model_fields_set:
+        if body.value and body.connection_id:
+            conn = db.get(ProviderConnection, body.connection_id)
+            if not conn or conn.provider_key != "bing_webmaster" or not conn.is_enabled:
+                raise HTTPException(400, "Choose an enabled Bing connection")
+            if not any(o["value"] == body.value for o in conn.property_options or []):
+                raise HTTPException(400, "Reload properties and choose a verified Bing site")
+        domain.bing_connection_id = body.connection_id if body.value else None
     if body.field != "bing_site_url":
         key = "google_search_console" if body.field == "gsc_property" else "google_analytics_4"
         if body.value:
@@ -838,8 +1067,8 @@ def _analyst_connections(db, lock=False):
 
 @router.get("/analyst-options")
 def analyst_options(db: Session = Depends(get_db)):
-    return [{"id": c.id, "display_name": c.display_name, "model": c.config.get("analysis_model") or c.config.get("model"),
-             "is_default": bool(c.config.get("use_for_analysis"))} for c in _analyst_connections(db) if c.is_enabled]
+    return [{"id": c.id, "display_name": c.display_name, "model": c.analysis_model_choice or c.config.get("analysis_model") or c.config.get("model"),
+             "is_default": is_preferred_analyst(c)} for c in _analyst_connections(db) if c.is_enabled]
 
 
 class AnalystChoice(BaseModel):
@@ -852,9 +1081,9 @@ def set_analyst(body: AnalystChoice, db: Session = Depends(get_db)):
     if body.connection_id and not any(c.id == body.connection_id and c.is_enabled for c in connections):
         raise HTTPException(400, "Choose an enabled AI analyst connection")
     for c in connections:
-        config = dict(c.config or {})
-        config.pop("use_for_analysis", None)
         if c.id == body.connection_id:
-            config["use_for_analysis"] = True
-        c.config = config
+            config = get_adapter_class(c.provider_key)(config=c.config).config
+            c.analysis_model_choice = c.analysis_model_choice or config.get("analysis_model") or config.get("model")
+        else:
+            c.analysis_model_choice = ""
     db.commit()

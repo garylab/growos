@@ -39,7 +39,6 @@ class GoogleSearchConsoleAdapter(ProviderAdapter):
     ]
     config_fields: ClassVar[list[ConfigField]] = [
         ConfigField("auth_mode", "Auth mode", "select", "service_account", ["service_account", "oauth"]),
-        ConfigField("row_limit", "Max rows per request", "number", 5000),
     ]
 
     # --------------------------------------------------------------- auth
@@ -89,7 +88,7 @@ class GoogleSearchConsoleAdapter(ProviderAdapter):
         start: date = request["start_date"]
         end: date = request["end_date"]
         dims = request.get("dimensions") or ["date", "query", "page", "country", "device"]
-        row_limit = int(self.config.get("row_limit") or 5000)
+        row_limit = 5000
         headers = self._headers()
         rows: list[dict[str, Any]] = []
         start_row = 0

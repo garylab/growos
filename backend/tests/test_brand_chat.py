@@ -49,8 +49,7 @@ def test_chat_uses_read_reports_and_tracks_each_model_turn(monkeypatch):
         ChatTurn("Start with item 7.", [], {}, {"role": "assistant"}),
     ]
     conn = SimpleNamespace(id=uuid4(), provider_key="openai")
-    monkeypatch.setattr(brand_chat, "pick_analyst_connection", lambda db, bid: conn)
-    monkeypatch.setattr(brand_chat, "build_adapter", lambda conn: adapter)
+    monkeypatch.setattr(brand_chat, "chat_connection_and_adapter", lambda *_: (conn, adapter))
     monkeypatch.setattr(brand_chat, "check_budget", MagicMock())
     monkeypatch.setattr(brand_chat.ChatReports, "tool_get_plan", lambda self: {"open_items": [{"number": 7}]})
     write = MagicMock()
@@ -115,8 +114,7 @@ def test_stream_delivers_report_then_incremental_answer_before_completion(monkey
 
     monkeypatch.setattr(adapter, "_client", lambda: httpx.Client(base_url="http://test", transport=httpx.MockTransport(respond)))
     monkeypatch.setattr(adapter, "chat", lambda *a, **kw: ChatTurn(None, [ToolCall("1", "get_plan", {})], {}, {"role": "assistant"}))
-    monkeypatch.setattr(brand_chat, "pick_analyst_connection", lambda *args: conn)
-    monkeypatch.setattr(brand_chat, "build_adapter", lambda *args: adapter)
+    monkeypatch.setattr(brand_chat, "chat_connection_and_adapter", lambda *_: (conn, adapter))
     monkeypatch.setattr(brand_chat, "check_budget", lambda *args: None)
     monkeypatch.setattr(brand_chat.ChatReports, "tool_get_plan", lambda self: {"open_items": []})
     events = brand_chat.question_events(db, brand, "What first?", [])
@@ -176,3 +174,30 @@ def test_stream_route_sends_terminal_error_for_a_failed_lookup(monkeypatch):
     assert response.headers["content-type"].startswith("text/event-stream")
     assert [json.loads(line[6:]) for line in response.text.splitlines() if line] == [
         {"type": "start", "conversation_id": str(convo.id)}, {"type": "report", "label": "Growth Plan"}, {"type": "error", "message": "Budget reached"}]
+
+
+def test_openai_responses_chat_preserves_reasoning_and_streams_tool_followup(monkeypatch):
+    import json
+    import httpx
+    from app.adapters.ai.openai import OpenAIAdapter
+
+    adapter = OpenAIAdapter(config={"analysis_model": "gpt-6.2-astra"}, credentials={"api_key": "test"})
+    output = [{"type": "reasoning", "encrypted_content": "opaque", "summary": []},
+              {"type": "function_call", "call_id": "call1", "name": "get_plan", "arguments": "{}"}]
+    def respond(request):
+        body = json.loads(request.content)
+        assert request.url.path == "/responses" and body["store"] is False
+        assert "temperature" not in body and body["include"] == ["reasoning.encrypted_content"]
+        if not body.get("stream"):
+            assert body["tools"][0]["type"] == "function"
+            return httpx.Response(200, json={"status": "completed", "output": output})
+        assert body["input"][1:] == [*output, {"type": "function_call_output", "call_id": "call1", "output": "{}"}]
+        completed = {"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}]}
+        events = [{"type": "response.output_text.delta", "delta": "OK"}, {"type": "response.completed", "response": completed}]
+        return httpx.Response(200, text="".join("data: " + json.dumps(event) + "\n\n" for event in events))
+    monkeypatch.setattr(adapter, "_client", lambda: httpx.Client(base_url="https://test", transport=httpx.MockTransport(respond)))
+    messages = [{"role": "user", "content": "Check plan"}]
+    turn = adapter.chat(messages, tools=brand_chat.CHAT_TOOLS)
+    messages.extend([turn.raw_message, adapter.tool_result_message(turn.tool_calls[0], "{}")])
+    text, done = adapter.stream_chat(messages)
+    assert text == done.text == "OK"

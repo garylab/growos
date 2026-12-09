@@ -34,6 +34,8 @@ class ConnectionTestIn(BaseModel):
 
 
 class ConnectionOut(ORMModel):
+    google_grant_id: uuid.UUID | None = None
+    provider_account_id: str | None = None
     id: uuid.UUID
     brand_id: uuid.UUID | None
     provider_key: str

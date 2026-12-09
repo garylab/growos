@@ -18,6 +18,8 @@ from app.tasks.context import TaskContext
 from app.tasks.registry import task
 
 FEATURE = "referring_domains"
+APIFY_BACKUP = "apify_semrush_backlinks"
+APIFY_PRIMARIES = {"ahrefs_backlinks", "semrush_backlinks"}
 
 
 def connected_providers(db, brand_id: uuid.UUID) -> list[str]:
@@ -30,7 +32,10 @@ def connected_providers(db, brand_id: uuid.UUID) -> list[str]:
              if c.brand_id in (None, brand_id) and c.is_enabled]
     priority = {"semrush_backlinks": 0, "apify_semrush_backlinks": 2}
     conns.sort(key=lambda c: (priority.get(c.provider_key, 1), c.brand_id is None, c.created_at))
-    return list(dict.fromkeys(c.provider_key for c in conns if FEATURE in connection_features(c)))
+    providers = list(dict.fromkeys(c.provider_key for c in conns if FEATURE in connection_features(c)))
+    if APIFY_BACKUP in providers and APIFY_PRIMARIES.isdisjoint(providers):
+        providers.remove(APIFY_BACKUP)
+    return providers
 
 
 def connected_provider(db, brand_id: uuid.UUID) -> str | None:
@@ -38,7 +43,7 @@ def connected_provider(db, brand_id: uuid.UUID) -> str | None:
 
 
 def _collect_with_fallback(ctx: TaskContext, domain: Domain, providers: list[str], adapters: dict,
-                           *, links: bool = False):
+                           *, links: bool = False, backup_active: bool = False):
     """Try providers lazily, preserving the successful adapter (Apify reuses its paid Actor result for links).
 
     Empty results are successful. Only provider/configuration/transport failures cause another paid request;
@@ -47,6 +52,8 @@ def _collect_with_fallback(ctx: TaskContext, domain: Domain, providers: list[str
     operation = "individual links" if links else "referring domains"
     failures = []
     for provider in providers:
+        if provider == APIFY_BACKUP and not backup_active:
+            continue
         try:
             if provider not in adapters:
                 adapters[provider] = get_adapter(ctx.db, domain.brand_id, provider)
@@ -61,6 +68,8 @@ def _collect_with_fallback(ctx: TaskContext, domain: Domain, providers: list[str
             return provider, adapter, conn, result
         except (ProviderError, ProviderNotConfigured, httpx.RequestError) as exc:
             # Transport exceptions can include a URL containing an API key. Log the error type, not that URL.
+            if provider in APIFY_PRIMARIES:
+                backup_active = True
             reason = f"Request failed ({type(exc).__name__})" if isinstance(exc, httpx.RequestError) else str(exc)[:300]
             failures.append(f"{provider}: {reason}")
             ctx.log(f"{provider} could not fetch {operation}: {reason}", level="warning")
@@ -75,8 +84,12 @@ def sync_backlinks(ctx: TaskContext) -> dict[str, Any]:
     if domain is None:
         raise ValueError("Domain not found")
     requested = ctx.params.get("provider_key")
-    # An explicitly chosen provider remains pinned. Overview and scheduled jobs use the ordered fallback list.
-    providers = [requested] if requested else connected_providers(ctx.db, domain.brand_id)
+    providers = connected_providers(ctx.db, domain.brand_id)
+    if requested and requested != APIFY_BACKUP:
+        backup = requested in APIFY_PRIMARIES and APIFY_BACKUP in providers
+        providers = [requested, APIFY_BACKUP] if backup else [requested]
+    elif requested == APIFY_BACKUP:
+        providers = [key for key in providers if key in APIFY_PRIMARIES or key == APIFY_BACKUP]
     if not providers:
         raise ValueError("No backlink provider is connected — add one under Integrations → Backlinks")
     if requested and FEATURE not in provider_features(requested):
@@ -122,7 +135,7 @@ def sync_backlinks(ctx: TaskContext) -> dict[str, Any]:
         try:
             # Start with the provider that supplied domains; do not retry a provider that already failed.
             link_provider, link_adapter, link_conn, link_result = _collect_with_fallback(
-                ctx, domain, providers[providers.index(provider):], adapters, links=True)
+                ctx, domain, providers[providers.index(provider):], adapters, links=True, backup_active=provider == APIFY_BACKUP)
             ctx.save_artifact(link_provider, "backlinks", link_result.raw, meta=link_result.meta)
             link_rows = link_adapter.normalize_links(link_result)
             link_values = [{"brand_id": domain.brand_id, "domain_id": domain.id, "provider_key": link_provider,

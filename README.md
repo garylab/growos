@@ -81,8 +81,13 @@ Google only issues tokens to a registered OAuth client, so create one per deploy
    `<PUBLIC_BASE_URL>/api/integrations/google/oauth/callback` (for example `https://growos.example.com/api/integrations/google/oauth/callback`).
 4. Put the client ID and secret into `.env` as `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`, then `docker compose up -d`.
 
-Integrations then shows **Connect with Google** on Search Console and Analytics. Clicking it opens Google's consent page and
-returns to GrowOS with the connection verified. Refresh tokens are stored encrypted; the client secret stays in `.env`.
+Under **Integrations → Connections**, choose **Connect New** on **Google GA4 & Search Console** to authorize both read-only services in one sign-in. Select the Analytics property and Search Console site separately for each brand. Existing permissions continue to work, and Reconnect requests both scopes. To use a service account, grant its email access to the Google property, choose **Add**, and paste its service account key JSON.
+
+### Bing Webmaster Tools OAuth
+
+In Bing Webmaster Tools, open **Settings → API Access → OAuth Client**. Register GrowOS with the exact redirect URI shown on its Bing connection card, `<PUBLIC_BASE_URL>/api/integrations/bing/oauth/callback`.
+Set `BING_OAUTH_CLIENT_ID` and `BING_OAUTH_CLIENT_SECRET` in `.env`, then run `docker compose up -d`.
+Use **Connect New** for read-only OAuth access or **Add** for an API key. In the Bing column, choose a verified site. Each option shows its connection ID. Use Reload properties to refresh the cached list. GrowOS encrypts the OAuth tokens and refreshes access automatically. [Microsoft’s Bing Webmaster OAuth guide](https://learn.microsoft.com/en-us/bingwebmaster/oauth2)
 
 ### Cloudflare tunnel
 
@@ -94,10 +99,9 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
 1. **Create a brand** (brand name, aliases, website). Hirelala/MockReal or any site — nothing is hardcoded.
 2. **Integrations** → add the providers you own keys for:
    * OpenAI and/or Gemini (AI visibility + AI analyst). Tick *Use this connection for the AI analyst* on one of them.
-   * Google Search Console and Google Analytics 4: click **Connect with Google** (one-time prerequisite: a Google OAuth
+   * Google Search Console and Google Analytics 4: click **Connect New** (one-time prerequisite: a Google OAuth
      client in `.env`, see below). GrowOS auto-fills the Search Console property and GA4 property for your websites when
      they can be matched; otherwise set them under SEO → Search performance / Actions & Results → Website analytics.
-     Alternative: paste a service-account JSON on the provider and grant that email access to the property.
    * Recommended: `GOOGLE_API_KEY` in `.env` for PageSpeed Insights / CrUX (the keyless PageSpeed quota is shared and frequently exhausted → HTTP 429). Optional: Perplexity, OpenRouter, RSS feeds.
    * Backlinks: connect **Apify → Semrush Backlinks**, paste an Apify API token (paid Apify plan), keep
      `worldwide`, 80 links, 60 domains and the $1/run cap initially. The token can instead be supplied once as
@@ -149,7 +153,7 @@ cd frontend && npx playwright install chromium && E2E_TOKEN=$TOKEN npm run test:
 ## Configuration
 
 All runtime configuration is environment-based (see `.env.example`). Provider API keys are **not** environment variables:
-they are entered in the UI, encrypted with a key derived from `APP_SECRET_KEY` (PBKDF2 → Fernet) and stored in PostgreSQL.
+they are entered in the UI, encrypted with a fresh AES-256-GCM key per write, and stored in PostgreSQL. ML-KEM-768 encapsulates each key for a recipient derived from `APP_SECRET_KEY`. The database migration re-encrypts previously stored Fernet credentials.
 The API only ever returns masked previews. Rotating `APP_SECRET_KEY` invalidates stored credentials (re-enter them).
 
 | Variable | Purpose |

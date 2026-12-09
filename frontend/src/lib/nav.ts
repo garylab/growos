@@ -67,8 +67,7 @@ export const ENTRY_NAV: NavItem[] = [
   // Provider keys are the account's, shared by every brand, so they are managed here rather than brand by brand.
   { to: "/integrations", label: "Integrations", icon: Plug, adminOnly: true, tabs: [
     { id: "connections", label: "Connections" },
-    { id: "settings", label: "Configurations", base: true },
-    { id: "credentials", label: "Credentials" },
+    { id: "configurations", label: "Configurations" },
   ] },
   { to: "/team", label: "Members", icon: UserCog },
   { to: "/account", label: "Account", icon: UserRound },

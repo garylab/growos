@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
 from app.models import PlanItem, Brand
-from app.services.providers import ProviderNotConfigured, build_adapter, list_connections_for, record_usage, usage_tokens
+from app.services.providers import ProviderNotConfigured, build_adapter, is_preferred_analyst, list_connections_for, record_usage, usage_tokens
 
 GENERATOR_PROVIDERS = ("openai", "claude", "gemini", "openai_compatible", "openrouter", "ollama")
 
@@ -56,7 +56,7 @@ def pick_generator(db: Session, brand_id: uuid.UUID, provider_key: str | None = 
     if not conns:
         raise ProviderNotConfigured(
             "Configure OpenAI, Claude, Gemini, OpenRouter or an OpenAI-compatible provider under Integrations to enable writing.")
-    preferred = [c for c in conns if (c.config or {}).get("use_for_analysis")]
+    preferred = [c for c in conns if is_preferred_analyst(c)]
     return (preferred or conns)[0]
 
 

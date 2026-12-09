@@ -22,13 +22,18 @@ class ProviderConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("brand_id IS NULL", name="ck_provider_account_scope"),
         Index("uq_provider_connection_identity", "account_id", "provider_key", text("md5(config::text)"),
-              unique=True, postgresql_where=text("brand_id IS NULL")),
+              unique=True, postgresql_where=text("brand_id IS NULL AND provider_key NOT IN ('google_analytics_4', 'google_search_console', 'bing_webmaster')")),
     )
 
+    google_grant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("provider_connections.id", ondelete="CASCADE"), unique=True)
     brand_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     provider_key: Mapped[str] = mapped_column(String(60), nullable=False, index=True)   # e.g. openai, gemini, gsc
     category: Mapped[str] = mapped_column(String(40), nullable=False)                   # ai, search_performance, ...
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # NULL preserves the connection's original model and automatic sampling behavior.
+    chat_model_choice: Mapped[str | None] = mapped_column(String(120))
+    analysis_model_choice: Mapped[str | None] = mapped_column(String(120))
+    visibility_models: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     property_options: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB(none_as_null=True), deferred=True)
     credentials_encrypted: Mapped[str | None] = mapped_column(Text)
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)  # non-secret settings
@@ -69,3 +74,10 @@ class CredentialCheck(Base):
     fingerprint: Mapped[str] = mapped_column(String(64))
     ok: Mapped[bool]
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ModelCatalog(Base):
+    __tablename__ = "llm_model_catalogs"
+    account_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), primary_key=True)
+    models: Mapped[list[str]] = mapped_column(JSONB)

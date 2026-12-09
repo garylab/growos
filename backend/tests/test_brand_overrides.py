@@ -46,15 +46,15 @@ def test_connectionless_provider_uses_account_defaults(monkeypatch):
 
 def test_set_account_analyst_replaces_previous_choice(monkeypatch):
     from app.api.routes import integrations
-    first = SimpleNamespace(id=uuid.uuid4(), config={"use_for_analysis": True}, is_enabled=True)
-    second = SimpleNamespace(id=uuid.uuid4(), config={"model": "example"}, is_enabled=True)
+    first = SimpleNamespace(id=uuid.uuid4(), config={"use_for_analysis": True}, is_enabled=True, analysis_model_choice=None)
+    second = SimpleNamespace(id=uuid.uuid4(), provider_key="openai", config={"analysis_model": "example"}, is_enabled=True, analysis_model_choice=None)
     monkeypatch.setattr(integrations, "_analyst_connections", lambda db, lock: [first, second])
     db = MagicMock()
     integrations.set_analyst(integrations.AnalystChoice(connection_id=second.id), db)
-    assert first.config == {}
-    assert second.config == {"model": "example", "use_for_analysis": True}
+    assert first.analysis_model_choice == ""
+    assert second.analysis_model_choice == "example"
     integrations.set_analyst(integrations.AnalystChoice(connection_id=None), db)
-    assert second.config == {"model": "example"}
+    assert second.analysis_model_choice == ""
 
 
 def test_website_sync_uses_the_grant_selected_for_its_property(monkeypatch):

@@ -177,7 +177,7 @@ export function BrandChat({ brand, trigger }: { brand: Brand; trigger: RefObject
       setActiveChat(scope, result.conversation_id);
       retry.current = null;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not reach the analyst. Try again.");
+      setError(err instanceof Error ? err.message : "Could not reach the chat model. Try again.");
       setDraft(question);
     } finally {
       sending.current = false;

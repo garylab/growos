@@ -92,12 +92,8 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
   const chatTrigger = useRef<HTMLButtonElement>(null);
   const toggleStyle = "relative z-10 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground";
 
-  // The shell owns the viewport and only the main column scrolls. Previously the document scrolled with the
-  // sidebar stuck to the top at `h-screen`: any mismatch between 100vh and the real viewport — a browser toolbar,
-  // a horizontal scrollbar, zoom — left the sidebar ending short of the bottom of the window with a strip of page
-  // showing underneath. Nothing can scroll out from under it now, because nothing outside the main column scrolls.
   return (
-    <div className="flex h-dvh overflow-hidden">
+    <div className="app-shell fixed inset-0 flex overflow-clip">
       {/* Backdrop for the mobile drawer */}
       {navOpen && <div className="fixed inset-0 z-30 bg-black/40 lg:hidden" aria-hidden onClick={() => setNavOpen(false)} />}
       <aside
@@ -125,7 +121,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
             {accountAdmin && <option value="__new">+ New brand…</option>}
           </Select>
         </div>}
-        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
+        <nav className="flex-1 overflow-y-auto overscroll-y-contain px-2 py-3 space-y-0.5">
           {(entry ? ENTRY_NAV.filter((item) => accountAdmin || !item.adminOnly) : NAV.filter((item) => canManage || !ADMIN_PAGES.has(item.to)).map((item) => ({ ...item, to: scopedPath(item.to) }))).map((item) => (
             <Fragment key={item.to}>
               {item.dividerBefore && <MenuDivider />}
@@ -150,7 +146,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
             {showAccountSwitcher && <AccountSwitcher />}
           </div>
         </header>
-        <main className="workspace flex-1 min-w-0 overflow-y-auto">
+        <main className="workspace min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain">
           <div className="flow-root w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
             <button aria-label="Open menu" aria-expanded={navOpen} className={cn(toggleStyle, "float-left mr-2 lg:hidden")} onClick={() => setNavOpen(true)}><PanelLeftOpen className="h-4 w-4" /></button>
             <button aria-label={navCollapsed ? "Open menu" : "Collapse menu"} title={navCollapsed ? "Open menu" : "Collapse menu"}

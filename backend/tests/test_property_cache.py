@@ -12,7 +12,7 @@ def test_page_load_reads_saved_options_without_google(monkeypatch):
     db.execute.return_value.all.return_value = []
     saved = {"value": "sc-domain:example.com", "label": "example.com", "detail": "domain property"}
     conn = SimpleNamespace(id=uuid.uuid4(), display_name="Search Console", property_options=[saved])
-    db.scalars.return_value.all.side_effect = [[conn], []]
+    db.scalars.return_value.all.side_effect = [[conn], [], []]
     result = integrations.property_bindings(db)["providers"]["google_search_console"]
     assert result["options"] == [{**saved, "connection_id": str(conn.id), "connection_name": "Search Console"}]
     assert not result["needs_refresh"]
@@ -29,3 +29,17 @@ def test_reload_only_replaces_successful_results(monkeypatch):
     assert integrations.refresh_property_options(db) == {"errors": ["B: permission denied"]}
     db.execute.assert_called_once()
     db.commit.assert_called_once()
+
+
+def test_bing_options_only_include_verified_urls(monkeypatch):
+    from app.adapters.search_performance.bing import BingWebmasterAdapter
+    adapter = BingWebmasterAdapter()
+    monkeypatch.setattr(adapter, "list_sites", lambda: [
+        {"Url": "https://verified.test/", "IsVerified": True},
+        {"Url": "https://pending.test/", "IsVerified": False},
+    ])
+    monkeypatch.setattr(integrations, "build_adapter", lambda _: adapter)
+    conn = SimpleNamespace(id=uuid.uuid4(), brand_id=None, provider_key="bing_webmaster")
+    assert integrations._property_options(conn)["options"] == [
+        {"label": "https://verified.test/", "value": "https://verified.test/", "detail": ""},
+    ]

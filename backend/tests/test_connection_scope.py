@@ -1,4 +1,6 @@
 """Scope changes on an existing connection: omitting brand_id must not be read as 'make it global'."""
+import uuid
+
 from app.schemas.integrations import ConnectionUpdate
 
 
@@ -25,7 +27,6 @@ from app.api.routes.integrations import _check_scope
 
 
 def test_all_providers_use_account_setup():
-    import uuid
     assert {cls.scope for cls in ADAPTERS.values()} == {"account"}
     _check_scope(None)
     with pytest.raises(HTTPException) as exc:
@@ -34,7 +35,6 @@ def test_all_providers_use_account_setup():
 
 
 def test_brand_owner_cannot_manage_integrations():
-    import uuid
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.api.deps import get_principal
@@ -73,7 +73,7 @@ def test_brand_owner_cannot_manage_integrations():
 def test_edit_preserves_health_until_saved_values_change(monkeypatch, config, key, expected):
     from app.api.routes import integrations
     from app.services import providers
-    conn = SimpleNamespace(provider_key="bing_webmaster", status="healthy", brand_id=None,
+    conn = SimpleNamespace(id=uuid.uuid4(), provider_key="bing_webmaster", status="healthy", brand_id=None,
                            config={"row_limit": 5000}, credentials_encrypted="ciphertext")
     db = MagicMock()
     db.get.return_value = conn
@@ -82,5 +82,5 @@ def test_edit_preserves_health_until_saved_values_change(monkeypatch, config, ke
     monkeypatch.setattr(providers, "decrypt_credentials", lambda _: {"api_key": "original"})
     monkeypatch.setattr(providers, "encrypt_credentials", lambda _: "new ciphertext")
     body = ConnectionUpdate(config=config, credentials={"api_key": key})
-    integrations.update_connection(None, body, db)
+    integrations.update_connection(conn.id, body, db)
     assert conn.status == expected

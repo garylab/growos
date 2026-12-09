@@ -9,9 +9,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.adapters.base import ProviderError
-from app.intelligence.analyst import pick_analyst_connection
+from app.intelligence.analyst import ANALYST_PROVIDERS, pick_analyst_connection
 from app.intelligence.tools import TOOL_SPECS, ToolRunner
-from app.models import AnalyticsEvent, Brand, BrandMention, Domain, Keyword, PlanItem
+from app.models import ProviderConnection, AnalyticsEvent, Brand, BrandMention, Domain, Keyword, PlanItem
 from app.services.providers import build_adapter, record_usage, usage_tokens
 from app.services.usage import check_budget
 
@@ -140,9 +140,24 @@ class ChatReports(ToolRunner):
             return None
 
 
-def question_events(db: Session, brand: Brand, question: str, history: list[dict], *, streaming=True):
-    conn = pick_analyst_connection(db, brand.id)
+def chat_connection_and_adapter(db: Session, brand: Brand):
+    conn = db.scalar(select(ProviderConnection).where(
+        ProviderConnection.account_id == brand.account_id,
+        ProviderConnection.provider_key.in_(ANALYST_PROVIDERS),
+        ProviderConnection.is_enabled.is_(True),
+        ProviderConnection.chat_model_choice.is_not(None),
+    ))
+    if conn is None:
+        conn = pick_analyst_connection(db, brand.id)
+        return conn, build_adapter(conn)
     adapter = build_adapter(conn)
+    # Both streaming and non-streaming tool calls use the adapter's analysis_model setting.
+    adapter.config = {**adapter.config, "analysis_model": conn.chat_model_choice}
+    return conn, adapter
+
+
+def question_events(db: Session, brand: Brand, question: str, history: list[dict], *, streaming=True):
+    conn, adapter = chat_connection_and_adapter(db, brand)
     reports = ChatReports(db, brand)
     messages = [{"role": "system", "content": (
         f"You answer questions about {brand.brand_name}. Today is {date.today()}. "

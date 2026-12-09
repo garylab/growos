@@ -51,23 +51,18 @@ class Domain(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     role: Mapped[str] = mapped_column(String(20), default="primary", nullable=False)  # primary | competitor
     competitor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("competitors.id", ondelete="CASCADE"))
     gsc_connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("provider_connections.id", ondelete="SET NULL"))
+    bing_connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("provider_connections.id", ondelete="SET NULL"))
     ga4_connection_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("provider_connections.id", ondelete="SET NULL"))
     gsc_property: Mapped[str | None] = mapped_column(String(500))  # e.g. sc-domain:example.com
     ga4_property: Mapped[str | None] = mapped_column(String(100))  # GA4 property id, e.g. 123456789
     # The site exactly as it is verified in Bing Webmaster Tools, e.g. https://example.com/ — Bing matches on the
-    # string, so it can be stored. Left unset it is the website itself; see `bing_site()`.
+    # string. NULL means collection is disabled for this website.
     bing_site_url: Mapped[str | None] = mapped_column(String(500))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     watch_urls: Mapped[list[str]] = mapped_column(ARRAY(String), default=list, nullable=False)  # pages for change detection
 
     brand: Mapped[Brand] = relationship(back_populates="domains")
     competitor: Mapped["Competitor | None"] = relationship(back_populates="domains")
-
-    def bing_site(self) -> str:
-        """Which site to ask Bing about. Bing verifies whole origins and hands them back in the form base_url
-        already stores (https://example.com/), so the website is the right default and the stored value is only
-        needed where it differs — a site verified on http, on www, or under a path."""
-        return self.bing_site_url or self.base_url
 
 
 class Competitor(UUIDPrimaryKeyMixin, TimestampMixin, Base):

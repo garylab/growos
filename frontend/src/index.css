@@ -57,6 +57,8 @@
 .dark .recharts-cartesian-grid line { stroke: #1e293b !important; }
 .dark .recharts-text { fill: #94a3b8; }
 
+html:has(.app-shell) { overflow: clip; overscroll-behavior: none; }
+
 .workspace { container-type: inline-size; }
 
 @container (max-width: 48rem) {

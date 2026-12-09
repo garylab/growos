@@ -35,35 +35,67 @@ def test_health_and_login_stay_public():
 
 
 def test_oauth_cancellation_returns_to_the_account_integrations_page():
-    import uuid
-    from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
     from unittest.mock import MagicMock
-
     from app.api.routes.integrations import google_oauth_callback
-    from app.models import OAuthState, ProviderConnection
+    from app.models.account import INITIAL_ACCOUNT
 
-    cid = uuid.uuid4()
-    state = SimpleNamespace(connection_id=cid, brand_id=None, expires_at=datetime.now(UTC) + timedelta(minutes=5))
     db = MagicMock()
-    db.get.side_effect = lambda model, key: {OAuthState: state, ProviderConnection: SimpleNamespace(id=cid, account_id=uuid.uuid4())}[model]
+    db.scalar.return_value = SimpleNamespace(account_id=INITIAL_ACCOUNT)
     response = google_oauth_callback(state="test-state", error="access_denied", db=db)
     assert response.headers["location"] == "/integrations/connections?error=access_denied"
-    db.delete.assert_called_once_with(state)
+    db.commit.assert_called_once()
+    db.add.assert_not_called()
 
 
-def test_one_click_connect_creates_the_account_level_connection(monkeypatch):
-    """A Google grant covers every brand's properties, so Connect never produces a brand-scoped connection."""
+def test_connect_new_only_creates_a_pending_state(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import MagicMock
-
+    from urllib.parse import parse_qs, urlsplit
     from app.api.routes import integrations
+    from app.models import OAuthState
+    from app.models.account import INITIAL_ACCOUNT
 
-    start = MagicMock(return_value={"auth_url": "https://accounts.google.com/"})
-    monkeypatch.setattr(integrations, "_start_oauth", start)
     db = MagicMock()
-    db.scalar.return_value = None
-    integrations.google_connect("google_search_console", db)
-    created = db.add.call_args.args[0]
-    assert created.brand_id is None and created.provider_key == "google_search_console"
-    start.assert_called_once_with(db, created, None)
+    db.info = {"account_id": INITIAL_ACCOUNT}
+    monkeypatch.setattr(integrations.bing_oauth, "get_settings", lambda: SimpleNamespace(
+        bing_oauth_client_id="client", bing_oauth_client_secret="secret"))
+    result = integrations.bing_connect(db)
+    state = db.add.call_args.args[0]
+    assert isinstance(state, OAuthState) and state.connection_id is None and state.account_id == INITIAL_ACCOUNT
+    params = parse_qs(urlsplit(result["auth_url"]).query)
+    assert params["scope"] == ["webmaster.read"] and params["state"] == [state.state]
+    assert params["redirect_uri"][0].endswith("/api/integrations/bing/oauth/callback")
+
+
+def test_bing_oauth_refresh_saves_rotated_token_and_reuses_access_token(monkeypatch):
+    from contextlib import nullcontext
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+    from app.services import bing_oauth
+    from app.core.secrets import decrypt_credentials, encrypt_credentials
+    from app.models import ProviderConnection
+    from app.models.account import INITIAL_ACCOUNT
+
+    conn = ProviderConnection(id=uuid4(), account_id=INITIAL_ACCOUNT, provider_key="bing_webmaster", is_enabled=True, updated_at=datetime.now(UTC),
+                              credentials_encrypted=encrypt_credentials({"refresh_token": "old"}))
+    db = MagicMock()
+    db.get.return_value = conn
+    monkeypatch.setattr(bing_oauth, "session_scope", lambda: nullcontext(db))
+    refresh = MagicMock(return_value={"access_token": "current", "refresh_token": "rotated", "expires_at": 9999999999})
+    monkeypatch.setattr(bing_oauth, "tokens", refresh)
+    for _ in range(2):
+        assert bing_oauth.access_token(conn.id, INITIAL_ACCOUNT) == "current"
+    refresh.assert_called_once_with(grant_type="refresh_token", refresh_token="old")
+    assert decrypt_credentials(conn.credentials_encrypted)["refresh_token"] == "rotated"
+
+
+def test_bing_webmaster_id_from_provider_token():
+    import base64
+    from app.services.bing_oauth import webmaster_id
+
+    payload = base64.urlsafe_b64encode(b'{"webmasteruid":"provider-id"}').decode().rstrip("=")
+    assert webmaster_id({"access_token": f"header.{payload}.signature"}) == "provider-id"
+    assert webmaster_id({"access_token": "opaque"}) is None
+    assert webmaster_id({"api_key": "secret"}) is None

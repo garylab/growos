@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.adapters.ai.common import ChatTurn
 from app.intelligence.tools import TOOL_SPECS, ToolRunner
 from app.models import Brand, ProviderConnection
-from app.services.providers import ProviderNotConfigured, build_adapter, list_connections_for, record_usage, usage_tokens
+from app.services.providers import ProviderNotConfigured, build_adapter, is_preferred_analyst, list_connections_for, record_usage, usage_tokens
 
 ANALYST_PROVIDERS = ("openai", "claude", "gemini", "openai_compatible", "openrouter", "ollama")
 
@@ -57,7 +57,7 @@ def pick_analyst_connection(db: Session, brand_id: uuid.UUID) -> ProviderConnect
     conns = [c for c in list_connections_for(db, None, "ai") if c.provider_key in ANALYST_PROVIDERS]
     if not conns:
         raise ProviderNotConfigured("No AI provider suitable for analysis is configured (OpenAI, Claude, Gemini, OpenRouter or OpenAI-compatible).")
-    preferred = [c for c in conns if (c.config or {}).get("use_for_analysis")]
+    preferred = [c for c in conns if is_preferred_analyst(c)]
     return (preferred or conns)[0]
 
 
@@ -79,7 +79,7 @@ def run_analysis(db: Session, brand: Brand, *, focus: str | None = None, max_tur
         result: ChatTurn = adapter.chat(messages, tools=TOOL_SPECS)  # type: ignore[attr-defined]
         tin, tout = usage_tokens(result.usage)
         total_in, total_out = total_in + tin, total_out + tout
-        messages.append(result.raw_message if conn.provider_key == "gemini" else {"role": "assistant", "content": result.text,
+        messages.append(result.raw_message if conn.provider_key in {"gemini", "openai"} else {"role": "assistant", "content": result.text,
                                                                                    **({"tool_calls": result.raw_message.get("tool_calls")} if result.raw_message.get("tool_calls") else {})})
         if not result.tool_calls:
             final_text = result.text

@@ -358,7 +358,7 @@ function KeywordGap({ pid }: { pid: string }) {
     return <EmptyState title="No ranking data yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Sync ranked keywords” — one call per site.</>
-        : <>Connect a provider under <Link className="text-primary underline" to="/integrations">Integrations → Keyword & SERP data</Link>, then sync.</>}
+        : <>Connect a provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations → Keyword & SERP data</Link>, then sync.</>}
     </EmptyState>;
   }
   const t = data.totals!;

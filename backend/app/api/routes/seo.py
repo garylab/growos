@@ -224,7 +224,7 @@ def bing_search_performance(domain: Domain = Depends(get_domain), days: int = Qu
     B = BingSearchObservation
     if not db.scalar(select(func.count()).select_from(B).where(B.domain_id == domain.id)):
         return {"available": False, "reason": "Bing Webmaster Tools not connected or not synced yet",
-                "site_url": domain.bing_site()}
+                "site_url": domain.bing_site_url}
     start, end = D.gsc_window(days)
     daily = [{"date": r[0], "clicks": r[1], "impressions": r[2]} for r in db.execute(
         select(B.date, func.sum(B.clicks), func.sum(B.impressions))
@@ -241,7 +241,7 @@ def bing_search_performance(domain: Domain = Depends(get_domain), days: int = Qu
 
     last_sync = db.scalar(select(func.max(B.collected_at)).where(B.domain_id == domain.id))
     aggregate_as_of = db.scalar(select(func.max(B.date)).where(B.domain_id == domain.id, B.dataset != "rank_traffic"))
-    return {"available": True, "site_url": domain.bing_site(), "last_sync": last_sync,
+    return {"available": True, "site_url": domain.bing_site_url, "last_sync": last_sync,
             "totals": totals, "daily": daily,
             "top_queries": _rows("query_stats", B.query, 50), "top_pages": _rows("page_stats", B.page, 25),
             "aggregate_window": {

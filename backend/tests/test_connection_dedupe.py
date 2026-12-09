@@ -45,7 +45,7 @@ def test_adding_an_identical_connection_reuses_the_existing_row():
     db = _db([existing])
     out = create_connection(ConnectionIn(provider_key="serpapi_serp", display_name="Renamed", config=SERP_CONFIG), db)
     assert out.id == existing.id
-    assert existing.display_name == "Renamed"
+    assert existing.display_name == "SerpApi"
     db.add.assert_not_called()
 
 
@@ -65,3 +65,30 @@ def test_editing_a_connection_onto_another_settings_is_rejected():
     with pytest.raises(HTTPException) as exc:
         update_connection(copilot.id, ConnectionUpdate(config={"surface": "google_ai_overview"}), db)
     assert exc.value.status_code == 409
+
+
+def test_updating_provider_settings_preserves_the_saved_name():
+    conn = _conn(SERP_CONFIG)
+    db = _db([conn])
+    db.get.return_value = conn
+    from app.api.routes import integrations
+    from unittest.mock import patch
+    with patch.object(integrations, "_out", lambda row: row):
+        update_connection(conn.id, ConnectionUpdate(display_name="Renamed"), db)
+    assert conn.display_name == "SerpApi"
+
+
+def test_website_grants_match_provider_identity_only():
+    from app.api.routes.integrations import _matching_grant
+    from app.core.secrets import encrypt_credentials
+
+    google = _conn({"auth_mode": "oauth"}, "google_search_console")
+    google.credentials_encrypted = encrypt_credentials({"google_subject": "google-123", "refresh_token": "first"})
+    db = _db([google])
+    assert _matching_grant(db, google.provider_key, {"google_subject": "google-123", "refresh_token": "new"}, True) is google
+    assert _matching_grant(db, google.provider_key, {"google_subject": "google-456"}, True) is None
+
+    bing = _conn({}, "bing_webmaster")
+    bing.credentials_encrypted = encrypt_credentials({"api_key": "sample-key"})
+    assert _matching_grant(_db([bing]), bing.provider_key, {"api_key": "sample-key"}, False) is bing
+    assert _matching_grant(_db([bing]), bing.provider_key, {"api_key": "different-key"}, False) is None

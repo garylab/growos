@@ -26,7 +26,7 @@
 
 ```
 backend/app
-├── core/          config (env), db, logging (structlog, redaction), secrets (Fernet), safe_http (SSRF guard), artifacts, ratelimit
+├── core/          config (env), db, logging (structlog, redaction), secrets (ML-KEM-768 and AES-256-GCM), safe_http (SSRF guard), artifacts, ratelimit
 ├── models/        SQLAlchemy 2 entities (see Data model)
 ├── schemas/       Pydantic I/O models
 ├── api/routes/    brands, integrations, jobs, seo, geo, brand, opportunities, actions, overview, health

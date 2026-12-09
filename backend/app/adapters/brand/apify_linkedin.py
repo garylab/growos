@@ -34,7 +34,7 @@ class ApifyLinkedInPostsAdapter(ProviderAdapter):
     category: ClassVar[str] = "brand"
     vendor: ClassVar[str] = "Apify"
     vendor_url: ClassVar[str] = "https://apify.com"
-    display_name: ClassVar[str] = "LinkedIn post search"
+    display_name: ClassVar[str] = "LinkedIn post search backup"
     description: ClassVar[str] = ("Search public LinkedIn posts for the brand and its competitors using "
                                   "HarvestAPI's cookie-free Apify Actor. Paid per returned post; comments and "
                                   "reactions are disabled by default.")

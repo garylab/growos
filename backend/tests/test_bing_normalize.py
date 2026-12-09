@@ -53,10 +53,10 @@ def test_junk_rows_are_dropped_not_stored_as_blanks():
     assert _adapter().normalize(_result([{"Date": None, "Clicks": 3}], DAILY)) == []
 
 
-def test_row_limit_is_respected():
-    rows = [{"Query": f"q{i}", "Impressions": i} for i in range(1, 60)]
+def test_fixed_row_limit_ignores_legacy_configuration():
+    rows = [{"Query": f"q{i}", "Impressions": i} for i in range(1, 5003)]
     adapter = BingWebmasterAdapter(credentials={"api_key": "k"}, config={"row_limit": 10})
-    assert len(adapter.normalize(_result(rows, QUERIES, as_of="2026-10-31"))) == 10
+    assert len(adapter.normalize(_result(rows, QUERIES, as_of="2026-10-31"))) == 5000
 
 
 def test_last_reported_date_falls_back_instead_of_discarding_rows():
@@ -74,9 +74,12 @@ def test_declared_capabilities_do_not_claim_country_or_device():
 from app.models import Domain
 
 
-def test_bing_site_defaults_to_the_website_url():
-    """Bing verifies whole origins and returns them exactly as base_url stores them, so no setting is needed."""
-    d = Domain(hostname="example.com", base_url="https://example.com/")
-    assert d.bing_site() == "https://example.com/"
-    d.bing_site_url = "http://www.example.com/"
-    assert d.bing_site() == "http://www.example.com/"
+def test_unbound_bing_site_skips_collection():
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+    from app.tasks.bing import sync_bing_webmaster
+    ctx = MagicMock()
+    ctx.params = {"domain_id": str(uuid4())}
+    ctx.db.get.return_value = Domain(hostname="example.com", base_url="https://example.com/")
+    assert "skipped" in sync_bing_webmaster(ctx)
+    ctx.save_artifact.assert_not_called()

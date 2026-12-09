@@ -25,7 +25,7 @@ class ApifySemrushBacklinksAdapter(ProviderAdapter):
     category: ClassVar[str] = "backlinks"
     vendor: ClassVar[str] = "Apify"
     vendor_url: ClassVar[str] = "https://apify.com"
-    display_name: ClassVar[str] = "Semrush Backlinks"
+    display_name: ClassVar[str] = "Ahrefs / Semrush backlink backup"
     description: ClassVar[str] = ("Semrush profile totals plus up to 80 selected backlinks and 60 selected referring "
                                   "domains from Raven's third-party Apify Actor. Requires a paid Apify account; "
                                   "this is scraped data, not the official Semrush API.")

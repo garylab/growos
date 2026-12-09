@@ -44,6 +44,8 @@ ENV_CREDENTIALS: dict[str, dict[str, str]] = {
     "dataforseo_labs": {"login": "DATAFORSEO_LOGIN", "password": "DATAFORSEO_PASSWORD"},
     "dataforseo_backlinks": {"login": "DATAFORSEO_LOGIN", "password": "DATAFORSEO_PASSWORD"},
     "bluesky": {"handle": "BLUESKY_HANDLE", "app_password": "BLUESKY_APP_PASSWORD"},
+    "instagram": {"user_id": "INSTAGRAM_USER_ID", "access_token": "INSTAGRAM_ACCESS_TOKEN"},
+    "reddit": {"client_id": "REDDIT_CLIENT_ID", "client_secret": "REDDIT_CLIENT_SECRET"},
     "twitter": {"bearer_token": "X_BEARER_TOKEN"},
     "perplexity": {"api_key": "PERPLEXITY_API_KEY"},
     "claude": {"api_key": "ANTHROPIC_API_KEY"},
@@ -121,14 +123,37 @@ OVERRIDES_KEY = "provider_overrides"
 ANALYST_KEY = "analyst_connection_id"
 
 
+def is_preferred_analyst(conn) -> bool:
+    choice = getattr(conn, "analysis_model_choice", None)
+    return bool(choice) if choice is not None else bool((conn.config or {}).get("use_for_analysis"))
+
+
+def connection_credentials(conn: ProviderConnection) -> dict:
+    # Older linked Google logins retain separate, single-scope grants until consent is renewed.
+    if not conn.credentials_encrypted and getattr(conn, "google_grant_id", None):
+        parent = object_session(conn).get(ProviderConnection, conn.google_grant_id)
+        if parent is None or parent.account_id != conn.account_id or parent.provider_key != "google_search_console":
+            raise ProviderNotConfigured("Google login unavailable.")
+        return decrypt_credentials(parent.credentials_encrypted)
+    return decrypt_credentials(conn.credentials_encrypted)
+
+
 def build_adapter(conn: ProviderConnection) -> ProviderAdapter:
     cls = get_adapter_class(conn.provider_key)
-    creds = decrypt_credentials(conn.credentials_encrypted)
+    creds = connection_credentials(conn)
     if conn.provider_key in GOOGLE_PROVIDERS:
         creds = {**creds, **{k: v for k, v in google_client_credentials(creds).items() if v}}
     db = object_session(conn) if isinstance(conn, ProviderConnection) else None
     creds = resolved_credentials(db, cls, conn.account_id, conn.config, creds)
-    return cls(credentials=creds, config=conn.config or {})
+    config = conn.config or {}
+    if getattr(conn, "analysis_model_choice", None):
+        config = {**config, "analysis_model": conn.analysis_model_choice}
+    adapter = cls(credentials=creds, config=config)
+    if conn.provider_key == "bing_webmaster" and config.get("auth_mode") == "oauth":
+        from functools import partial
+        from app.services.bing_oauth import access_token
+        adapter.oauth_token = partial(access_token, conn.id, conn.account_id)
+    return adapter
 
 
 def resolved_credentials(db, cls, account_id, config=None, stored=None, *, rotate=True):
@@ -213,7 +238,7 @@ def upsert_credentials(conn: ProviderConnection, new_values: dict[str, Any]) -> 
     merged = {**current, **{k: v for k, v in new_values.items() if v is not None and v != ""}}
     if merged == current:
         return False
-    if conn.provider_key in GOOGLE_PROVIDERS:
+    if conn.provider_key in (*GOOGLE_PROVIDERS, "bing_webmaster"):
         conn.property_options = None
     conn.credentials_encrypted = encrypt_credentials(merged)
     return True
@@ -227,7 +252,7 @@ def credential_preview(conn: ProviderConnection) -> dict[str, str]:
     stored key works, and which variable to change.
     """
     cls = get_adapter_class(conn.provider_key)
-    creds = decrypt_credentials(conn.credentials_encrypted)
+    creds = connection_credentials(conn)
     from_env = env_credential_vars(conn.provider_key, conn.account_id) if env_destination_matches(cls.key, conn.config) else {}
     db = object_session(conn) if isinstance(conn, ProviderConnection) else None
     shared = vendor_values(db, cls, conn.account_id)
@@ -252,6 +277,8 @@ def run_health_check(db: Session, conn: ProviderConnection) -> dict[str, Any]:
     try:
         adapter = build_adapter(conn)
         res = adapter.health_check()
+        if res.ok and conn.provider_key == "bing_webmaster":
+            conn.property_options = res.details["property_options"]
         conn.status = "healthy" if res.ok else "error"
         conn.last_error = None if res.ok else res.message[:2000]
         payload = {"ok": res.ok, "message": res.message, "details": res.details}

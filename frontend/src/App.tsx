@@ -14,8 +14,8 @@ import { AIVisibilityPage } from "@/pages/AIVisibility";
 import { BrandPage } from "@/pages/Brand";
 import { CompetitorsPage } from "@/pages/Competitors";
 import { ActionsPage } from "@/pages/Actions";
-import { CredentialsPage } from "@/pages/Credentials";
-import { IntegrationsPage } from "@/pages/Integrations";
+import { ConfigurationsPage } from "@/pages/Configurations";
+import { ConnectionsPage } from "@/pages/Connections";
 import { SettingsPage } from "@/pages/Settings";
 import { JobsPage } from "@/pages/Jobs";
 import { AccountPage } from "@/pages/Account";
@@ -83,9 +83,8 @@ function Gate() {
         <Route path="/team" element={<TeamPage />} />
         <Route element={<AccountAdminOnly />}>
           <Route path="/setup" element={<Setup />} />
-          <Route path="/integrations" element={<IntegrationsPage section="settings" key="settings" />} />
-          <Route path="/integrations/connections" element={<IntegrationsPage section="connections" key="connections" />} />
-          <Route path="/integrations/credentials" element={<CredentialsPage />} />
+          <Route path="/integrations/configurations" element={<ConfigurationsPage />} />
+          <Route path="/integrations/connections" element={<ConnectionsPage />} />
         </Route>
         <Route path="/account/notifications" element={<NotificationsPage />} />
         <Route path="/account" element={<AccountPage />} />
@@ -107,7 +106,6 @@ function Gate() {
           <Route path="jobs" element={<JobsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
-        <Route path="integrations" element={<Navigate to="/integrations" replace />} />
         <Route path="team" element={<Navigate to="/team" replace />} />
         <Route path="profile" element={<Navigate to="/profile" replace />} />
         <Route path="*" element={<Navigate to="../overview" replace />} />

@@ -9,7 +9,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.adapters.search_performance import clamp_search_row
 from app.adapters.search_performance.bing import DAILY, DATASETS, PAGES, QUERIES, last_reported_date
 from app.models import BingSearchObservation, Domain
-from app.services.providers import get_adapter, record_usage
+from app.services.providers import record_usage, website_adapter
 from app.tasks.context import TaskContext
 from app.tasks.registry import task
 
@@ -21,8 +21,10 @@ def sync_bing_webmaster(ctx: TaskContext) -> dict[str, Any]:
     domain = ctx.db.get(Domain, uuid.UUID(ctx.params["domain_id"]))
     if domain is None:
         raise ValueError("Domain not found")
-    site_url = ctx.params.get("site_url") or domain.bing_site()
-    adapter, conn = get_adapter(ctx.db, ctx.brand_id, PROVIDER)
+    site_url = ctx.params.get("site_url") or domain.bing_site_url
+    if not site_url:
+        return {"skipped": "No Bing site selected"}
+    adapter, conn = website_adapter(ctx.db, PROVIDER, domain.bing_connection_id)
 
     # Daily always runs, and runs first: it is the only dataset with real dates, and its last date is what
     # stamps the undated query/page aggregates. Without it they would be stamped "yesterday" — a date Bing never

@@ -38,7 +38,7 @@ def test_disabled_unrelated_and_incapable_connections_are_not_used():
         connection("custom_source", pid),  # default custom capability is mentions, not backlinks
         connection("apify_semrush_backlinks"),
     ]
-    assert B.connected_providers(db, pid) == ["apify_semrush_backlinks"]
+    assert B.connected_providers(db, pid) == []
     db.scalars.return_value.all.return_value = []
     assert B.connected_provider(db, pid) is None
 
@@ -114,21 +114,18 @@ def test_configuration_failure_also_uses_fallback(sync):
     direct.collect.assert_not_called()
 
 
-def test_explicit_provider_stays_pinned(sync):
+def test_explicit_backup_cannot_skip_primary(sync):
     ctx, direct, fallback, resolver, *_ = sync
     ctx.params["provider_key"] = "apify_semrush_backlinks"
-    assert B.sync_backlinks(ctx)["provider"] == "apify_semrush_backlinks"
-    direct.collect.assert_not_called()
-    assert [call.args[2] for call in resolver.call_args_list] == ["apify_semrush_backlinks"]
+    assert B.sync_backlinks(ctx)["provider"] == "semrush_backlinks"
+    fallback.collect.assert_not_called()
 
 
-def test_pinned_provider_failure_does_not_call_another_provider(sync):
+def test_selected_primary_can_use_backup_after_failure(sync):
     ctx, direct, fallback, *_ = sync
     ctx.params["provider_key"] = "semrush_backlinks"
     direct.collect.side_effect = ProviderError("API units exhausted")
-    with pytest.raises(ProviderError, match="API units exhausted"):
-        B.sync_backlinks(ctx)
-    fallback.collect.assert_not_called()
+    assert B.sync_backlinks(ctx)["provider"] == "apify_semrush_backlinks"
 
 
 def test_both_failures_remain_visible_and_nothing_is_stored(sync):

@@ -590,7 +590,7 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
       <EmptyState title="No backlink data yet">
         {data?.connected_provider
           ? <>Connected to <b>{data.connected_provider}</b>. Use <b>Run</b> in the sidebar to fetch referring domains.</>
-          : <>Connect a provider under <Link className="text-primary underline" to="/integrations">Integrations → Backlinks</Link> (DataForSEO, Ahrefs, Semrush, or any JSON endpoint), then sync.</>}
+          : <>Connect a provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations → Configurations</Link> (DataForSEO, Ahrefs or Semrush), then sync.</>}
       </EmptyState>
     );
   }
@@ -774,7 +774,7 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
     return <EmptyState title="No rank checks yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Check rankings” — one SERP call per keyword, capped at 50 per run.</>
-        : <>Connect a provider under <Link className="text-primary underline" to="/integrations">Integrations → Keyword & SERP data</Link>, then check rankings.</>}
+        : <>Connect a provider under <Link className="text-primary underline" to="/integrations/configurations">Integrations → Keyword & SERP data</Link>, then check rankings.</>}
     </EmptyState>;
   }
   const t = data.totals!;

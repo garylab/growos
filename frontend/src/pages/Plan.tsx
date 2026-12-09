@@ -130,7 +130,7 @@ const APP_PAGES: { label: string; route: (step: string) => string }[] = [
       : /lighthouse|page performance|core web vitals/i.test(s) ? "/seo/page-performance" : "/seo/audit-and-pages") },
   { label: "SEO Intelligence", route: (s) => (/search console|search performance|property|sync/i.test(s) ? "/seo/search-performance"
       : /lighthouse|page performance|core web vitals/i.test(s) ? "/seo/page-performance" : "/seo/audit-and-pages") },
-  { label: "Integrations", route: () => "/integrations" },
+  { label: "Integrations", route: () => "/integrations/configurations" },
   { label: "Competitors", route: (s) => (/change/i.test(s) ? "/competitors/page-changes" : "/competitors/competitors") },
   { label: "Settings", route: () => "/settings" },
 ];

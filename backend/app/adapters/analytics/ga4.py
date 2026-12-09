@@ -37,8 +37,6 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
     ]
     config_fields: ClassVar[list[ConfigField]] = [
         ConfigField("auth_mode", "Auth mode", "select", "service_account", ["service_account", "oauth"]),
-        ConfigField("conversion_metric", "Conversion metric", "select", "keyEvents", ["keyEvents", "conversions"],
-                    help="GA4 renamed conversions to key events; older properties may still report 'conversions'."),
     ]
 
     def _headers(self) -> dict[str, str]:
@@ -52,7 +50,8 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
         out = []
         for acc in resp.json().get("accountSummaries", []):
             for p in acc.get("propertySummaries", []):
-                out.append({"property": p.get("property"), "display_name": p.get("displayName"), "account": acc.get("displayName")})
+                out.append({"property": p.get("property"), "display_name": p.get("displayName"), "account": acc.get("displayName"),
+                            "account_id": (acc.get("account") or acc.get("name") or "").rsplit("/", 1)[-1]})
         return out
 
     def list_web_streams(self, max_properties: int = 25, *, properties: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -95,7 +94,7 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
             prop = f"properties/{prop}"
         start: date = request["start_date"]
         end: date = request["end_date"]
-        metric = request.get("conversion_metric") or self.config.get("conversion_metric") or "keyEvents"
+        metric = "keyEvents"
         headers = self._headers()
         rows: list[dict[str, Any]] = []
         offset = 0
@@ -108,7 +107,12 @@ class GoogleAnalytics4Adapter(ProviderAdapter):
                     "limit": PAGE_SIZE, "offset": offset, "keepEmptyRows": False}
             resp = httpx.post(f"{DATA_API}/{prop}:runReport", headers=headers, json=body, timeout=120)
             if resp.status_code != 200:
-                raise google_api_error(resp, "GA4 runReport")
+                error = google_api_error(resp, "GA4 runReport")
+                # Older reporting schemas may only accept the previous name of the same metric.
+                if offset == 0 and resp.status_code == 400 and metric == "keyEvents" and "keyevents" in str(error).lower():
+                    metric = "conversions"
+                    continue
+                raise error
             data = resp.json()
             batch = data.get("rows", [])
             rows.extend(batch)

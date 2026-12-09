@@ -19,6 +19,8 @@ from app.adapters.search_data.serpapi import SerpApiBingAdapter, SerpApiSearchDa
 from app.adapters.brand.bluesky import BlueskyAdapter
 from app.adapters.brand.hackernews import HackerNewsAdapter
 from app.adapters.brand.apify_linkedin import ApifyLinkedInPostsAdapter
+from app.adapters.brand.instagram import InstagramAdapter
+from app.adapters.brand.reddit import RedditAdapter
 from app.adapters.brand.rss import RSSAdapter
 from app.adapters.brand.serpapi_tiktok import SerpApiTikTokDiscoverAdapter
 from app.adapters.brand.serpapi_youtube import SerpApiYouTubeAdapter
@@ -38,7 +40,7 @@ ADAPTERS: dict[str, type[ProviderAdapter]] = {
         GoogleAnalytics4Adapter,
         OpenAIAdapter, ClaudeAdapter, GeminiAdapter, OpenRouterAdapter, PerplexityAdapter, OpenAICompatibleAdapter,
         SerpApiAISurfacesAdapter,
-        RSSAdapter, HackerNewsAdapter, BlueskyAdapter, TwitterAdapter, CustomAPIAdapter, ApifyLinkedInPostsAdapter,
+        RSSAdapter, HackerNewsAdapter, BlueskyAdapter, InstagramAdapter, RedditAdapter, TwitterAdapter, CustomAPIAdapter, ApifyLinkedInPostsAdapter,
         SerpApiYouTubeAdapter, SerpApiTikTokDiscoverAdapter,
         DataForSEOBacklinksAdapter, AhrefsBacklinksAdapter, SemrushBacklinksAdapter, ApifySemrushBacklinksAdapter,
         DataForSEOSearchDataAdapter, AhrefsSearchDataAdapter, SemrushSearchDataAdapter,
@@ -58,8 +60,6 @@ CATEGORIES = {
 }
 
 PLANNED_ADAPTERS = [
-    {"vendor": "Reddit", "key": "reddit", "category": "brand", "display_name": "Reddit API", "status": "planned",
-     "note": "Requires an approved Reddit API application; not bundled to respect API terms."},
     {"vendor": "Google", "key": "youtube_data", "category": "brand", "display_name": "YouTube Data API (official)", "status": "planned",
      "note": "YouTube search is already available through SerpApi above. The official API would add exact publish "
              "dates and comment threads, at the cost of a Google Cloud project and quota management."},

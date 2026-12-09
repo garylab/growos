@@ -5,8 +5,7 @@ rounding error for a product that measures AI visibility. Until now Bing could o
 which costs money per query and reports rank only — it cannot say how many people saw the site or clicked it.
 This is the first-party, free-of-charge source for those numbers.
 
-Authentication is an API key, not OAuth: Bing Webmaster Tools → Settings → API access → API key. The key is
-account-wide, so one connection covers every site verified in that account.
+Authentication uses a Webmaster API key or delegated read-only OAuth access.
 
 What the API does and does not give, because it differs from GSC in ways the data model has to respect:
 
@@ -29,11 +28,12 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, timedelta
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import httpx
 
-from app.adapters.base import (Capabilities, CollectResult, ConfigField, CredentialField, HealthResult,
+from app.adapters.base import (Capabilities, CollectResult, CredentialField, HealthResult,
                                ProviderAdapter, ProviderError, UsageEstimate)
 
 API = "https://ssl.bing.com/webmaster/api.svc/json"
@@ -64,23 +64,26 @@ class BingWebmasterAdapter(ProviderAdapter):
                         help="Bing Webmaster Tools → Settings → API access → API key. Account-wide: one key "
                              "covers every site verified in the account."),
     ]
-    config_fields: ClassVar[list[ConfigField]] = [
-        ConfigField("row_limit", "Max rows per dataset", "number", 5000,
-                    help="Bing returns its whole rolling window in one response; this only caps how much of it "
-                         "we store."),
-    ]
+    oauth_token: Callable[[], str] | None = None
 
     # ------------------------------------------------------------------ API
     def _call(self, method: str, **params: Any) -> Any:
         key = (self.credentials.get("api_key") or "").strip()
-        if not key:
+        headers = {}
+        if self.config.get("auth_mode") == "oauth":
+            if self.oauth_token is None:
+                raise ProviderError("Bing OAuth connection unavailable.")
+            headers["Authorization"] = f"Bearer {self.oauth_token()}"
+        elif key:
+            params["apikey"] = key
+        else:
             raise ProviderError("Bing Webmaster Tools needs an API key. Add it under Integrations.")
         try:
-            resp = httpx.get(f"{API}/{method}", params={"apikey": key, **params}, timeout=60)
+            resp = httpx.get(f"{API}/{method}", params=params, headers=headers, timeout=60)
         except httpx.HTTPError as exc:
-            raise ProviderError(f"Bing Webmaster request failed: {exc}") from exc
+            raise ProviderError("Bing Webmaster request failed.") from exc
         if resp.status_code == 401:
-            raise ProviderError("Bing Webmaster rejected the API key (HTTP 401). Re-copy it from Settings → API access.")
+            raise ProviderError("Bing Webmaster rejected the connection (HTTP 401). Check its credentials.")
         if resp.status_code == 429:
             raise ProviderError("Bing Webmaster rate limit reached (HTTP 429). Try again later.")
         if resp.status_code != 200:
@@ -101,14 +104,18 @@ class BingWebmasterAdapter(ProviderAdapter):
         data = self._call("GetUserSites")
         return [s for s in (data or []) if isinstance(s, dict)]
 
+    def site_options(self) -> list[dict[str, str]]:
+        urls = {s["Url"] for s in self.list_sites() if s.get("IsVerified") is True and s.get("Url")}
+        return [{"value": url, "label": url, "detail": ""} for url in sorted(urls)]
+
     def health_check(self) -> HealthResult:
         try:
-            sites = self.list_sites()
+            sites = self.site_options()
         except Exception as exc:  # noqa: BLE001
             return HealthResult(False, f"Bing Webmaster check failed: {exc}")
-        urls = [s.get("Url") for s in sites if s.get("Url")]
+        urls = [s["value"] for s in sites]
         return HealthResult(True, f"Connected. {len(urls)} verified site(s).",
-                            {"sites": urls[:50],
+                            {"sites": urls[:50], "property_options": sites,
                              "note": "Use one of these exact URLs as the domain's Bing site URL."})
 
     def get_capabilities(self) -> Capabilities:
@@ -140,7 +147,7 @@ class BingWebmasterAdapter(ProviderAdapter):
         """Bing rows → the same shape `SearchObservation` already stores for Search Console."""
         dataset = result.raw["dataset"]
         rows = [r for r in result.raw["rows"] if isinstance(r, dict)]
-        limit = int(self.config.get("row_limit") or 5000)
+        limit = 5000
         if dataset == DAILY:
             return _normalize_daily(rows)[:limit]
         # Query and page rows have no date of their own, so they are stamped with the window they describe.

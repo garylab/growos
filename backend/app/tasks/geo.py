@@ -1,4 +1,4 @@
-"""AI visibility sampling: run prompts against every configured AI provider with repeated samples.
+"""AI visibility sampling: run prompts against the selected AI models and configured search surfaces with repeated samples.
 
 Each sample is stored as an AIAnswerObservation (never overwritten) with full provenance: provider, model,
 model version reported by the API, locale, request configuration, grounding, citations and latency.
@@ -36,7 +36,8 @@ def prefer_surfaces(connections: list[Any], keep_all: bool = False) -> tuple[lis
         return connections, []
     surfaces = {str((c.config or {}).get("surface") or "") for c in connections if c.provider_key == "serpapi_ai"}
     superseded = {model for surface, model in SUPERSEDED_BY_SURFACE.items() if surface in surfaces}
-    return [c for c in connections if c.provider_key not in superseded], sorted(superseded)
+    kept = [c for c in connections if c.provider_key not in superseded or getattr(c, "visibility_models", None)]
+    return kept, sorted({c.provider_key for c in connections if c not in kept})
 
 
 def can_sample(conn: Any) -> bool:
@@ -66,9 +67,9 @@ def run_ai_visibility(ctx: TaskContext) -> dict[str, Any]:
 
     wanted = set(ctx.params.get("provider_keys") or [])
     connections = [c for c in list_connections_for(ctx.db, brand.id, "ai")
-                   if can_sample(c) and (not wanted or c.provider_key in wanted)]
+                   if can_sample(c) and c.visibility_models != [] and (not wanted or c.provider_key in wanted)]
     if not connections:
-        raise ProviderNotConfigured("No AI provider is configured. Add OpenAI, Gemini or another provider under Integrations.")
+        raise ProviderNotConfigured("Select a visibility model under Configurations → LLM settings or configure an AI search surface.")
     connections, superseded = prefer_surfaces(connections, keep_all=bool(wanted) or bool(ctx.params.get("include_superseded")))
     if superseded:
         ctx.log(f"Not sampling {', '.join(superseded)}: the same assistant is being measured through its SerpApi "
@@ -81,20 +82,21 @@ def run_ai_visibility(ctx: TaskContext) -> dict[str, Any]:
     run_id = uuid.uuid4()
     samples_override = ctx.params.get("samples")
 
-    work: list[tuple[PromptDefinition, Any, int]] = []
+    work: list[tuple[PromptDefinition, Any, str | None, int]] = []
     adapters = {c.id: build_adapter(c) for c in connections}
     for p in prompts:
         n = int(samples_override or p.samples_per_run or 1)
         for c in connections:
-            for i in range(n):
-                work.append((p, c, i))
-    ctx.log(f"Sampling {len(prompts)} prompt(s) × {len(connections)} provider(s): {len(work)} calls")
+            for model in c.visibility_models if c.visibility_models is not None else [None]:
+                for i in range(n):
+                    work.append((p, c, model, i))
+    ctx.log(f"Sampling {len(prompts)} prompt(s) across {len(connections)} connection(s): {len(work)} calls")
 
-    def call(item: tuple[PromptDefinition, Any, int]) -> tuple[Any, AIAnswer | None, Any, str | None]:
-        p, c, i = item
+    def call(item: tuple[PromptDefinition, Any, str | None, int]) -> tuple[Any, AIAnswer | None, Any, str | None]:
+        p, c, model, i = item
         adapter = adapters[c.id]
         try:
-            res = adapter.collect({"prompt": p.text, "language": p.language, "country": p.country, "samples": 1})
+            res = adapter.collect({"prompt": p.text, "language": p.language, "country": p.country, "samples": 1, **({"model": model} if model else {})})
             return item, adapter.normalize(res), res, None
         except (ProviderError, Exception) as exc:  # noqa: BLE001
             return item, None, None, str(exc)[:1000]
@@ -103,12 +105,12 @@ def run_ai_visibility(ctx: TaskContext) -> dict[str, Any]:
     errors = 0
     saved = 0
     with ThreadPoolExecutor(max_workers=int(ctx.params.get("concurrency", 4))) as pool:
-        for (p, c, i), answer, res, err in pool.map(call, work):
+        for (p, c, model, i), answer, res, err in pool.map(call, work):
             done += 1
             ctx.progress(int(95 * done / len(work)), f"{c.provider_key}: {p.text[:60]} (sample {i + 1})")
             obs = AIAnswerObservation(brand_id=brand.id, prompt_id=p.id, job_id=ctx.job.id, run_id=run_id,
                                       sample_index=i, provider_key=c.provider_key, connection_id=c.id,
-                                      model=answer.model if answer else (c.config.get("model") or "unknown"),
+                                      model=answer.model if answer else (model or c.config.get("model") or "unknown"),
                                       model_version=answer.model_version if answer else None,
                                       language=p.language, country=p.country)
             if err or answer is None:

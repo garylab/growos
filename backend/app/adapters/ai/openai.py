@@ -2,18 +2,18 @@
 Chat Completions API for tool-calling analysis. Perplexity/Ollama/other OpenAI-compatible APIs use openai_compat."""
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, ClassVar
 
 import httpx
 
-from app.adapters.ai.streaming import stream_openai_chat
+from app.adapters.ai.streaming import sse_data, stream_openai_chat
 from app.adapters.ai.common import AIAnswer, ChatTurn, Citation, ToolCall, dedupe_citations, domain_of
 from app.adapters.base import Capabilities, CollectResult, ConfigField, CredentialField, HealthResult, ProviderAdapter, ProviderError, UsageEstimate
 
 
 class OpenAIAdapter(ProviderAdapter):
-    stream_chat = stream_openai_chat
     key: ClassVar[str] = "openai"
     category: ClassVar[str] = "ai"
     vendor: ClassVar[str] = "OpenAI"
@@ -96,9 +96,60 @@ class OpenAIAdapter(ProviderAdapter):
                         usage=raw.get("usage") or {}, latency_ms=result.meta["latency_ms"], request_config=req, raw=raw)
 
     # ------------------------------------------------------------ tool calling (analysis)
+    def _responses_chat_body(self, messages, tools, model):
+        items = []
+        for message in messages:
+            if "response_items" in message:
+                items.extend(message["response_items"])
+            elif message.get("role") == "tool":
+                items.append({"type": "function_call_output", "call_id": message["tool_call_id"], "output": message["content"]})
+            else:
+                items.append(message)
+        body = {"model": model, "input": items, "store": False, "include": ["reasoning.encrypted_content"]}
+        if tools:
+            body["tools"] = [{"type": "function", "strict": False, **tool} for tool in tools]
+        return body
+
+    @staticmethod
+    def _responses_turn(response):
+        if response.get("status") != "completed":
+            raise ProviderError("OpenAI did not complete the response")
+        output = response["output"]
+        calls = [ToolCall(item["call_id"], item["name"], json.loads(item["arguments"] or "{}"))
+                 for item in output if item["type"] == "function_call"]
+        text = "".join(part["text"] for item in output if item["type"] == "message"
+                       for part in item.get("content", []) if part["type"] == "output_text")
+        return ChatTurn(text, calls, response.get("usage") or {}, {"response_items": output})
+
+    def stream_chat(self, messages, tools=None):
+        model = self.config.get("analysis_model") or self.config["model"]
+        if not model.startswith("gpt-6"):
+            yield from stream_openai_chat(self, messages, tools)
+            return
+        body = self._responses_chat_body(messages, tools, model)
+        with self._client() as client, client.stream("POST", "/responses", json={**body, "stream": True}) as response:
+            for frame in sse_data(response):
+                if frame == "[DONE]":
+                    break
+                event = json.loads(frame)
+                if event["type"] == "response.output_text.delta":
+                    yield event["delta"]
+                elif event["type"] == "response.completed":
+                    yield self._responses_turn(event["response"])
+                    return
+                elif event["type"] in {"error", "response.failed", "response.incomplete"}:
+                    raise ProviderError("OpenAI did not complete the response")
+        raise ProviderError("OpenAI response stream interrupted")
+
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
              model: str | None = None) -> ChatTurn:
-        body: dict[str, Any] = {"model": model or self.config["analysis_model"], "messages": messages, "temperature": 0.2}
+        model = model or self.config["analysis_model"]
+        if model.startswith("gpt-6"):
+            with self._client() as client:
+                response = client.post("/responses", json=self._responses_chat_body(messages, tools, model))
+                response.raise_for_status()
+                return self._responses_turn(response.json())
+        body: dict[str, Any] = {"model": model, "messages": messages, "temperature": 0.2}
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         with self._client() as c:
