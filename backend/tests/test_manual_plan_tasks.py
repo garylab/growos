@@ -13,7 +13,7 @@ from app.api.deps import Principal, get_principal
 from app.api.routes import plan
 from app.core.db import get_engine, session_scope
 from app.intelligence.playbook import sync_plan
-from app.models import ActionRecord, Base, Brand, BrandMember, OutcomeMeasurement, PlanItem, Schedule, User
+from app.models import ActionRecord, Base, Brand, BrandMember, OutcomeMeasurement, PlanItem, PlanOutcomeArchive, Schedule, User
 
 
 def test_manual_task_input():
@@ -21,6 +21,9 @@ def test_manual_task_input():
     assert fields.title == "Rewrite pricing page"
     assert fields.target_keywords == ["pricing"]
     assert fields.target_urls == []
+    assert fields.category == "general"
+    with pytest.raises(ValidationError):
+        plan.ManualTaskIn(title="Fix checkout", category="unknown")
     with pytest.raises(ValidationError):
         plan.ManualTaskIn(title="  ")
     with pytest.raises(ValidationError):
@@ -44,10 +47,12 @@ def test_create_rebuild_complete_and_delete_manual_task(monkeypatch):
     base = f"/brands/{brand.id}/plan"
     monkeypatch.setattr("app.intelligence.playbook.build_drafts", lambda db, brand: [])
     with TestClient(app) as client:
-        created = client.post(base + "/items", json={"title": "Rewrite pricing page", "target_urls": ["https://example.test/pricing"]})
+        created = client.post(base + "/items", json={"title": "Rewrite pricing page", "category": "conversion",
+                                                     "target_urls": ["https://example.test/pricing"]})
         assert created.status_code == 201
         item = created.json()
         assert item["section"] == "manual" and item["status"] == "todo" and item["auto_measurable"]
+        assert [index["key"] for index in item["affects"]] == ["monetization"]
         assert item["result_mode"] == "auto" and item["verification_source"] is None
         path = f"{base}/items/{item['id']}"
         with session_scope() as db:
@@ -79,6 +84,8 @@ def test_create_rebuild_complete_and_delete_manual_task(monkeypatch):
             assert db.get(PlanItem, UUID(item["id"])) is None
             assert db.get(ActionRecord, action.id) is None
             assert db.get(OutcomeMeasurement, outcome.id) is None
+            archived = db.get(PlanOutcomeArchive, outcome.id)
+            assert archived.plan_item_id == UUID(item["id"]) and archived.metric_key == outcome.metric_key
 
 
 @pytest.mark.skipif(os.environ.get("RUN_DB_TESTS") != "1", reason="requires test PostgreSQL")

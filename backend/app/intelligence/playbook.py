@@ -25,6 +25,7 @@ from app.models import (AIAnswerObservation, BrandMention, CollectionJob, PageSn
                         PromptDefinition, SearchObservation)
 from app.services.manual_tasks import lock_plan_writes, next_plan_seq
 from app.services.plan_tracking import complete_actions_for_item, sync_reopened_action_status
+from app.services.plan_activity import record_activity
 from app.services.plan_verification import duplicate_pages, keep_verification_urls, verify_plan_completions
 from app.services.providers import list_connections_for
 
@@ -1054,7 +1055,7 @@ def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
         breakdown["source"] = d.source
         item = existing.get(d.key)
         if item is None:
-            item = PlanItem(brand_id=brand.id, key=d.key, seq=next_seq, section=d.section, cadence=d.cadence, category=d.category,
+            item = PlanItem(id=uuid.uuid4(), brand_id=brand.id, key=d.key, seq=next_seq, section=d.section, cadence=d.cadence, category=d.category,
                             title=d.title, why=d.why, steps=d.steps, suggestions=d.suggestions, evidence=d.evidence,
                             impact=d.impact, confidence=d.confidence, effort=d.effort, priority=prio,
                             score_breakdown=breakdown, origin=d.origin, target_urls=d.target_urls[:50],
@@ -1062,6 +1063,7 @@ def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
                             next_due_at=now if d.cadence != "once" else None, last_seen_at=now,
                             history=[{"at": now.isoformat(), "event": "created", "actor": d.origin}])
             db.add(item)
+            record_activity(db, item, "created", d.origin, at=now)
             next_seq += 1
             created += 1
         else:
@@ -1069,6 +1071,7 @@ def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
             if item.section == "strategy" and item.origin == "ai":
                 continue
             if abs((item.priority or 0) - prio) >= 0.05:
+                record_activity(db, item, "rescored", "system", at=now, details={"from": item.priority, "to": prio})
                 item.history = [*(item.history or []), {"at": now.isoformat(), "event": "rescored",
                                                         "from": item.priority, "to": prio}][-50:]
             suggestions = d.suggestions if item.resolved_at else keep_verification_urls(db, item, d.suggestions)
@@ -1080,6 +1083,8 @@ def sync_plan(db: Session, brand: Brand) -> dict[str, Any]:
                 item.resolved_at = None
                 if not item.last_done_at:   # the finding returned; keep any separate human completion
                     item.status = "todo"
+                    record_activity(db, item, "reopened", "system", at=now,
+                                    details={"from": "done", "to": "todo", "reason": "The finding returned."})
                     sync_reopened_action_status(db, item)
             updated += 1
     resolved = verify_plan_completions(db, brand.id, (item for key, item in existing.items()
@@ -1096,7 +1101,7 @@ def sync_one(db: Session, brand_id: uuid.UUID, draft: Draft) -> PlanItem:
     lock_plan_writes(db, brand_id)
     item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.key == draft.key[:300]).with_for_update())
     if item is None:
-        item = PlanItem(brand_id=brand_id, key=draft.key[:300], seq=next_plan_seq(db, brand_id), section=draft.section, cadence=draft.cadence,
+        item = PlanItem(id=uuid.uuid4(), brand_id=brand_id, key=draft.key[:300], seq=next_plan_seq(db, brand_id), section=draft.section, cadence=draft.cadence,
                         category=draft.category, title=draft.title, why=draft.why, steps=draft.steps,
                         suggestions=draft.suggestions, evidence=draft.evidence, impact=draft.impact,
                         confidence=draft.confidence, effort=draft.effort, priority=prio, score_breakdown=breakdown,
@@ -1104,6 +1109,7 @@ def sync_one(db: Session, brand_id: uuid.UUID, draft: Draft) -> PlanItem:
                         target_keywords=draft.target_keywords[:50], source=draft.source, last_seen_at=now,
                         history=[{"at": now.isoformat(), "event": "created", "actor": draft.origin}])
         db.add(item)
+        record_activity(db, item, "created", draft.origin, at=now)
     else:
         if draft.section == "strategy":
             item.section, item.category, item.origin, item.source = draft.section, draft.category, draft.origin, draft.source

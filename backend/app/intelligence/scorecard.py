@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import desc, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.intelligence import data as D
@@ -90,6 +91,8 @@ class Component:
     source: str = ""
     formula: str = ""
     note: str = ""
+    # Identities of plan checks used by this component, retained with its historical score.
+    blocker_ids: dict[str, list[str]] | None = None
 
     @property
     def available(self) -> bool:
@@ -131,11 +134,37 @@ class Index:
         }
 
 
-# Which Growth Plan categories move each index. Used to link a score directly to the work that raises it.
-INDEX_LEVERS = {
-    "brand_influence": ("brand", "ai_visibility", "business", "content"),
-    "brand_competitiveness": ("competitors", "ai_visibility", "content", "website"),
-    "monetization": ("conversion", "content", "website"),
+INDEX_LABELS = {
+    "brand_influence": "Brand Influence",
+    "brand_competitiveness": "Brand Competitiveness",
+    "monetization": "Monetization Readiness",
+}
+
+# Both open-task recommendations and historical timing matches use these component categories.
+RELATED_CATEGORIES = {
+    "brand_influence": {
+        "branded_demand": {"brand", "community", "content"}, "branded_trend": {"brand", "community"},
+        "unprompted_traffic": {"brand", "ai_visibility"}, "public_mentions": {"brand", "community"},
+        "referring_domains": {"backlinks"}, "brand_assets": {"brand", "website", "business"},
+    },
+    "brand_competitiveness": {
+        "ai_share_of_voice": {"ai_visibility", "competitors"}, "own_citation": {"ai_visibility"},
+        "nonbrand_search": {"content"}, "ranking_quality": {"content", "website"},
+        "keyword_overlap": {"competitors", "content"}, "site_quality": {"website"},
+        "content_coverage": {"content", "competitors"},
+    },
+    "monetization": {
+        "conversion_rate": {"conversion"}, "conversion_readiness": {"conversion", "business"},
+        "momentum": {"content", "website"}, "demand_captured": {"content"},
+    },
+}
+INDEX_LEVERS = {key: set.union(*components.values()) for key, components in RELATED_CATEGORIES.items()}
+
+READINESS_CHECKS = {
+    "business:journey_gaps": "journey", "business:gaps": "journey",
+    "business:email_capture": "capture", "business:capture": "capture",
+    "signal:contact": "contact", "signal:whatsapp": "contact",
+    "signal:analytics": "tracking", "analytics:no_conversion_event": "tracking",
 }
 
 
@@ -163,6 +192,7 @@ def _facts(db: Session, brand: Brand) -> dict[str, Any]:
         f["totals_prev"] = D.gsc_totals(db, domain.id, prev_start, start)
         rows = D.gsc_query_page_rows(db, domain.id, 28, 1, 3000)
         terms = [brand.brand_name.lower(), *[a.lower() for a in (brand.brand_aliases or [])]]
+        f["brand_terms"] = [t for t in terms if t]
         branded_idx = {n for n, r in enumerate(rows) if any(t and t in r["query"].lower() for t in terms)}
         branded = [r for n, r in enumerate(rows) if n in branded_idx]
         nonbranded = [r for n, r in enumerate(rows) if n not in branded_idx]
@@ -274,7 +304,7 @@ def _signals(db: Session, run) -> dict[str, Any]:
 # ----------------------------------------------------------------------- the three indices
 def brand_influence(brand: Brand, f: dict[str, Any]) -> Index:
     """How well known is the brand? Awareness-side signals only."""
-    idx = Index("brand_influence", "Brand Influence", "Do people and machines already know this brand?")
+    idx = Index("brand_influence", INDEX_LABELS["brand_influence"], "Do people and machines already know this brand?")
     br = f.get("branded")
     idx.components.append(Component(
         "branded_demand", "Branded search demand", 0.30,
@@ -353,7 +383,7 @@ def _backlink_source(f: dict[str, Any]) -> str:
 
 def brand_competitiveness(brand: Brand, f: dict[str, Any]) -> Index:
     """Can the brand win against the alternatives people are also considering?"""
-    idx = Index("brand_competitiveness", "Brand Competitiveness",
+    idx = Index("brand_competitiveness", INDEX_LABELS["brand_competitiveness"],
                 "Against the alternatives, how strong is this brand's position?")
     geo = f.get("geo")
     if geo and geo.get("brand_mention_rate") is not None:
@@ -440,7 +470,7 @@ def brand_competitiveness(brand: Brand, f: dict[str, Any]) -> Index:
 
 def monetization(brand: Brand, f: dict[str, Any], econ: dict[str, Any]) -> Index:
     """Can the attention be turned into money? Scores the machine, not the brand."""
-    idx = Index("monetization", "Monetization Readiness", "Is this traffic set up to become revenue?")
+    idx = Index("monetization", INDEX_LABELS["monetization"], "Is this traffic set up to become revenue?")
     an, prev = f.get("analytics"), f.get("analytics_prev")
     if an and an["sessions"]:
         idx.components.append(Component(
@@ -454,19 +484,20 @@ def monetization(brand: Brand, f: dict[str, Any], econ: dict[str, Any]) -> Index
         idx.components.append(Component("conversion_rate", "Conversion rate", 0.40, None, None, "rate",
                                         "Analytics", "conversion rate / 3% x 100"))
     plan = f.get("plan") or []
-    readiness_keys = ("business:journey_gaps", "business:email_capture", "signal:contact", "signal:whatsapp")
-    blockers = [p for p in plan if p.source in readiness_keys and p.status in ("todo", "in_progress")]
-    tracking = [p for p in plan if p.source in ("signal:analytics", "analytics:no_conversion_event")
-                and p.status in ("todo", "in_progress")]
     # Only meaningful once a crawl has produced the business/fix checks; an empty plan means "unknown", not "perfect".
     if plan and f.get("run") and any(p.section in ("business", "fix") for p in plan):
-        checks = 4 - len({p.source for p in blockers}) - (1 if tracking else 0)
+        blockers = [p for p in plan if p.source in READINESS_CHECKS and p.status in ("todo", "in_progress")]
+        groups: dict[str, list[str]] = {}
+        for blocker in blockers:
+            groups.setdefault(READINESS_CHECKS[blocker.source], []).append(str(blocker.id))
+        checks = 4 - len(groups)
         idx.components.append(Component(
             "conversion_readiness", "Conversion setup", 0.25,
             round(100 * max(0, checks) / 4, 1),
-            {"open_blockers": [p.title for p in blockers + tracking]}, "checks passed", "Growth plan",
+            {"open_blockers": [p.title for p in blockers]}, "checks passed", "Growth plan",
             "(4 - open conversion checks) / 4 x 100",
-            "Pricing and contact route, email capture, customer-journey gaps, conversion tracking."))
+            "Pricing and contact route, email capture, customer-journey gaps, conversion tracking.",
+            blocker_ids=groups))
     else:
         idx.components.append(Component(
             "conversion_readiness", "Conversion setup", 0.25, None, None, "checks passed",
@@ -553,6 +584,7 @@ def revenue_model(f: dict[str, Any], econ: dict[str, Any]) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------- entry point
 def build_scorecard(db: Session, brand: Brand) -> dict[str, Any]:
+    captured_at = datetime.now(UTC)
     econ = {**DEFAULT_ECONOMICS, **((brand.settings or {}).get("economics") or {})}
     f = _facts(db, brand)
     if f.get("run"):
@@ -564,8 +596,9 @@ def build_scorecard(db: Session, brand: Brand) -> dict[str, Any]:
     overall = overall_score(scored)
     weakest = min((r for r in results if r["score"] is not None), key=lambda r: r["score"], default=None)
     revenue = revenue_model(f, econ)
-    _record_snapshot(db, brand.id, overall, results, revenue.get("current_run_rate"))
-    prev, series = _history(db, brand.id)
+    _record_snapshot(db, brand.id, captured_at, overall, indices, results, revenue.get("current_run_rate"),
+                     brand_terms=f.get("brand_terms"))
+    prev, series = _history(db, brand.id, captured_at.date())
     # attach deltas + levers to each index
     levers = _levers(db, brand.id)
     for r in results:
@@ -574,7 +607,7 @@ def build_scorecard(db: Session, brand: Brand) -> dict[str, Any]:
         r["levers"] = levers.get(r["key"], [])
     return {
         "brand": {"id": str(brand.id), "name": brand.name, "brand": brand.brand_name},
-        "generated_at": date.today().isoformat(),
+        "generated_at": captured_at.date().isoformat(),
         "overall": {"score": overall, "grade": grade(overall), "label": "Growth Score",
                     "formula": "Geometric mean of the scored indices (weakest-link): a low dimension pulls the whole down.",
                     # How much of the whole intended model has data, so the headline can say what the three index
@@ -614,32 +647,40 @@ def _delta(now: float | None, before: float | None) -> float | None:
     return round(now - before, 1)
 
 
-def _record_snapshot(db: Session, brand_id: uuid.UUID, overall: float | None, results: list[dict[str, Any]],
-                     run_rate: float | None) -> None:
-    """Persist one snapshot per brand per day so the scorecard can draw trend lines. Idempotent by day."""
-    from datetime import date as _date
-    today = _date.today()
-    existing = db.scalar(select(ScorecardSnapshot).where(ScorecardSnapshot.brand_id == brand_id,
-                                                         ScorecardSnapshot.day == today))
-    scores = {r["key"]: r["score"] for r in results}
-    coverage = {r["key"]: r["coverage"] for r in results}
-    if existing is None:
-        db.add(ScorecardSnapshot(brand_id=brand_id, day=today, overall=overall, scores=scores,
-                                 coverage=coverage, revenue_run_rate=run_rate))
-    else:
-        existing.overall, existing.scores, existing.coverage, existing.revenue_run_rate = overall, scores, coverage, run_rate
+def _record_snapshot(db: Session, brand_id: uuid.UUID, captured_at: datetime, overall: float | None,
+                     indices: list[Index], results: list[dict[str, Any]], run_rate: float | None,
+                     *, brand_terms: list[str] | None = None) -> None:
+    # Save the actual weights used in the calculation. Display weights in Index.result() are rounded.
+    components = {}
+    for index in indices:
+        available_weight = sum(c.weight for c in index.components if c.available)
+        components[index.key] = [
+            {"key": c.key, "label": c.label, "score": c.score, "raw": c.raw, "unit": c.unit, "source": c.source,
+             "weight": c.weight / available_weight if c.available and available_weight else 0.0,
+             **({"brand_terms": brand_terms} if brand_terms and c.key in ("branded_demand", "branded_trend", "nonbrand_search") else {}),
+             **({"blocker_ids": c.blocker_ids} if c.blocker_ids is not None else {})}
+            for c in index.components
+        ]
+    values = {"overall": overall, "scores": {r["key"]: r["score"] for r in results},
+              "coverage": {r["key"]: r["coverage"] for r in results}, "components": components,
+              "revenue_run_rate": run_rate, "captured_at": captured_at}
+    stmt = insert(ScorecardSnapshot).values(brand_id=brand_id, day=captured_at.date(), **values)
+    db.execute(stmt.on_conflict_do_update(
+        index_elements=[ScorecardSnapshot.brand_id, ScorecardSnapshot.day],
+        set_={k: getattr(stmt.excluded, k) for k in values},
+        where=ScorecardSnapshot.captured_at.is_(None) | (ScorecardSnapshot.captured_at <= captured_at),
+    ))
     db.commit()
 
 
-def _history(db: Session, brand_id: uuid.UUID, days: int = 90) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+def _history(db: Session, brand_id: uuid.UUID, today: date, days: int = 90) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """Return (previous snapshot before today, time series for the chart)."""
-    from datetime import date as _date
-    rows = db.scalars(select(ScorecardSnapshot).where(ScorecardSnapshot.brand_id == brand_id)
-                      .order_by(ScorecardSnapshot.day.asc())).all()
-    today = _date.today()
+    rows = list(reversed(db.execute(select(ScorecardSnapshot.day, ScorecardSnapshot.overall, ScorecardSnapshot.scores)
+                                   .where(ScorecardSnapshot.brand_id == brand_id, ScorecardSnapshot.day <= today)
+                                   .order_by(ScorecardSnapshot.day.desc()).limit(days)).all()))
     prior = [r for r in rows if r.day < today]
     prev = ({"overall": prior[-1].overall, "scores": prior[-1].scores} if prior else None)
-    series = [{"date": r.day.isoformat(), "overall": r.overall, **(r.scores or {})} for r in rows[-days:]]
+    series = [{"date": r.day.isoformat(), "overall": r.overall, **(r.scores or {})} for r in rows]
     return prev, series
 
 

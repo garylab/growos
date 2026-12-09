@@ -9,11 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import Principal, get_editable_brand, get_principal, get_brand
 from app.core.db import get_db
-from app.models import ContentDraft, Brand
+from app.models import ContentDraft, Brand, PlanItem
 from app.models.content import CHANNELS, CONTENT_KINDS, CONTENT_STATUSES
 from app.queue import get_queue
 from app.schemas.common import JobOut
 from app.services.content_studio import GENERATOR_PROVIDERS
+from app.services.plan_activity import record_activity
 from app.services.providers import list_connections_for
 
 router = APIRouter(prefix="/brands/{brand_id}/content", tags=["content"])
@@ -73,37 +74,64 @@ def generate_draft(body: GenerateIn, brand: Brand = Depends(get_editable_brand),
         raise HTTPException(400, f"kind must be one of {CONTENT_KINDS}")
     if body.channel not in CHANNELS:
         raise HTTPException(400, f"channel must be one of {CHANNELS}")
+    item = None
+    if body.plan_item_id:
+        item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand.id, PlanItem.id == body.plan_item_id))
+        if item is None:
+            raise HTTPException(404, "Plan item not found")
     params = {**body.model_dump(mode="json"), "created_by": str(principal.id) if principal.id else None}
     job = get_queue().enqueue(db, task_type="generate_content", params=params, brand_id=brand.id,
                               priority=30, max_attempts=1, run_label="Write content")
+    if item:
+        record_activity(db, item, "draft_requested", principal.label, details={
+            "job_id": str(job.id), "draft_title": body.topic, "kind": body.kind, "channel": body.channel,
+        })
     db.commit()
     db.refresh(job)
     return job
 
 
+def _locked_draft(db: Session, brand_id: uuid.UUID, draft_id: uuid.UUID) -> ContentDraft:
+    draft = db.scalar(select(ContentDraft).where(ContentDraft.id == draft_id, ContentDraft.brand_id == brand_id).with_for_update())
+    if draft is None:
+        raise HTTPException(404, "Draft not found")
+    return draft
+
+
+def _record_draft(db: Session, draft: ContentDraft, event: str, actor: str, **details) -> None:
+    if draft.plan_item_id:
+        item = db.scalar(select(PlanItem).where(PlanItem.brand_id == draft.brand_id, PlanItem.id == draft.plan_item_id))
+        if item:
+            record_activity(db, item, event, actor, details={"draft_id": str(draft.id),
+                            "draft_title": draft.title or draft.topic, "published_url": draft.published_url,
+                            "status": draft.status, **details})
+
+
 @router.patch("/{draft_id}")
 def update_draft(draft_id: uuid.UUID, body: DraftUpdate, brand: Brand = Depends(get_editable_brand),
-                 db: Session = Depends(get_db)):
-    d = db.get(ContentDraft, draft_id)
-    if d is None or d.brand_id != brand.id:
-        raise HTTPException(404, "Draft not found")
+                 db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    d = _locked_draft(db, brand.id, draft_id)
     data = body.model_dump(exclude_unset=True)
     if "status" in data and data["status"] not in CONTENT_STATUSES:
         raise HTTPException(400, f"status must be one of {CONTENT_STATUSES}")
+    changed = [k for k, v in data.items() if getattr(d, k) != v]
     for k, v in data.items():
         setattr(d, k, v)
     if data.get("status") == "published" and d.published_at is None:
         from datetime import UTC, datetime
         d.published_at = datetime.now(UTC)
+    if changed:
+        published = "status" in changed and d.status == "published"
+        _record_draft(db, d, "draft_published" if published else "draft_updated", principal.label, fields=changed)
     db.commit()
     db.refresh(d)
     return _out(d)
 
 
 @router.delete("/{draft_id}", status_code=204)
-def delete_draft(draft_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
-    d = db.get(ContentDraft, draft_id)
-    if d is None or d.brand_id != brand.id:
-        raise HTTPException(404, "Draft not found")
+def delete_draft(draft_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+                 principal: Principal = Depends(get_principal)):
+    d = _locked_draft(db, brand.id, draft_id)
+    _record_draft(db, d, "draft_deleted", principal.label)
     db.delete(d)
     db.commit()

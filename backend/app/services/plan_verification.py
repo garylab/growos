@@ -13,6 +13,7 @@ from app.intelligence import data as D
 from app.models import (AuditFinding, Brand, CollectionJob, Competitor, Domain, Keyword, PageSnapshot,
                         PlanItem, PromptDefinition, ProviderConnection, SearchObservation)
 from app.services.plan_tracking import complete_actions_for_item, plan_targets
+from app.services.plan_activity import record_activity
 
 _SETUP = {"setup:website": "GrowOS setup", "setup:crawl": "Website audit", "setup:competitors": "GrowOS setup",
           "setup:keywords": "GrowOS setup", "setup:prompts": "GrowOS setup", "setup:ai_provider": "AI provider connection",
@@ -273,12 +274,17 @@ def verify_plan_completions(db: Session, brand_id: UUID, items, now: datetime | 
         if observation is None:
             continue
         summary, observed_at, record_id = observation
+        previous_status = item.status
         item.status, item.resolved_at = "done", now
         event = {"at": now.isoformat(), "event": "auto_resolved", "verified": True, "source": source, "evidence": summary,
                  "observed_at": observed_at.isoformat()}
         if record_id:
             event["record_id"] = str(record_id)
         item.history = [*(item.history or []), event][-50:]
+        record_activity(db, item, "auto_resolved", "system", at=now, details={
+            "from": previous_status, "to": "done", "verified": True, "source": source, "evidence": summary,
+            "observed_at": observed_at.isoformat(), "record_id": str(record_id) if record_id else None,
+        })
         complete_actions_for_item(db, item, now)
         resolved += 1
     return resolved

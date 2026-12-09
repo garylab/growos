@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, ErrorBox, InfoHint, Loading } from "@/components/ui/misc";
 import { RevenueSummary, type Revenue } from "@/components/RevenueModel";
+import { ScoreChange } from "@/components/ScoreChange";
 import { cn, fmtPct } from "@/lib/utils";
 import { fmtDay } from "@/lib/time";
 import { Minus, TrendingDown, TrendingUp } from "lucide-react";
@@ -84,7 +85,7 @@ export function ScorecardSection({ pid }: { pid: string }) {
       </Card>
 
       <div className="grid md:grid-cols-3 gap-4 mb-4">
-        {data.indices.map((i) => <IndexHeadline key={i.key} index={i} history={data.history} revenue={i.key === "monetization" ? data.revenue : undefined} />)}
+        {data.indices.map((i) => <IndexHeadline key={i.key} pid={pid} index={i} history={data.history} revenue={i.key === "monetization" ? data.revenue : undefined} />)}
       </div>
 
       {hasHistory && (
@@ -145,7 +146,7 @@ function Spark({ series, keyName, color }: { series: any[]; keyName: string; col
 
 const LEVER_COLOR: Record<string, string> = { brand_influence: "#2563eb", brand_competitiveness: "#d97706", monetization: "#059669" };
 
-function IndexHeadline({ index: i, history, revenue }: { index: Index; history: any[]; revenue?: Revenue }) {
+function IndexHeadline({ pid, index: i, history, revenue }: { pid: string; index: Index; history: Scorecard["history"]; revenue?: Revenue }) {
   return (
     <Card>
       <CardContent className="pt-5">
@@ -166,6 +167,7 @@ function IndexHeadline({ index: i, history, revenue }: { index: Index; history: 
           </div>
           <Spark series={history} keyName={i.key} color={LEVER_COLOR[i.key] ?? "#64748b"} />
         </div>
+        <ScoreChange brandId={pid} indexKey={i.key} indexLabel={i.label} days={history.map(point => point.date)} />
       </CardContent>
     </Card>
   );

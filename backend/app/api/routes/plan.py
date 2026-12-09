@@ -2,26 +2,28 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, StringConstraints, field_validator
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_editable_brand, Principal, get_principal, get_brand
 from app.core.db import get_db
 from app.intelligence.developer_brief import build_brief, is_developer_item
 from app.intelligence.playbook import complete_actions_for_item, mark_complete, plan_summary, undo_complete
-from app.intelligence.scorecard import INDEX_LEVERS
+from app.intelligence.scorecard import INDEX_LABELS, INDEX_LEVERS
 from app.models.growth import plan_status_to_action
-from app.models import ActionRecord, PlanItem, Brand, BrandMember, Schedule, User
+from app.models import ActionRecord, PlanActivity, PlanItem, Brand, BrandMember, Schedule, User
 from app.models.plan import PLAN_SECTIONS, PLAN_STATUSES
 from app.queue import get_queue
 from app.schemas.common import JobOut
 from app.services.manual_tasks import add_manual_task
+from app.services.archived_outcomes import archive_plan_outcomes
+from app.services.plan_activity import record_activity, record_status_change
 from app.services.plan_tracking import (auto_measurable, implementation_date, linked_actions_for_item, plan_targets,
                                         sync_reopened_action_status)
 from app.services.plan_verification import verification_source
@@ -57,6 +59,8 @@ TaskTarget = Annotated[str, StringConstraints(strip_whitespace=True, min_length=
 
 class ManualTaskIn(BaseModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    category: Literal["general", "website", "content", "conversion", "brand", "competitors", "ai_visibility",
+                      "business", "backlinks", "community"] = "general"
     description: str | None = None
     target_urls: list[TaskTarget] = Field(default_factory=list, max_length=50)
     target_keywords: list[TaskTarget] = Field(default_factory=list, max_length=50)
@@ -76,17 +80,8 @@ class ManualTaskIn(BaseModel):
         return list(dict.fromkeys(values))
 
 
-# The scorecard indexes each plan category feeds. Reverse of scorecard.INDEX_LEVERS, so a plan item can
-# say which parts of the brand it moves. Labels mirror the Index(...) titles in scorecard.py.
-_INDEX_LABELS = {
-    "brand_influence": "Brand Influence",
-    "brand_competitiveness": "Brand Competitiveness",
-    "monetization": "Monetization Readiness",
-}
-
-
 def _affects(category: str) -> list[dict]:
-    return [{"key": key, "label": _INDEX_LABELS.get(key, key)}
+    return [{"key": key, "label": INDEX_LABELS[key]}
             for key, cats in INDEX_LEVERS.items() if category in cats]
 
 
@@ -173,6 +168,30 @@ def create_manual_task(body: ManualTaskIn, brand: Brand = Depends(get_editable_b
     return _out(item)
 
 
+@router.get("/activity")
+def activity(brand: Brand = Depends(get_brand), db: Session = Depends(get_db), *,
+             item_id: uuid.UUID | None = None, cursor: uuid.UUID | None = None,
+             limit: int = Query(50, ge=1, le=100)):
+    scope = [PlanActivity.brand_id == brand.id]
+    if item_id is not None:
+        scope.append(PlanActivity.plan_item_id == item_id)
+    if cursor is not None:
+        anchor = db.scalar(select(PlanActivity.occurred_at).where(*scope, PlanActivity.id == cursor))
+        if anchor is None:
+            raise HTTPException(400, "Unknown activity cursor")
+        scope.append(tuple_(PlanActivity.occurred_at, PlanActivity.id) < tuple_(anchor, cursor))
+    task_exists = select(PlanItem.id).where(PlanItem.id == PlanActivity.plan_item_id,
+                                           PlanItem.brand_id == PlanActivity.brand_id).exists()
+    stmt = select(PlanActivity, task_exists).where(*scope).order_by(
+        PlanActivity.occurred_at.desc(), PlanActivity.id.desc()).limit(limit + 1)
+    rows = db.execute(stmt).all()
+    events = [{"id": e.id, "plan_item_id": e.plan_item_id, "plan_item_key": e.plan_item_key,
+               "seq": e.seq, "title": e.title, "category": e.category, "source": e.source,
+               "occurred_at": e.occurred_at, "event": e.event, "actor": e.actor, "details": e.details,
+               "task_exists": present} for e, present in rows[:limit]]
+    return {"events": events, "next_cursor": events[-1]["id"] if len(rows) > limit else None}
+
+
 def _locked_item(db: Session, brand_id: uuid.UUID, item_id: uuid.UUID) -> PlanItem:
     item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.id == item_id).with_for_update())
     if item is None:
@@ -181,10 +200,13 @@ def _locked_item(db: Session, brand_id: uuid.UUID, item_id: uuid.UUID) -> PlanIt
 
 
 @router.delete("/items/{item_id}", status_code=204)
-def delete_manual_task(item_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def delete_manual_task(item_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+                       principal: Principal = Depends(get_principal)):
     item = _locked_item(db, brand.id, item_id)
     if item.section != "manual":
         raise HTTPException(400, "Only manually added tasks can be deleted")
+    record_activity(db, item, "deleted", principal.label, details={"status": item.status, "note": item.note})
+    archive_plan_outcomes(db, item)
     db.execute(delete(ActionRecord).where(ActionRecord.plan_item_id == item.id, ActionRecord.brand_id == brand.id))
     db.delete(item)
     db.commit()
@@ -192,14 +214,17 @@ def delete_manual_task(item_id: uuid.UUID, brand: Brand = Depends(get_editable_b
 
 @router.put("/items/{item_id}/manual-result")
 def save_manual_result(item_id: uuid.UUID, body: ManualResultIn, brand: Brand = Depends(get_editable_brand),
-                       db: Session = Depends(get_db)):
+                       db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
     item = _locked_item(db, brand.id, item_id)
     if item.cadence != "once" or item.status != "done":
         raise HTTPException(409, "Complete this one-time task before recording its result")
     result = _updated_item(db, item)
     if result["result_mode"] != "manual":
         raise HTTPException(409, "This task uses automatic results")
-    item.note = body.note
+    if item.note != body.note:
+        record_activity(db, item, "result_updated", principal.label,
+                        details={"previous_note": item.note, "note": body.note})
+        item.note = body.note
     db.commit()
     return _out(item)
 
@@ -251,8 +276,9 @@ def track_result(item_id: uuid.UUID, body: TrackIn, brand: Brand = Depends(get_e
                           owner=(principal.user.email if principal.user else None),
                           target_urls=urls, target_keywords=keywords, target_prompt_ids=prompts, notes=body.note)
     db.add(action)
-    i.history = [*(i.history or []), {"at": datetime.now(UTC).isoformat(), "event": "tracking_started",
+    i.history = [*(i.history or []), {"at": now.isoformat(), "event": "tracking_started",
                                       "actor": principal.label}][-50:]
+    record_activity(db, i, "tracking_started", principal.label, at=now, details={"note": body.note})
     db.commit()
     db.refresh(action)
     return {"id": str(action.id), "title": action.title, "status": action.status, "already_tracked": False,
@@ -264,23 +290,31 @@ def assign(item_id: uuid.UUID, body: AssignIn, brand: Brand = Depends(get_editab
            principal: Principal = Depends(get_principal)):
     """Give a checklist item an owner. Admins and brand owners can assign anyone; others can only claim it."""
     from app.api.deps import member_role
-    i = db.get(PlanItem, item_id)
-    if i is None or i.brand_id != brand.id:
-        raise HTTPException(404, "Plan item not found")
+    i = _locked_item(db, brand.id, item_id)
+    people = _people(db, brand.id)
     role = member_role(db, brand.id, principal.id) if principal.id else None
     can_assign_others = principal.is_admin or role == "owner"
     if body.user_id is not None:
         if not can_assign_others and body.user_id != principal.id:
             raise HTTPException(403, "You can only assign items to yourself")
-        if body.user_id not in _people(db, brand.id):
+        if body.user_id not in people:
             raise HTTPException(400, "That user is not a member of this brand")
     elif not can_assign_others and i.assignee_id not in (None, principal.id):
         raise HTTPException(403, "Only the assignee, an owner or an administrator can unassign this item")
+    due_date = body.due_date
+    if due_date is not None and due_date.tzinfo is None:
+        due_date = due_date.replace(tzinfo=UTC)
+    if i.assignee_id != body.user_id or i.due_date != due_date:
+        record_activity(db, i, "assigned", principal.label, details={
+            "from": people.get(i.assignee_id, {}).get("email"), "to": people.get(body.user_id, {}).get("email"),
+            "previous_due_date": i.due_date.isoformat() if i.due_date else None,
+            "due_date": due_date.isoformat() if due_date else None,
+        })
     i.assignee_id = body.user_id
-    i.due_date = body.due_date
+    i.due_date = due_date
     db.commit()
     db.refresh(i)
-    return _updated_item(db, i, _people(db, brand.id))
+    return _updated_item(db, i, people)
 
 
 @router.post("/generate", response_model=JobOut, status_code=202)
@@ -292,46 +326,60 @@ def generate(brand: Brand = Depends(get_editable_brand), db: Session = Depends(g
 
 
 @router.post("/items/{item_id}/status")
-def set_status(item_id: uuid.UUID, body: StatusIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def set_status(item_id: uuid.UUID, body: StatusIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+               principal: Principal = Depends(get_principal)):
     i = _locked_item(db, brand.id, item_id)
     if body.status not in PLAN_STATUSES:
         raise HTTPException(400, f"status must be one of {PLAN_STATUSES}")
-    was_done = i.status == "done"
+    previous_status, previous_note = i.status, i.note
     i.status = body.status
     if body.note is not None:
         i.note = body.note
     if body.status == "done" and i.cadence == "once":
-        if not was_done:
+        if previous_status != "done":
             i.last_done_at = datetime.now(UTC)
         complete_actions_for_item(db, i)
     elif i.cadence == "once":
         i.last_done_at, i.resolved_at = None, None
         sync_reopened_action_status(db, i)
+    record_status_change(db, i, previous_status, principal.label, note=body.note)
+    if previous_status == i.status and previous_note != i.note:
+        record_activity(db, i, "result_updated", principal.label, details={"previous_note": previous_note, "note": i.note})
     db.commit()
     db.refresh(i)
     return _updated_item(db, i)
 
 
 @router.post("/items/{item_id}/uncomplete")
-def uncomplete(item_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def uncomplete(item_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+               principal: Principal = Depends(get_principal)):
     """Undo the last completion: drops the newest log entry and puts the item back on the list."""
     i = _locked_item(db, brand.id, item_id)
+    undone_at = implementation_date(i) or i.resolved_at
+    previous_status = i.status
     if not undo_complete(i):
         raise HTTPException(400, "Nothing to undo on this item")
     if i.cadence == "once":
         i.resolved_at = None
         sync_reopened_action_status(db, i)
+    record_activity(db, i, "completion_undone", principal.label, details={
+        "from": previous_status, "to": i.status, "undone_at": undone_at.isoformat() if undone_at else None,
+    })
     db.commit()
     db.refresh(i)
     return _updated_item(db, i)
 
 
 @router.post("/items/{item_id}/complete")
-def complete(item_id: uuid.UUID, body: CompleteIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def complete(item_id: uuid.UUID, body: CompleteIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+             principal: Principal = Depends(get_principal)):
     """Log one completion of a routine (or mark a one-time item done)."""
     i = _locked_item(db, brand.id, item_id)
     if i.status != "done" or i.cadence != "once":
+        previous_status = i.status
         mark_complete(i, body.note)
+        record_activity(db, i, "completed", principal.label, at=i.last_done_at,
+                        details={"from": previous_status, "to": i.status, "note": body.note})
         if i.cadence == "once" and body.note is not None:
             i.note = body.note
     if i.status == "done":

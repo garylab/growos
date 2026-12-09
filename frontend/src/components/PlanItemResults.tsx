@@ -26,7 +26,7 @@ interface LinkedAction {
   notes?: string | null;
 }
 
-type Measurement = Outcome & { details?: { target_urls?: string[]; target_keywords?: string[]; target_prompt_ids?: string[]; matched_keywords?: string[]; trigger?: string } };
+export type Measurement = Outcome & { details?: { target_urls?: string[]; target_keywords?: string[]; target_prompt_ids?: string[]; matched_keywords?: string[]; trigger?: string } };
 
 function useLinkedPlanActions(pid: string) {
   return useQuery({
@@ -48,16 +48,16 @@ function isMeasuring(item: PlanItem, action?: LinkedAction) {
     (action.target_urls?.length || action.target_keywords?.length || action.target_prompt_ids?.length || item.key.startsWith("legacy-action:")));
 }
 
-const metricNames: Record<string, string> = {
+export const metricNames: Record<string, string> = {
   gsc_clicks: "Search clicks", gsc_impressions: "Search impressions", gsc_ctr: "Search click-through rate",
   gsc_position: "Average search position", ga_sessions: "Sessions", ga_conversions: "Conversions",
   ga_conversion_rate: "Conversion rate", ga_revenue: "Revenue", ai_brand_mention_rate: "AI brand mention rate",
 };
-const sourceNames: Record<string, string> = { google_search_console: "Search Console", analytics: "Website analytics", ai_visibility: "AI visibility" };
+export const sourceNames: Record<string, string> = { google_search_console: "Search Console", analytics: "Website analytics", ai_visibility: "AI visibility" };
 const triggerNames: Record<string, string> = { schedule: "Scheduled check", user: "On-demand check", system: "System check" };
 const rates = new Set(["gsc_ctr", "ga_conversion_rate", "ai_brand_mention_rate"]);
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
-const formatValue = (key: string, v: number | null) => v == null ? "—" : rates.has(key) ? fmtPct(v, 2) : number.format(v);
+export const formatValue = (key: string, v: number | null) => v == null ? "—" : rates.has(key) ? fmtPct(v, 2) : number.format(v);
 
 function comparable(m: Measurement) {
   return m.baseline_value != null && m.current_value != null &&
@@ -65,7 +65,7 @@ function comparable(m: Measurement) {
       Date.parse(m.comparison_period.end) - Date.parse(m.comparison_period.start);
 }
 
-function scope(m: Measurement, compact = false) {
+export function measurementScope(m: Pick<Measurement, "source" | "details">, compact = false) {
   if (!m.details) return "Scope unavailable";
   const { target_urls = [], target_keywords = [], target_prompt_ids = [] } = m.details;
   if (m.source === "ai_visibility") return target_prompt_ids.length ? `${target_prompt_ids.length} selected prompt${target_prompt_ids.length === 1 ? "" : "s"}` : "All brand prompts";
@@ -98,7 +98,7 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
     change: m => comparable(m) ? displayAmount(m.metric_key, m.delta) : null,
   });
   const rows = sort.apply(filters.apply([...latest.values()], {
-    metric: m => [metricNames[m.metric_key] ?? m.metric_key, sourceNames[m.source] ?? m.source, scope(m)].join(" "),
+    metric: m => [metricNames[m.metric_key] ?? m.metric_key, sourceNames[m.source] ?? m.source, measurementScope(m)].join(" "),
     before: m => `${formatValue(m.metric_key, m.baseline_value)} ${m.baseline_period.start} ${m.baseline_period.end}`,
     after: m => `${formatValue(m.metric_key, m.current_value)} ${m.comparison_period.start} ${m.comparison_period.end}`,
     change: m => measurementChange(m) ?? "—",
@@ -108,7 +108,7 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
       <div className="mb-1 flex justify-end">
         <CsvExportButton filename="task-results.csv" label="Export task results" rows={rows} columns={[
           { key: "metric", label: "Metric", value: m => m.metric_key }, { key: "source", label: "Source", value: m => m.source },
-          { key: "scope", label: "Scope", value: scope }, { key: "before", label: "Before", value: m => m.baseline_value },
+          { key: "scope", label: "Scope", value: measurementScope }, { key: "before", label: "Before", value: m => m.baseline_value },
           { key: "after", label: "After", value: m => m.current_value }, { key: "change", label: "Change", value: m => comparable(m) ? m.delta : null },
           { key: "baseline", label: "Before period", value: m => `${m.baseline_period.start} to ${m.baseline_period.end}` },
           { key: "comparison", label: "After period", value: m => `${m.comparison_period.start} to ${m.comparison_period.end}` },
@@ -130,8 +130,8 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
             <TD className="min-w-32 text-xs">
               <div className="font-medium">{metricNames[m.metric_key] ?? m.metric_key}</div>
               <div className="text-muted-foreground">{sourceNames[m.source] ?? m.source}</div>
-              <details className="mt-1 text-muted-foreground"><summary className="cursor-pointer">{scope(m, true)}</summary>
-                <div className="max-w-sm break-words">{scope(m)}</div>{triggerNames[m.details?.trigger ?? ""] ?? "Measured"} · <TimeAgo value={m.measured_at} />
+              <details className="mt-1 text-muted-foreground"><summary className="cursor-pointer">{measurementScope(m, true)}</summary>
+                <div className="max-w-sm break-words">{measurementScope(m)}</div>{triggerNames[m.details?.trigger ?? ""] ?? "Measured"} · <TimeAgo value={m.measured_at} />
               </details>
             </TD>
             {([[m.baseline_value, m.baseline_period], [m.current_value, m.comparison_period]] as const).map(([v, period], index) =>
@@ -169,7 +169,10 @@ export function PlanItemResults({ item, pid, canEdit, schedules }: { item: PlanI
   });
   const measure = useMutation({
     mutationFn: () => api.post<Outcome[]>(`/brands/${pid}/actions/${actionId}/measure`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["outcomes", pid, actionId] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ["outcomes", pid, actionId] }),
+      qc.invalidateQueries({ queryKey: ["scorecard", pid] }),
+    ]),
   });
   const pending = links.isLoading || (actionId && outcomes.isLoading);
   const dataError = links.error || outcomes.error;

@@ -9,6 +9,7 @@ import { BrandsPage } from "@/pages/Brands";
 import { Setup } from "@/pages/Setup";
 import { Overview } from "@/pages/Overview";
 import { PlanPage, PlanItemPage } from "@/pages/Plan";
+import { PlanActivityPage } from "@/pages/PlanActivity";
 import { SeoPage } from "@/pages/Seo";
 import { AIVisibilityPage } from "@/pages/AIVisibility";
 import { BrandPage } from "@/pages/Brand";
@@ -93,6 +94,7 @@ function Gate() {
         <Route index element={<Navigate to="overview" replace />} />
         <Route path="overview" element={<Overview />} />
         <Route path="plan" element={<PlanPage />} />
+        <Route path="plan/activity" element={<PlanActivityPage />} />
         <Route path="plan/:itemId" element={<PlanItemPage />} />
         <Route path="scorecard" element={<Navigate to="../overview" replace />} />
         <Route path="seo/:tab?/:view?" element={<SeoPage />} />

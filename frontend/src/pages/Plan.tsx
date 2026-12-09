@@ -8,11 +8,11 @@ import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BrandLink as Link } from "@/components/BrandLink";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, Maximize2, Minus, RefreshCw, Target, Undo2 } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, History, Maximize2, Minus, RefreshCw, Target, Undo2 } from "lucide-react";
 import { api, type ContentDraft, type Job, type Writer } from "@/lib/api";
 import { useBrandId, useBrandPath } from "@/hooks/useBrand";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Select, Textarea } from "@/components/ui/input";
@@ -62,6 +62,7 @@ function refreshPlan(qc: QueryClient, pid: string) {
     qc.invalidateQueries({ queryKey: ["linked-actions", pid] }),
     qc.invalidateQueries({ queryKey: ["outcomes", pid] }),
     qc.invalidateQueries({ queryKey: ["overview", pid] }),
+    qc.invalidateQueries({ queryKey: ["scorecard", pid] }),
   ]);
 }
 
@@ -299,12 +300,17 @@ export function PlanPage() {
       <PageHeader
         title="Your growth plan"
         info="Work through recommended tasks or add your own. Open a task to see its evidence, completion and measured results."
-        actions={canEdit && <>
-          <AddPlanTask key={pid} pid={pid} onCreated={openItem} />
-          <Button type="button" size="sm" variant="outline" onClick={() => generate.mutate()} disabled={generate.isPending}
-            data-tooltip="Rebuild the plan from your latest data">
-            <RefreshCw aria-hidden="true" className={cn("h-4 w-4", generate.isPending && "animate-spin")} /> Refresh plan
-          </Button>
+        actions={<>
+          <Link to="/plan/activity" className={buttonVariants({ size: "sm", variant: "outline" })}>
+            <History aria-hidden="true" className="h-4 w-4" /> Activity
+          </Link>
+          {canEdit && <>
+            <AddPlanTask key={pid} pid={pid} onCreated={openItem} />
+            <Button type="button" size="sm" variant="outline" onClick={() => generate.mutate()} disabled={generate.isPending}
+              data-tooltip="Rebuild the plan from your latest data">
+              <RefreshCw aria-hidden="true" className={cn("h-4 w-4", generate.isPending && "animate-spin")} /> Refresh plan
+            </Button>
+          </>}
         </>}
       />
       <ErrorBox error={generate.error} />
@@ -457,7 +463,7 @@ function ItemDetail({ item, pid, members, schedules, onDeleted, drawer = false }
             {item.section === "routine" && item.completions?.length > 0 && (
               <span>{item.completions.length} {item.completions.length === 1 ? "completion" : "completions"}</span>
             )}
-            {item.affects?.length > 0 && <span className="flex items-center gap-1"><Target className="h-3 w-3" /> Improves {item.affects.map((a) => a.label).join(", ")}</span>}
+            {item.affects?.length > 0 && <span className="flex items-center gap-1"><Target className="h-3 w-3" /> Related indices · {item.affects.map((a) => a.label).join(", ")}</span>}
           </div>
         </div>
         {hasImpactEstimate(item) && <div className="shrink-0 text-right">
@@ -466,6 +472,9 @@ function ItemDetail({ item, pid, members, schedules, onDeleted, drawer = false }
         </div>}
       </div>
       <ItemWorking item={item} pid={pid} members={members} schedules={schedules} onDeleted={onDeleted} />
+      <Link to={`/plan/activity?item=${item.id}`} className="mt-4 inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
+        <History aria-hidden="true" className="h-3.5 w-3.5" /> Task activity
+      </Link>
     </div>
   );
 }

@@ -112,6 +112,8 @@ in front of the hostname. Set `PUBLIC_BASE_URL` to the public hostname so the Go
 5. **Competitors** → add competitors (names, aliases, website, pricing URLs to watch) → *Check watched pages now*.
 6. **Brand Intelligence** → *Collect mentions now*.
 7. **Growth Plan** → open a task to see its result mode. The scheduler verifies supported fixes from collected evidence. Tasks with target pages or keywords can also show before-and-after metrics once their completion date is known. For manual tasks, mark the work done and record a result note. Use **Only mine** to see tasks assigned to you, or filter by category before exporting tasks as CSV.
+
+   Open **Activity** to see when work was recorded, corrected, or undone, including work on deleted tasks. Under **Overview → Scorecard**, choose **Explain changes** on an index to compare a saved date with the previous snapshot. Component changes explain how the score moved. Related tasks and measurements on their targets can suggest which work helped, including when several tasks overlapped. Component comparisons begin once two snapshots contain component data.
 8. **Overview** → open *Landing page analytics* to review or import website analytics.
 9. **Settings** → add recurring schedules (Search Console daily, crawl weekly, AI visibility weekly, mentions daily).
 

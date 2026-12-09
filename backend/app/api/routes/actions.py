@@ -10,13 +10,15 @@ from sqlalchemy import desc, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_editable_domain, get_editable_brand, get_domain, get_brand
+from app.api.deps import Principal, get_editable_domain, get_editable_brand, get_brand, get_domain, get_principal
 from app.core.db import get_db
 from app.models import ActionRecord, AnalyticsEvent, Domain, OutcomeMeasurement, PlanItem, Brand
 from app.models.growth import ACTION_STATUSES, PLAN_TO_ACTION_STATUS
 from app.schemas.growth import ActionIn, ActionOut, ActionUpdate, OutcomeOut
 from app.services.manual_tasks import add_manual_task
+from app.services.archived_outcomes import archive_plan_outcomes
 from app.services.outcomes import measure_action
+from app.services.plan_activity import record_activity, record_status_change
 from app.services.plan_tracking import refresh_action_targets
 
 # Growth Plan uses these records to store the implementation date and the metrics measured for each task.
@@ -88,14 +90,15 @@ def linked_plan_items(brand: Brand = Depends(get_brand), db: Session = Depends(g
 
 
 @router.post("/actions", response_model=ActionOut, status_code=201)
-def create_action(body: ActionIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def create_action(body: ActionIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+                  principal: Principal = Depends(get_principal)):
     if body.status not in ACTION_STATUSES:
         raise HTTPException(400, f"status must be one of {ACTION_STATUSES}")
     a = ActionRecord(id=uuid.uuid4(), brand_id=brand.id, **body.model_dump())
     now = datetime.now(UTC)
     if body.status == "in_progress":
         a.started_at = now
-    elif body.status == "done":
+    elif body.status == "done" and body.plan_item_id is not None:
         a.completed_at = now
     if body.plan_item_id is not None:
         pi = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand.id, PlanItem.id == body.plan_item_id).with_for_update())
@@ -107,11 +110,17 @@ def create_action(body: ActionIn, brand: Brand = Depends(get_editable_brand), db
     else:
         pi = add_manual_task(db, brand.id, title=a.title, description=a.description, target_urls=a.target_urls,
                              target_keywords=a.target_keywords, status=_ACTION_TO_PLAN_STATUS[a.status], note=a.notes,
-                             last_done_at=a.completed_at, actor=a.owner, legacy_action_id=a.id)
+                             actor=principal.label, legacy_action_id=a.id)
         if a.target_prompt_ids:
             pi.suggestions = {"target_prompt_ids": a.target_prompt_ids}
+        if a.status == "done":
+            a.completed_at = pi.last_done_at = datetime.now(UTC)
     a.plan_item_id, a.plan_item_key = pi.id, pi.key
     db.add(a)
+    record_activity(db, pi, "tracking_started", principal.label,
+                    details={"action_id": str(a.id), "note": a.notes, "status": a.status})
+    if body.plan_item_id is None and a.status == "done":
+        record_status_change(db, pi, "todo", principal.label, note=a.notes)
     db.commit()
     db.refresh(a)
     return a
@@ -120,8 +129,11 @@ def create_action(body: ActionIn, brand: Brand = Depends(get_editable_brand), db
 def _action_for_update(db: Session, brand_id: uuid.UUID, action_id: uuid.UUID) -> tuple[ActionRecord, PlanItem | None]:
     # Plan completion and deletion lock the task first. Take locks in the same order for older API clients.
     target = select(ActionRecord).where(ActionRecord.id == action_id, ActionRecord.brand_id == brand_id)
-    item_id = db.scalar(target.with_only_columns(ActionRecord.plan_item_id))
-    item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, PlanItem.id == item_id).with_for_update()) if item_id else None
+    link = db.execute(target.with_only_columns(ActionRecord.plan_item_id, ActionRecord.plan_item_key)).one_or_none()
+    item = None
+    if link:
+        identity = PlanItem.id == link.plan_item_id if link.plan_item_id else PlanItem.key == link.plan_item_key
+        item = db.scalar(select(PlanItem).where(PlanItem.brand_id == brand_id, identity).with_for_update())
     action = db.scalar(target.with_for_update())
     if action is None:
         raise HTTPException(404, "Action not found")
@@ -129,9 +141,11 @@ def _action_for_update(db: Session, brand_id: uuid.UUID, action_id: uuid.UUID) -
 
 
 @router.patch("/actions/{action_id}", response_model=ActionOut)
-def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+                  principal: Principal = Depends(get_principal)):
     a, pi = _action_for_update(db, brand.id, action_id)
     data = body.model_dump(exclude_unset=True)
+    changes = {key: {"from": getattr(a, key), "to": value} for key, value in data.items() if getattr(a, key) != value}
     if "status" in data:
         if data["status"] not in ACTION_STATUSES:
             raise HTTPException(400, f"status must be one of {ACTION_STATUSES}")
@@ -143,6 +157,7 @@ def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depen
         setattr(a, k, v)
     # A manual action from an older client is the same piece of work shown in Growth Plan.
     if pi is not None and pi.section == "manual":
+        previous_status = pi.status
         if "status" in data:
             pi.status = _ACTION_TO_PLAN_STATUS[a.status]
             if a.status != "done":
@@ -160,29 +175,41 @@ def update_action(action_id: uuid.UUID, body: ActionUpdate, brand: Brand = Depen
             pi.suggestions = {**pi.suggestions, "target_prompt_ids": a.target_prompt_ids}
         if "notes" in data:
             pi.note = a.notes
+        record_status_change(db, pi, previous_status, principal.label, note=data.get("notes"))
+        # The status transition is already in the task's timeline.
+        changes.pop("status", None)
+    if pi is not None and changes:
+        record_activity(db, pi, "tracking_updated", principal.label, details={"action_id": str(a.id), "changes": changes})
     db.commit()
     db.refresh(a)
     return a
 
 
 @router.delete("/actions/{action_id}", status_code=204)
-def delete_action(action_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
+def delete_action(action_id: uuid.UUID, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db),
+                  principal: Principal = Depends(get_principal)):
     a, pi = _action_for_update(db, brand.id, action_id)
+    if pi is not None:
+        archive_plan_outcomes(db, pi, action_id=a.id)
+        record_activity(db, pi, "tracking_removed", principal.label, details={"action_id": str(a.id)})
+        if pi.key == f"legacy-action:{a.id}":
+            record_activity(db, pi, "deleted", principal.label, details={"status": pi.status, "note": pi.note})
+            db.delete(pi)
     db.delete(a)
-    if pi is not None and pi.key == f"legacy-action:{a.id}":
-        db.delete(pi)
     db.commit()
 
 
 @router.post("/actions/{action_id}/measure", response_model=list[OutcomeOut])
-def measure(action_id: uuid.UUID, window_days: int = Query(28, ge=7, le=90), brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
-    a = db.scalar(select(ActionRecord).where(ActionRecord.id == action_id, ActionRecord.brand_id == brand.id).with_for_update())
-    if a is None:
-        raise HTTPException(404, "Action not found")
-    pi = _plan_items_for(db, brand.id, [a]).get(a.id)
+def measure(action_id: uuid.UUID, window_days: int = Query(28, ge=7, le=90), brand: Brand = Depends(get_editable_brand),
+            db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    a, pi = _action_for_update(db, brand.id, action_id)
     if pi is not None:
         refresh_action_targets(a, pi)
-    return measure_action(db, a, window_days)
+        record_activity(db, pi, "measurement_requested", principal.label,
+                        details={"action_id": str(a.id), "window_days": window_days})
+    outcomes = measure_action(db, a, window_days)
+    db.commit()  # Keep the request even when there is no comparable data yet.
+    return outcomes
 
 
 @router.get("/actions/{action_id}/outcomes", response_model=list[OutcomeOut])

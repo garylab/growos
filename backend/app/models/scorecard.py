@@ -21,5 +21,7 @@ class ScorecardSnapshot(UUIDPrimaryKeyMixin, Base):
     overall: Mapped[float | None] = mapped_column(Float)
     scores: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)       # {index_key: score|null}
     coverage: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)      # {index_key: 0..1}
+    components: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revenue_run_rate: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, Float, ForeignKey, Index, String, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -61,3 +61,21 @@ class OutcomeMeasurement(UUIDPrimaryKeyMixin, Base):
     delta_pct: Mapped[float | None] = mapped_column(Float)
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PlanOutcomeArchive(Base):
+    """Evidence retained for score comparisons after its tracking record is deleted."""
+    __tablename__ = "plan_outcome_archive"
+    __table_args__ = (Index("ix_plan_outcome_archive_brand_time", "brand_id", "measured_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)  # Original outcome ID
+    brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"))
+    plan_item_id: Mapped[uuid.UUID]  # Historical task identity, including deleted tasks
+    metric_key: Mapped[str] = mapped_column(String(80))
+    source: Mapped[str] = mapped_column(String(60))
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    baseline_period: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    comparison_period: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    baseline_value: Mapped[float | None] = mapped_column(Float)
+    current_value: Mapped[float | None] = mapped_column(Float)
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB)

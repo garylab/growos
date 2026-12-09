@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.core.db import get_engine, session_scope
 from app.intelligence import playbook
 from app.models import (ActionRecord, AIAnswerObservation, AnalyticsEvent, Base, Brand, Competitor, CrawlRun, Domain,
-                        OutcomeMeasurement, PageSnapshot, PerformanceObservation, PlanItem, PromptDefinition, SearchObservation)
+                        OutcomeMeasurement, PageSnapshot, PerformanceObservation, PlanActivity, PlanItem, PromptDefinition, SearchObservation)
 from app.services.outcomes import _page_variants, _periods, measure_action
 from app.services.plan_tracking import auto_measurable, complete_actions_for_item, plan_targets, refresh_action_targets, sync_reopened_action_status
 from app.tasks.outcomes import measure_outcomes
@@ -184,6 +184,10 @@ def test_daily_verification_requires_positive_target_coverage_and_preserves_manu
         assert old_false.resolved_at == seen and db.scalar(select(ActionRecord).where(ActionRecord.plan_item_id == old_false.id)) is None
         assert speed.history[-1]["source"] == "Lighthouse" and outside.status == "todo"
         assert measure_outcomes(ctx)["tasks_verified"] == 0
+        verified = db.scalars(select(PlanActivity).where(PlanActivity.plan_item_id == titles.id,
+                                                        PlanActivity.event == "auto_resolved")).one()
+        assert verified.actor == "system" and verified.details["observed_at"] == observed.isoformat()
+        assert verified.details["record_id"] == str(run.id) and verified.details["target_urls"] == urls
 
 
 @pytest.mark.skipif(os.environ.get("RUN_DB_TESTS") != "1", reason="requires test PostgreSQL")
