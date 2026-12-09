@@ -50,9 +50,9 @@ export function Setup() {
         <CardContent>
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
             <Field label="Brand name"><Input required value={form.brand_name} onChange={set("brand_name")} placeholder="Acme Inc" /></Field>
+            <Field label="Website URL"><Input value={form.website} onChange={set("website")} placeholder="https://www.example.com" /></Field>
             <Field label="Brand logo (optional)" help="Leave empty to use the website’s favicon."><LogoFileInput value={logo} onChange={setLogo} disabled={create.isPending} /></Field>
             <Field label="Brand aliases (comma separated)" help="Other spellings or product names used to detect mentions."><Input value={form.brand_aliases} onChange={set("brand_aliases")} placeholder="acme.com, Acme Cloud" /></Field>
-            <Field label="Website URL"><Input value={form.website} onChange={set("website")} placeholder="https://www.example.com" /></Field>
             <Field label="What does the business do? (used by the AI analyst)"><Textarea value={form.description} onChange={set("description")} /></Field>
             <div className="grid grid-cols-2 gap-3">
               <LocaleSelect kind="country" value={form.default_country} onChange={value => setForm({ ...form, default_country: value })} />

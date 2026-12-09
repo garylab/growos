@@ -20,6 +20,7 @@ class BrandIn(BaseModel):
 
 
 class BrandUpdate(BaseModel):
+    website_url: str | None = Field(default=None, min_length=4, max_length=500)
     name: str | None = None
     brand_name: str | None = None
     brand_aliases: list[str] | None = None

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, LargeBinary, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -43,7 +43,10 @@ class Brand(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class Domain(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A website tracked within a brand. role=primary is the customer's site; competitor sites belong to a Competitor."""
     __tablename__ = "domains"
-    __table_args__ = (UniqueConstraint("brand_id", "hostname", name="uq_domain_brand_hostname"),)
+    __table_args__ = (
+        UniqueConstraint("brand_id", "hostname", name="uq_domain_brand_hostname"),
+        Index("uq_domains_primary_brand", "brand_id", unique=True, postgresql_where=text("role = 'primary'")),
+    )
 
     brand_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True)
     hostname: Mapped[str] = mapped_column(String(255), nullable=False)

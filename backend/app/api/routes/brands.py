@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_admin_brand, get_editable_domain, Principal, get_domain, get_editable_brand, get_principal, get_brand, visible_brands
@@ -103,7 +104,14 @@ def update_brand(body: BrandUpdate, brand: Brand = Depends(get_admin_brand), db:
                 raise HTTPException(400, "Manage provider settings under account Integrations.")
             if existing is not None:
                 body.settings[key] = existing
-    for k, v in body.model_dump(exclude_unset=True).items():
+    if body.website_url is not None:
+        domain = db.scalar(select(Domain).where(Domain.brand_id == brand.id, Domain.role == "primary").with_for_update())
+        if domain is None:
+            _add_domain(DomainIn(url=body.website_url), brand, db)
+        else:
+            domain.hostname, domain.base_url = _website_address(body.website_url)
+            _flush_domain(db)
+    for k, v in body.model_dump(exclude_unset=True, exclude={"website_url"}).items():
         setattr(brand, k, v)
     db.commit()
     db.refresh(brand)
@@ -124,7 +132,14 @@ def list_domains(brand: Brand = Depends(get_brand), db: Session = Depends(get_db
 
 @router.post("/{brand_id}/domains", response_model=DomainOut, status_code=201)
 def add_domain(body: DomainIn, brand: Brand = Depends(get_editable_brand), db: Session = Depends(get_db)):
-    url = body.url.strip()
+    d = _add_domain(body, brand, db)
+    db.commit()
+    db.refresh(d)
+    return d
+
+
+def _website_address(url: str) -> tuple[str, str]:
+    url = url.strip()
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
     try:
@@ -134,6 +149,26 @@ def add_domain(body: DomainIn, brand: Brand = Depends(get_editable_brand), db: S
     parts = urlsplit(url)
     hostname = parts.hostname or ""
     base_url = f"{parts.scheme}://{parts.netloc}{parts.path if parts.path and parts.path != '/' else ''}".rstrip("/") + "/"
+    if len(base_url) > 500 or len(hostname) > 255:
+        raise HTTPException(400, "Website URL is too long")
+    return hostname, base_url
+
+
+def _flush_domain(db: Session) -> None:
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        constraint = exc.orig.diag.constraint_name
+        if constraint == "uq_domains_primary_brand":
+            raise HTTPException(409, "This brand already has a website") from exc
+        if constraint == "uq_domain_brand_hostname":
+            raise HTTPException(409, "Domain already exists for this brand") from exc
+        raise
+
+
+def _add_domain(body: DomainIn, brand: Brand, db: Session) -> Domain:
+    hostname, base_url = _website_address(body.url)
     if db.scalar(select(Domain).where(Domain.brand_id == brand.id, Domain.hostname == hostname)):
         raise HTTPException(409, "Domain already exists for this brand")
     for wu in body.watch_urls:
@@ -152,7 +187,7 @@ def add_domain(body: DomainIn, brand: Brand = Depends(get_editable_brand), db: S
             db.execute(update(Brand).where(Brand.id == brand.id, Brand.logo_version.is_(None))
                        .values(logo_data=icon, logo_version=uuid.uuid4().hex))
     db.add(d)
-    db.flush()
+    _flush_domain(db)
     if d.role == "primary":
         # First value without any external setup: crawl the site now, and schedule its recurring jobs.
         # One run_id for the three setup jobs so the Jobs page shows them as a single pipeline.
@@ -168,8 +203,6 @@ def add_domain(body: DomainIn, brand: Brand = Depends(get_editable_brand), db: S
         get_queue().enqueue(db, task_type="suggest_competitors", params={},
                             idempotency_key=f"suggest_competitors:{brand.id}:{d.id}", **setup)
         seed_default_schedules(db, brand.id)
-    db.commit()
-    db.refresh(d)
     return d
 
 

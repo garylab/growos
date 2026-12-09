@@ -1,14 +1,12 @@
-import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
-import { BatchActions } from "@/components/ui/batch-actions";
 import { LocaleSelect } from "@/components/LocaleSelect";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type Domain, type Brand } from "@/lib/api";
+import { api, type Brand } from "@/lib/api";
 import { useDomains, useBrand, useBrandId } from "@/hooks/useBrand";
-import { ErrorBox, InfoHint, Loading, PageHeader } from "@/components/ui/misc";
+import { ErrorBox, Loading, PageHeader } from "@/components/ui/misc";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, Input, Label, Textarea } from "@/components/ui/input";
+import { Field, Input, Textarea } from "@/components/ui/input";
 import { RevenueModelCard } from "@/components/RevenueModel";
 import { BrandLogoEditor } from "@/components/BrandLogo";
 
@@ -16,16 +14,14 @@ export function SettingsPage() {
   const pid = useBrandId();
   const qc = useQueryClient();
   const { data: brand, isLoading } = useBrand();
-  const { data: domains } = useDomains();
-  const [form, setForm] = useState<Partial<Brand> & { aliases?: string } | null>(null);
-  const f = form ?? { ...brand, aliases: brand?.brand_aliases.join(", ") };
-  const save = useMutation({ mutationFn: () => api.patch<Brand>(`/brands/${pid}`, { name: f.brand_name, brand_name: f.brand_name, description: f.description, default_country: f.default_country, default_language: f.default_language, brand_aliases: (f.aliases ?? "").split(",").map((s) => s.trim()).filter(Boolean) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["brand", pid] }); qc.invalidateQueries({ queryKey: ["brands"] }); } });
-  const [url, setUrl] = useState("");
-  const addDomain = useMutation({ mutationFn: () => api.post<Domain>(`/brands/${pid}/domains`, { url, role: "primary" }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["domains", pid] }); setUrl(""); } });
-  const delDomain = useMutation({ mutationFn: (id: string) => api.delete(`/brands/${pid}/domains/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ["domains", pid] }) });
+  const { data: domains, error: domainsError } = useDomains();
+  const primary = domains?.find(d => d.role === "primary");
+  const [form, setForm] = useState<Partial<Brand> & { aliases?: string; website?: string } | null>(null);
+  const f = form ?? { ...brand, website: primary?.base_url ?? "", aliases: brand?.brand_aliases.join(", ") };
+  const save = useMutation({ mutationFn: () => api.patch<Brand>(`/brands/${pid}`, { website_url: f.website && f.website !== primary?.base_url ? f.website : undefined, name: f.brand_name, brand_name: f.brand_name, description: f.description, default_country: f.default_country, default_language: f.default_language, brand_aliases: (f.aliases ?? "").split(",").map((s) => s.trim()).filter(Boolean) }), onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["domains", pid] }); setForm(null); qc.invalidateQueries({ queryKey: ["brand", pid] }); qc.invalidateQueries({ queryKey: ["brands"] }); } });
   const delBrand = useMutation({ mutationFn: () => api.delete(`/brands/${pid}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["brands"] }); window.location.href = "/"; } });
-  const primaryDomains = (domains ?? []).filter((domain) => domain.role === "primary");
-  if (isLoading || !brand) return <Loading />;
+  if (domainsError) return <ErrorBox error={domainsError} />;
+  if (isLoading || !brand || !domains) return <Loading />;
   return (
     <div>
       <PageHeader title="Settings" />
@@ -34,30 +30,12 @@ export function SettingsPage() {
           <Field label="Brand logo"><BrandLogoEditor brand={brand} /></Field>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
             <Field label="Brand name"><Input required value={f.brand_name ?? ""} onChange={(e) => setForm({ ...f, brand_name: e.target.value })} /></Field>
+            <Field label="Website URL"><Input type="url" required={!!primary} placeholder="https://example.com" value={f.website ?? ""} onChange={e => setForm({ ...f, website: e.target.value })} /></Field>
             <Field label="Brand aliases (comma separated)"><Input value={f.aliases ?? ""} onChange={(e) => setForm({ ...f, aliases: e.target.value })} /></Field>
             <Field label="Description (used by the AI analyst)"><Textarea rows={3} value={f.description ?? ""} onChange={(e) => setForm({ ...f, description: e.target.value })} /></Field>
             <div className="grid grid-cols-2 gap-3"><LocaleSelect kind="country" value={f.default_country} onChange={value => setForm({ ...f, default_country: value })} /><LocaleSelect kind="language" value={f.default_language} onChange={value => setForm({ ...f, default_language: value })} /></div>
             <ErrorBox error={save.error} /><Button type="submit" disabled={save.isPending}>Save</Button>
           </form>
-          <div className="border-t pt-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5"><Label>Website URLs</Label><InfoHint label="Website URLs explanation" hover>Add every website owned by this brand. Competitor websites are managed under Competitors.</InfoHint></div>
-              <RowSelection rows={primaryDomains} rowKey={r => r.id}><div className="space-y-2">
-                <><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <BatchActions rows={primaryDomains} actions={[{ label: "Remove", confirm: true, run: row => delDomain.mutateAsync(row.id) }]} /></>
-                {primaryDomains.map((domain) => (
-                  <div key={domain.id} className="flex items-center gap-2"><SelectRow row={domain} label={domain.hostname} />
-                    <Input value={domain.base_url} readOnly />
-                    <Button type="button" size="sm" variant="ghost" onClick={() => delDomain.mutate(domain.id)}>Remove</Button>
-                  </div>
-                ))}
-                <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); addDomain.mutate(); }}>
-                  <Input type="url" required placeholder="https://www.example.com" value={url} onChange={(event) => setUrl(event.target.value)} />
-                  <Button type="submit" disabled={addDomain.isPending}>Add</Button>
-                </form>
-              </div></RowSelection>
-            </div>
-            <ErrorBox error={addDomain.error || delDomain.error} />
-          </div>
         </CardContent></Card>
         <RevenueModelCard pid={pid} />
         <UsageBudgetCard pid={pid} settings={brand.settings as Record<string, any>} />
