@@ -54,7 +54,7 @@ export const api = {
 };
 
 // ---- Types (subset of the API)
-export interface Brand { id: string; name: string; slug: string; brand_name: string; logo_version: string | null; brand_aliases: string[]; description: string | null; default_language: string; default_country: string; settings: Record<string, unknown>; created_at: string }
+export interface Brand { website_url?: string | null; id: string; name: string; slug: string; brand_name: string; logo_version: string | null; brand_aliases: string[]; description: string | null; default_language: string; default_country: string; settings: Record<string, unknown>; created_at: string }
 export interface Domain { id: string; brand_id: string; hostname: string; base_url: string; role: "primary" | "competitor"; competitor_id: string | null; gsc_property: string | null; ga4_property: string | null; bing_site_url: string | null; is_active: boolean; watch_urls: string[] }
 export interface Competitor { id: string; name: string; aliases: string[]; notes: string | null; source: string }
 export interface Keyword { id: string; text: string; language: string; country: string; importance: number; tags: string[]; is_target: boolean; source: string }

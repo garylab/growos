@@ -18,7 +18,7 @@ from app.services.competitors import attach_website
 from app.services.onboarding import seed_default_schedules
 from app.services.brand_logos import InvalidLogo, MAX_LOGO_BYTES, fetch_favicon, normalize_logo
 from app.schemas.brand import (CompetitorIn, CompetitorOut, CompetitorUpdate, DomainIn, DomainOut, DomainUpdate, KeywordIn, KeywordOut, KeywordUpdate,
-                                 BrandIn, BrandOut, BrandUpdate)
+                                 BrandIn, BrandListItem, BrandOut, BrandUpdate)
 from app.services.providers import ANALYST_KEY, OVERRIDES_KEY
 
 router = APIRouter(prefix="/brands", tags=["brands"])
@@ -28,10 +28,17 @@ def slugify(v: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", v.lower()).strip("-")[:100] or "brand"
 
 
-@router.get("", response_model=list[BrandOut])
+@router.get("", response_model=list[BrandListItem])
 def list_brands(db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
     """Admins see every brand; members see only the ones they belong to."""
-    return visible_brands(db, principal)
+    brands = visible_brands(db, principal)
+    if not brands:
+        return []
+    websites = dict(db.execute(select(Domain.brand_id, Domain.base_url).where(
+        Domain.role == "primary", Domain.brand_id.in_([brand.id for brand in brands])
+    )).all())
+    return [BrandListItem.model_validate(brand).model_copy(update={"website_url": websites.get(brand.id)})
+            for brand in brands]
 
 
 @router.post("", response_model=BrandOut, status_code=201)

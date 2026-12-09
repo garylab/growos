@@ -45,6 +45,10 @@ class BrandOut(ORMModel):
     updated_at: datetime
 
 
+class BrandListItem(BrandOut):
+    website_url: str | None = None
+
+
 class DomainIn(BaseModel):
     model_config = {"extra": "forbid"}
     use_favicon: bool = False

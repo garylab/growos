@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZfoAAAAASUVORK5CYII=", "base64");
 
-const mockreal = { id: "mockreal-id", slug: "mockreal", name: "MockReal", brand_name: "MockReal", description: "Practice interviews with confidence", brand_aliases: [], settings: {}, default_language: "en", default_country: "US", created_at: "2026-01-01T00:00:00Z" };
+const mockreal = { id: "mockreal-id", slug: "mockreal", website_url: "https://mockreal.com/", name: "MockReal", brand_name: "MockReal", description: "Practice interviews with confidence", brand_aliases: [], settings: {}, default_language: "en", default_country: "US", created_at: "2026-01-01T00:00:00Z" };
 const hirelala = { ...mockreal, id: "hirelala-id", slug: "hirelala", name: "Hirelala", brand_name: "Hirelala", description: "Find your next opportunity" };
 const admin = { id: "admin-id", name: "Gary", email: "gary@example.com", role: "admin", is_active: true, must_change_password: false, last_login_at: null, created_at: "2026-01-01T00:00:00Z" };
 const person = { ...admin, id: "person-id", name: "Alex", email: "alex@example.com", role: "member" };
@@ -105,11 +105,14 @@ test("selecting and switching brands uses the slug and keeps links scoped", asyn
   await mockApp(page);
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Open MockReal", exact: true })).toBeVisible();
+  const domain = page.getByRole("link", { name: "Open MockReal", exact: true }).getByText("/ mockreal.com", { exact: true });
+  await expect(domain).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settings for MockReal" })).toHaveAttribute("href", "/brand/mockreal/settings");
   await page.screenshot({ path: testInfo.outputPath("brands.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath("brands-mobile.png"), animations: "disabled" });
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.getByRole("link", { name: "Open MockReal", exact: true }).click();
+  await domain.click();
   await expect(page).toHaveURL(/\/brand\/mockreal\/overview$/);
   await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);

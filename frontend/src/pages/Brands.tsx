@@ -3,7 +3,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { api, type Member } from "@/lib/api";
 import { useAppStore } from "@/store/app";
 import { CsvExportButton } from "@/components/ui/csv-export";
-import { ArrowRight, Building2, Plus } from "lucide-react";
+import { Building2, Plus, Settings } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { brandPath, useBrands } from "@/hooks/useBrand";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,7 @@ export function BrandsPage() {
       <PageHeader title="Brands" actions={admin && brands?.length ? <Button onClick={() => navigate("/setup")}><Plus className="h-4 w-4" /> Add</Button> : undefined} />
       {!!brands?.length && <div className="flex flex-wrap items-center justify-between gap-2"><label className="inline-flex items-center gap-2 text-xs"><SelectAllRows />Select all</label> <CsvExportButton filename="brands.csv" rows={brands} columns={[
         { key: "name", label: "Brand", value: b => b.brand_name || b.name },
-        { key: "description", label: "Description", value: b => b.description },
+        { key: "website_url", label: "Website", value: b => b.website_url },
       ]} actions={manageable.length ? [{
         label: "Delete brands and their data", confirm: true, allowed: b => manageable.includes(b), run: async b => {
           await api.delete(`/brands/${b.id}`);
@@ -42,16 +42,18 @@ export function BrandsPage() {
       ) : (
         <ul aria-label="Brands" className="divide-y divide-border">
           {brands?.map((brand) => (
-            <li key={brand.id} className="flex items-center gap-2"><SelectRow row={brand} label={brand.brand_name || brand.name} />
+            <li key={brand.id} className="flex items-center"><SelectRow row={brand} label={brand.brand_name || brand.name} />
               <Link to={brandPath(brand.slug)} aria-label={`Open ${brand.brand_name || brand.name}`}
-                className="group flex flex-1 items-center gap-4 px-2 py-4 transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                className="flex min-w-0 flex-1 items-center gap-2 pl-2 py-4 hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring sm:gap-4">
                 <BrandLogo brand={brand} />
-                <div className="min-w-0 flex-1">
-                  <h2 className="break-words text-base font-semibold">{brand.brand_name || brand.name}</h2>
-                  {brand.description && <p className="mt-1 line-clamp-2 break-words text-sm text-muted-foreground">{brand.description}</p>}
-                </div>
-                <ArrowRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                <h2 className="min-w-0 break-words text-base font-semibold">{brand.brand_name || brand.name}</h2>
+                {brand.website_url && <span className="max-w-[45%] break-all text-sm font-light text-muted-foreground">/ {new URL(brand.website_url).hostname}</span>}
               </Link>
+              {manageable.includes(brand) && <Link to={brandPath(brand.slug, "/settings")} title={`Settings for ${brand.brand_name || brand.name}`}
+                aria-label={`Settings for ${brand.brand_name || brand.name}`}
+                className="ml-auto shrink-0 rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                <Settings aria-hidden="true" className="h-4 w-4" />
+              </Link>}
             </li>
           ))}
         </ul>
