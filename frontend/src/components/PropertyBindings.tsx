@@ -1,3 +1,4 @@
+import { useColumnFilters } from "@/components/ui/header-filter";
 import { analytics, bing, connectionLabel, searchConsole } from "@/lib/websiteProviders";
 import PropertySelect from "react-select";
 import { ExternalLink, RefreshCw } from "lucide-react";
@@ -53,8 +54,20 @@ export function PropertyBindingsCard() {
       api.patch(`/integrations/property-bindings/${domainId}`, { field, value: value || null, connection_id: field === "bing_site_url" ? connection_id ?? null : connection_id }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["property-bindings"] }); qc.invalidateQueries({ queryKey: ["domains"] }); },
   });
+  const filters = useColumnFilters<Bindings["domains"][number]>();
   if (isLoading) return <p role="status" className="py-3 text-sm">Loading website properties…</p>;
   if (error || !data) return <ErrorBox error={error} />;
+  const domains = filters.apply(data.domains, {
+    brand: d => `${d.brand_name} ${d.hostname}`,
+    ...Object.fromEntries(COLUMNS.map(c => [c.key, (d: Bindings["domains"][number]) => {
+      const provider = data.providers[c.key];
+      const current = d[c.field];
+      if (!current) return provider?.connected ? "Not set" : "Not connected";
+      const connectionId = d[c.connectionField];
+      const option = provider?.options?.find(o => o.value === current && o.connection_id === connectionId);
+      return [current, connectionId, option?.label, option?.connection_name, option?.account_id].filter(Boolean).join(" ");
+    }])),
+  });
   return (
     <div className="space-y-3 pt-3">
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -65,8 +78,8 @@ export function PropertyBindingsCard() {
       </div>
       <ErrorBox error={refresh.error} />
       {refresh.data?.errors.map(message => <p key={message} role="alert" className="text-sm text-destructive">{message}</p>)}
-      <RowSelection rows={data.domains} rowKey={r => r.id}><div className="space-y-3">
-        <BatchActions rows={data.domains} actions={[
+      <RowSelection rows={domains} rowKey={r => r.id}><div className="space-y-3">
+        <BatchActions rows={domains} actions={[
           ...COLUMNS.flatMap(c => {
             const provider = data.providers[c.key];
             if (!provider?.connected) return [];
@@ -78,11 +91,11 @@ export function PropertyBindingsCard() {
         ]} />
         <Table>
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
-            <TH>Brand</TH>
-            {COLUMNS.map((c) => <TH key={c.key}><div className="flex items-center gap-1.5"><span data-tooltip={c.name}>{c.shortName}{c.key === bing.key ? "" : " name"}</span><InfoHint label={`${c.heading} explanation`} width="w-80" hover>{c.hint}</InfoHint><span className="ml-auto text-right font-normal">{c.field === "ga4_property" ? "Account ID / Property ID" : "Connection ID"}</span></div></TH>)}
+            <TH>Brand {filters.control("brand", "Brand")}</TH>
+            {COLUMNS.map((c) => <TH key={c.key}><div className="flex items-center gap-1.5"><span data-tooltip={c.name}>{c.shortName}{c.key === bing.key ? "" : " name"}</span>{filters.control(c.key, c.heading)}<InfoHint label={`${c.heading} explanation`} width="w-80" hover>{c.hint}</InfoHint><span className="ml-auto text-right font-normal">{c.field === "ga4_property" ? "Account ID / Property ID" : "Connection ID"}</span></div></TH>)}
           </TR></THead>
           <TBody>
-            {data.domains.map((d) => {
+            {domains.map((d) => {
               const websiteUrl = /^https?:\/\//i.test(d.base_url) ? d.base_url : `https://${d.hostname}`;
               return (
               <TR key={d.id}><TD><SelectRow row={d} label={d.hostname} /></TD>
@@ -146,7 +159,7 @@ export function PropertyBindingsCard() {
               </TR>
               );
             })}
-            {!data.domains.length && <TR><TD colSpan={COLUMNS.length + 2} className="py-4 text-center text-sm text-muted-foreground">Add a website under Settings first.</TD></TR>}
+            {!domains.length && <TR><TD colSpan={COLUMNS.length + 2} className="py-4 text-center text-sm text-muted-foreground">{data.domains.length ? "No matching websites." : "Add a website under Settings first."}</TD></TR>}
           </TBody>
         </Table>
         {COLUMNS.map((c) => {

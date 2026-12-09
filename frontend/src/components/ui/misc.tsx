@@ -57,9 +57,9 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <div className="rounded-md border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{msg}</div>;
 }
 
-/** Catches render-time crashes in a page so one bad field blanks a panel, not the whole app. Keyed by the
- *  current location by the caller, so navigating away clears the error. */
-export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+interface ErrorBoundaryProps { children: ReactNode; search: string }
+
+export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
@@ -68,6 +68,11 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error("Render error:", error, info.componentStack);
+  }
+
+  componentDidUpdate(previous: ErrorBoundaryProps, previousState: { error: Error | null }) {
+    // A new query can recover from a broken deep link while healthy pages keep their table state.
+    if (previousState.error && previous.search !== this.props.search) this.setState({ error: null });
   }
 
   render() {

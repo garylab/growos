@@ -48,6 +48,7 @@
      so the text also stops forcing a minimum width on flex and grid children. Tables scroll in their own
      container, so they are left alone. `.truncate` still wins, since it sets white-space: nowrap. */
   h1, h2, h3, h4, label, p, li, a, code, dd, dt, summary, blockquote { overflow-wrap: anywhere; }
+  thead th:has([data-column-filter]) { white-space: nowrap; }
   html { color-scheme: light; }
   html.dark { color-scheme: dark; }
 }

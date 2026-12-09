@@ -1,3 +1,4 @@
+import { useColumnFilters } from "@/components/ui/header-filter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Outcome } from "@/lib/api";
 import type { PlanItem, ResultSchedules } from "@/pages/Plan";
@@ -75,11 +76,23 @@ function scope(m: Measurement, compact = false) {
   return parts.join(" · ") || "Whole site";
 }
 
+function measurementChange(m: Measurement) {
+  if (m.delta == null || !comparable(m)) return null;
+  const value = rates.has(m.metric_key) ? `${number.format(m.delta * 100)} pp` : number.format(m.delta);
+  return m.delta > 0 ? `+${value}` : value;
+}
+
 function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
   // The API returns newest first. Each metric may have a different most recent observation.
   const latest = new Map<string, Measurement>();
   for (const m of measurements) if (!latest.has(m.metric_key)) latest.set(m.metric_key, m);
-  const rows = [...latest.values()];
+  const filters = useColumnFilters<Measurement>();
+  const rows = filters.apply([...latest.values()], {
+    metric: m => [metricNames[m.metric_key] ?? m.metric_key, sourceNames[m.source] ?? m.source, scope(m)].join(" "),
+    before: m => `${formatValue(m.metric_key, m.baseline_value)} ${m.baseline_period.start} ${m.baseline_period.end}`,
+    after: m => `${formatValue(m.metric_key, m.current_value)} ${m.comparison_period.start} ${m.comparison_period.end}`,
+    change: m => measurementChange(m) ?? "—",
+  });
   return (
     <RowSelection rows={rows} rowKey={m => m.id}>
       <div className="mb-1 flex justify-end">
@@ -93,10 +106,10 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
         ]} />
       </div>
       <div className="overflow-x-auto"><Table>
-        <THead><TR><TH><SelectAllRows /></TH><TH>Metric</TH><TH>Before</TH><TH>After</TH><TH>Change</TH></TR></THead>
-        <TBody>{rows.map(m => {
-          const delta = m.delta;
-          const change = delta == null || !comparable(m) ? null : rates.has(m.metric_key) ? `${number.format(delta * 100)} pp` : number.format(delta);
+        <THead><TR><TH><SelectAllRows /></TH><TH>Metric {filters.control("metric", "Metric")}</TH><TH>Before {filters.control("before", "Before")}</TH><TH>After {filters.control("after", "After")}</TH><TH>Change {filters.control("change", "Change")}</TH></TR></THead>
+        <TBody>{!rows.length && <TR><TD colSpan={5} className="text-center text-muted-foreground">No matching measurements.</TD></TR>}
+          {rows.map(m => {
+          const change = measurementChange(m);
           return <TR key={m.id}>
             <TD><SelectRow row={m} label={metricNames[m.metric_key] ?? m.metric_key} /></TD>
             <TD className="min-w-32 text-xs">
@@ -111,7 +124,7 @@ function MeasurementTable({ measurements }: { measurements: Measurement[] }) {
                 <div className="text-muted-foreground">{period.start} – {period.end}</div></TD>)}
             <TD className="text-xs tabular-nums whitespace-nowrap">
               {change === null ? <span data-tooltip="A change needs comparable data in both periods">—</span>
-                : <span data-tooltip={rates.has(m.metric_key) ? "Change in percentage points" : "Difference between after and before"}>{delta! > 0 ? "+" : ""}{change}</span>}
+                : <span data-tooltip={rates.has(m.metric_key) ? "Change in percentage points" : "Difference between after and before"}>{change}</span>}
             </TD>
           </TR>;
         })}</TBody>

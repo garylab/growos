@@ -1,3 +1,5 @@
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { SearchBox } from "@/components/ui/search-box";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -72,9 +74,21 @@ export function BrandPage() {
   const { data: summary, isLoading } = useQuery({ queryKey: ["brand-summary", pid], queryFn: () => api.get<Summary>(`/brands/${pid}/brand/summary`), refetchInterval: 15000 });
   const [f, setF] = useState({ entity_type: "", intent: "", sentiment: "", provider_key: "" });
   const qs = new URLSearchParams({ limit: "200" }); Object.entries(f).forEach(([k, v]) => v && qs.set(k, v));
-  const { data: mentions } = useQuery({ queryKey: ["mentions", pid, f], queryFn: () => api.get<Mention[]>(`/brands/${pid}/brand/mentions?${qs}`) });
-  const pagedMentions = usePaged(mentions);
-  const pagedEntities = usePaged(summary?.entities);
+  const { data: mentions, isLoading: mentionsLoading } = useQuery({ queryKey: ["mentions", pid, f], queryFn: () => api.get<Mention[]>(`/brands/${pid}/brand/mentions?${qs}`) });
+  const mentionFilters = useColumnFilters<Mention>();
+  const entityFilters = useColumnFilters<EntitySummary>();
+  const mentionRows = mentionFilters.apply(mentions, {
+    published: r => [r.published_at, fmtRelative(r.published_at)], author: r => r.author, entity: r => r.entity_name,
+    source: r => [r.source_name, r.provider_key], mention: r => [mentionLinkLabel(r), r.content_excerpt, r.source_url], topics: r => r.topics,
+    views: r => engagementValue(r.engagement, "views")?.toLocaleString(), likes: r => engagementValue(r.engagement, "likes")?.toLocaleString(),
+    comments: r => engagementValue(r.engagement, "comments")?.toLocaleString(), shares: r => engagementValue(r.engagement, "shares")?.toLocaleString(),
+  });
+  const entityRows = entityFilters.apply(summary?.entities, {
+    entity: r => r.entity_name, type: r => r.entity_type, total: r => r.total,
+    positive: r => r.positive, neutral: r => r.neutral, negative: r => r.negative,
+  });
+  const pagedMentions = usePaged(mentionRows);
+  const pagedEntities = usePaged(entityRows);
   if (isLoading) return <Loading />;
   const brand = summary?.entities.filter((e) => e.entity_type === "brand") ?? [];
   const total = summary?.entities.reduce((a, e) => a + e.total, 0) ?? 0;
@@ -87,16 +101,35 @@ export function BrandPage() {
         <Metric label="With customer intent" value={Object.entries(summary?.intents ?? {}).filter(([k]) => k !== "none").reduce((a, [, v]) => a + v, 0)} source={Object.entries(summary?.intents ?? {}).filter(([k]) => k !== "none").map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ")} hint={summary?.definitions.intent} />
         <Metric label="Sources" value={Object.keys(summary?.sources ?? {}).length} source={Object.entries(summary?.sources ?? {}).map(([k, v]) => `${k} ${v}`).join(" · ")} />
       </div>
-        {tab === "mentions" && (<RowSelection rows={mentions ?? []} rowKey={r => r.id}>
+        {tab === "mentions" && (<RowSelection rows={mentionRows} rowKey={r => r.id}>
           <div className="flex flex-wrap gap-2 mb-3">
-            <Select className="w-48" value={f.entity_type} onChange={(e) => setF({ ...f, entity_type: e.target.value })}><option value="">Brand + competitors</option><option value="brand">Brand only</option><option value="competitor">Competitors only</option></Select>
-            <Select className="w-56" value={f.intent} onChange={(e) => setF({ ...f, intent: e.target.value })}><option value="">Any intent</option>{["question", "recommendation_request", "purchase_intent", "complaint"].map((i) => <option key={i} value={i}>{i.replace(/_/g, " ")}</option>)}</Select>
-            <Select className="w-40" value={f.sentiment} onChange={(e) => setF({ ...f, sentiment: e.target.value })}><option value="">Any sentiment</option>{["positive", "neutral", "negative"].map((i) => <option key={i}>{i}</option>)}</Select>
-            <Select className="w-40" value={f.provider_key} onChange={(e) => setF({ ...f, provider_key: e.target.value })}><option value="">Any source</option>{["hackernews", "bluesky", "rss"].map((i) => <option key={i}>{i}</option>)}</Select>
-            <div className="ml-auto"><CsvExportButton filename="brand-mentions.csv" rows={mentions ?? []} columns={MENTION_COLUMNS} /></div>
+            <div className="ml-auto"><CsvExportButton filename="brand-mentions.csv" rows={mentionRows} columns={MENTION_COLUMNS} /></div>
           </div>
-          {!mentions?.length ? <EmptyState title="No mentions found">Run <b>Brand mentions</b> from <b>Run</b> in the sidebar to check for mentions.</EmptyState> : (
-            <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Published</TH><TH>Source</TH><TH>Author</TH><TH>Entity</TH><TH>Mention</TH><TH>Sentiment</TH><TH>Intent</TH><TH>Topics</TH><TH className="text-right">Views</TH><TH className="text-right">Likes</TH><TH className="text-right">Comments</TH><TH className="text-right">Shares</TH></TR></THead>
+            <Table><THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH>Published{mentionFilters.control("published", "Published")}</TH>
+              <TH>Source<HeaderFilter column="Source" active={!!f.provider_key || !!mentionFilters.values.source} onClear={() => { setF({ ...f, provider_key: "" }); mentionFilters.clear("source"); }}>
+                  <Select aria-label="Choose source" value={f.provider_key} onChange={(e) => setF({ ...f, provider_key: e.target.value })}><option value="">Any source</option>{[...new Set(["hackernews", "bluesky", "rss", ...Object.keys(summary?.sources ?? {})])].map((i) => <option key={i}>{i}</option>)}</Select>
+                  <SearchBox placeholder="Filter source names…" value={mentionFilters.values.source ?? ""} onSearch={value => mentionFilters.set("source", value)} />
+                </HeaderFilter></TH>
+              <TH>Author{mentionFilters.control("author", "Author")}</TH>
+              <TH>Entity<HeaderFilter column="Entity" active={!!f.entity_type || !!mentionFilters.values.entity} onClear={() => { setF({ ...f, entity_type: "" }); mentionFilters.clear("entity"); }}>
+                  <Select aria-label="Choose entity" value={f.entity_type} onChange={(e) => setF({ ...f, entity_type: e.target.value })}><option value="">Brand + competitors</option><option value="brand">Brand only</option><option value="competitor">Competitors only</option></Select>
+                  <SearchBox placeholder="Filter entity names…" value={mentionFilters.values.entity ?? ""} onSearch={value => mentionFilters.set("entity", value)} />
+                </HeaderFilter></TH>
+              <TH>Mention{mentionFilters.control("mention", "Mention")}</TH>
+              <TH>Sentiment<HeaderFilter column="Sentiment" active={!!f.sentiment} onClear={() => setF({ ...f, sentiment: "" })}>
+                  <Select aria-label="Choose sentiment" value={f.sentiment} onChange={(e) => setF({ ...f, sentiment: e.target.value })}><option value="">Any sentiment</option>{["positive", "neutral", "negative"].map((i) => <option key={i}>{i}</option>)}</Select>
+                </HeaderFilter></TH>
+              <TH>Intent<HeaderFilter column="Intent" active={!!f.intent} onClear={() => setF({ ...f, intent: "" })}>
+                  <Select aria-label="Choose intent" value={f.intent} onChange={(e) => setF({ ...f, intent: e.target.value })}><option value="">Any intent</option>{["question", "recommendation_request", "purchase_intent", "complaint"].map((i) => <option key={i} value={i}>{i.replace(/_/g, " ")}</option>)}</Select>
+                </HeaderFilter></TH>
+              <TH>Topics{mentionFilters.control("topics", "Topics")}</TH>
+              <TH className="text-right">Views{mentionFilters.control("views", "Views")}</TH>
+              <TH className="text-right">Likes{mentionFilters.control("likes", "Likes")}</TH>
+              <TH className="text-right">Comments{mentionFilters.control("comments", "Comments")}</TH>
+              <TH className="text-right">Shares{mentionFilters.control("shares", "Shares")}</TH>
+            </TR></THead>
               <TBody>{pagedMentions.items.map((m) => <TR key={m.id}><TD><SelectRow row={m} /></TD>
                 <TD className="text-xs whitespace-nowrap"><TimeAgo value={m.published_at} /></TD>
                 <TD className="text-xs whitespace-nowrap">{m.source_name ?? m.provider_key}</TD>
@@ -108,12 +141,23 @@ export function BrandPage() {
                 <TD className="text-xs">{m.topics.join(", ")}</TD>
                 {(["views", "likes", "comments", "shares"] as EngagementGroup[]).map((group) => <TD key={group} className="text-xs text-right tabular-nums text-muted-foreground">{engagementValue(m.engagement, group)?.toLocaleString() ?? "—"}</TD>)}
               </TR>)}</TBody></Table>
+          {mentionsLoading ? <Loading /> : !mentionRows.length && (
+            Object.values(f).some(Boolean) || mentionFilters.active ? <EmptyState title="No matching mentions" /> :
+              <EmptyState title="No mentions found">Run <b>Brand mentions</b> from <b>Run</b> in the sidebar to check for mentions.</EmptyState>
           )}
           <Pagination state={pagedMentions} label="mentions" />
         </RowSelection>)}
         {tab === "by-entity" && (<>
-          <RowSelection rows={summary?.entities ?? []} rowKey={r => r.entity_name}><section><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle info="Sentiment is lexicon-based and coarse. Use it as a triage signal, then read the sources.">Mentions by entity</CardTitle><CsvExportButton filename="mentions-by-entity.csv" rows={summary?.entities ?? []} columns={ENTITY_COLUMNS} /></CardHeader>
-            <CardContent><Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Entity</TH><TH>Type</TH><TH>Total</TH><TH>Positive</TH><TH>Neutral</TH><TH>Negative</TH></TR></THead><TBody>{pagedEntities.items.map((e) => <TR key={e.entity_name}><TD><SelectRow row={e} /></TD><TD className="font-medium">{e.entity_name}</TD><TD className="text-xs">{e.entity_type}</TD><TD>{e.total}</TD><TD className="text-emerald-700 dark:text-emerald-300">{e.positive}</TD><TD>{e.neutral}</TD><TD className="text-red-700 dark:text-red-300">{e.negative}</TD></TR>)}</TBody></Table><Pagination state={pagedEntities} label="entities" /></CardContent></section></RowSelection>
+          <RowSelection rows={entityRows} rowKey={r => r.entity_name}><section><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle info="Sentiment is lexicon-based and coarse. Use it as a triage signal, then read the sources.">Mentions by entity</CardTitle><CsvExportButton filename="mentions-by-entity.csv" rows={entityRows} columns={ENTITY_COLUMNS} /></CardHeader>
+            <CardContent><Table><THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH>Entity{entityFilters.control("entity", "Entity")}</TH>
+              <TH>Type{entityFilters.control("type", "Type")}</TH>
+              <TH>Total{entityFilters.control("total", "Total")}</TH>
+              <TH>Positive{entityFilters.control("positive", "Positive")}</TH>
+              <TH>Neutral{entityFilters.control("neutral", "Neutral")}</TH>
+              <TH>Negative{entityFilters.control("negative", "Negative")}</TH>
+            </TR></THead><TBody>{pagedEntities.items.map((e) => <TR key={e.entity_name}><TD><SelectRow row={e} /></TD><TD className="font-medium">{e.entity_name}</TD><TD className="text-xs">{e.entity_type}</TD><TD>{e.total}</TD><TD className="text-emerald-700 dark:text-emerald-300">{e.positive}</TD><TD>{e.neutral}</TD><TD className="text-red-700 dark:text-red-300">{e.negative}</TD></TR>)}</TBody></Table><Pagination state={pagedEntities} label="entities" /></CardContent></section></RowSelection>
         </>)}
     </div>
   );

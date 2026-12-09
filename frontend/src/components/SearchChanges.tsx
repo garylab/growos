@@ -1,6 +1,7 @@
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,14 +35,21 @@ function MetricCell({ value, change, lowerIsBetter = false, format = compact }: 
 export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domainId: string; days?: number }) {
   const [dimension, setDimension] = useState("sections");
   const [sort, setSort] = useState("click_change");
-  const [filter, setFilter] = useState("");
+  const filters = useColumnFilters<Change>();
+  const [itemFilter, setItemFilter] = useState("");
   const [limit, setLimit] = useState(20);
   const { data, error, isLoading } = useQuery({ queryKey: ["search", pid, domainId, days], queryFn: () => api.get<{ changes?: Changes; totals?: Metrics; previous?: Metrics }>(`/brands/${pid}/seo/domains/${domainId}/search?days=${days}`) });
+  useEffect(() => setLimit(20), [filters.values]);
   if (isLoading) return <Loading />;
   if (error) return <ErrorBox error={error} />;
   const c = data?.changes;
   if (!c) return null;
-  const rows = (c.dimensions[dimension] ?? []).filter(r => r.key.toLowerCase().includes(filter.toLowerCase())).sort((a, b) => Math.abs(b[sort as "click_change" | "impression_change"]) - Math.abs(a[sort as "click_change" | "impression_change"]));
+  const rows = filters.apply(c.dimensions[dimension], {
+    clicks: r => [r.current.clicks, compact(r.current.clicks), signed(r.click_change)],
+    impressions: r => [r.current.impressions, compact(r.current.impressions), signed(r.impression_change)],
+    ctr: r => [fmtPct(r.current.ctr), `${((r.current.ctr - r.previous.ctr) * 100).toFixed(1)} pp`],
+    position: r => r.current.position?.toFixed(1) ?? "—",
+  }).filter(r => r.key.toLowerCase().includes(itemFilter.toLowerCase())).sort((a, b) => Math.abs(b[sort as "click_change" | "impression_change"]) - Math.abs(a[sort as "click_change" | "impression_change"]));
   const top = [...(c.dimensions.sections ?? [])].sort((a, b) => Math.abs(b.click_change) - Math.abs(a.click_change))[0];
   const incomplete = c.observed_days.current < c.expected_days || c.observed_days.previous < c.expected_days;
   return <Card>
@@ -56,14 +64,22 @@ export function SearchChanges({ pid, domainId, days = 28 }: { pid: string; domai
           {Object.entries({ sections: "Site sections", pages: "Landing pages", queries: "Search terms", brand: "Branded / non-branded", countries: "Countries", devices: "Devices", hosts: "Hostnames" }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
         <Select aria-label="Sort traffic changes" className="w-56 max-w-full" value={sort} onChange={e => setSort(e.target.value)}><option value="click_change">Largest click changes</option><option value="impression_change">Largest impression changes</option></Select>
-        <Input aria-label="Filter traffic changes" className="w-56 max-w-full" placeholder="Filter…" value={filter} onChange={e => { setFilter(e.target.value); setLimit(20); }} />
         <div className="ml-auto"><CsvExportButton filename={`search-changes-${dimension}-${c.start}.csv`} rows={rows} columns={[
           { key: "key", label: "Item", value: r => r.key },
           ...(["previous", "current"] as const).flatMap(period => (["clicks", "impressions", "ctr", "position"] as const).map(metric => ({ key: `${period}_${metric}`, label: `${period} ${metric}`, value: (r: Change) => r[period][metric] }))),
           { key: "click_change", label: "Click change", value: r => r.click_change }, { key: "impression_change", label: "Impression change", value: r => r.impression_change },
         ]} /></div>
       </div>
-      <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Item</TH><TH>Clicks</TH><TH>Impressions</TH><TH>CTR</TH><TH>Position</TH></TR></THead>
+      <Table><THead><TR>
+        <TH className="w-10"><SelectAllRows /></TH>
+        <TH>Item<HeaderFilter column="Item" active={!!itemFilter} onClear={() => setItemFilter("")}>
+        <Input aria-label="Filter traffic changes" placeholder="Filter traffic changes…" value={itemFilter} onChange={e => { setItemFilter(e.target.value); setLimit(20); }} />
+      </HeaderFilter></TH>
+        <TH>Clicks{filters.control("clicks", "Clicks")}</TH>
+        <TH>Impressions{filters.control("impressions", "Impressions")}</TH>
+        <TH>CTR{filters.control("ctr", "CTR")}</TH>
+        <TH>Position{filters.control("position", "Position")}</TH>
+      </TR></THead>
         <TBody>{rows.slice(0, limit).map(r => <TR key={r.key}>
           <TD><SelectRow row={r} /></TD>
           <TD className="max-w-xs break-words">{r.key}{r.status !== "existing" && <div className="text-xs text-muted-foreground">{r.status}</div>}</TD>

@@ -1,8 +1,9 @@
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
-import { useMemo, useState } from "react";
-import { CalendarClock, ChevronDown, ChevronRight, X } from "lucide-react";
+import { useState } from "react";
+import { CalendarClock, ChevronDown, ChevronRight } from "lucide-react";
 import type { JobRun } from "@/lib/api";
-import { fmtDuration } from "@/lib/time";
+import { fmtDuration, fmtRelative } from "@/lib/time";
 import { jobDetails } from "@/lib/job-stages";
 import { useJobRun, useJobRuns } from "@/hooks/useJobs";
 import { JobPipeline } from "@/components/job-pipeline";
@@ -95,25 +96,22 @@ function RunRow({ run, expanded, onToggle }: { run: JobRun; expanded: boolean; o
 
 /** Every background job for the brand, grouped into the pipelines that started them. */
 export function JobsPage() {
-  const [q, setQ] = useState("");
+  const filters = useColumnFilters<JobRun>();
   const [status, setStatus] = useState("");
   const [trigger, setTrigger] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const { data: runs, isLoading } = useJobRuns(100);
 
-  const filtered = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return (runs ?? []).filter((run) => {
-      if (status && run.status !== status) return false;
-      if (trigger && run.triggered_by !== trigger) return false;
-      if (!needle) return true;
-      // Search the run name and every task in it, by key and by display name.
-      return [run.label, runSummary(run), ...run.task_types].some((f) => f.toLowerCase().includes(needle));
-    });
-  }, [runs, q, status, trigger]);
-
+  const filtered = filters.apply((runs ?? []).filter(run => (!status || run.status === status) && (!trigger || run.triggered_by === trigger)), {
+    pipeline: run => [run.label, runSummary(run), ...run.task_types],
+    jobs: run => {
+      const done = (run.counts.succeeded ?? 0) + (run.counts.failed ?? 0) + (run.counts.cancelled ?? 0);
+      return `${done}/${run.total} done ${run.counts.failed ?? 0} failed`;
+    },
+    started: run => [run.created_at, fmtRelative(run.created_at)],
+    duration: run => run.duration_seconds == null ? "—" : fmtDuration(run.duration_seconds),
+  });
   const paged = usePaged(filtered);
-  const filtering = !!(q || status || trigger);
 
   return (
     <RowSelection rows={filtered} rowKey={r => r.run_id}><div>
@@ -126,32 +124,33 @@ export function JobsPage() {
         </Dialog>
       } />
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Select aria-label="Filter by status" className="w-40" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">Any status</option>
-          {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-        </Select>
-        <Select aria-label="Filter by trigger" className="w-40" value={trigger} onChange={(e) => setTrigger(e.target.value)}>
-          <option value="">Any trigger</option>
-          {Object.entries(TRIGGERS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </Select>
-        <SearchBox className="w-[28rem]" placeholder="Search run or task name…" value={q} onSearch={setQ} />
-        {filtering && <Button size="sm" variant="outline" onClick={() => { setQ(""); setStatus(""); setTrigger(""); }}><X className="h-3 w-3" /> Clear</Button>}
         <span className="text-xs text-muted-foreground">{filtered.length} of {runs?.length ?? 0}</span>
         <div className="ml-auto"><CsvExportButton filename="job-runs.csv" rows={filtered} columns={RUN_COLUMNS} /></div>
       </div>
       {isLoading ? <Loading />
         : !runs?.length ? <EmptyState title="No jobs yet">Start a crawl, sync or AI visibility run.</EmptyState>
-        : !filtered.length ? <EmptyState title="Nothing matches those filters" />
         : <>
             <Table containerClassName="rounded-none border-0">
               <THead>
                 <TR><TH className="w-10"><SelectAllRows /></TH>
-                  <TH>Pipeline</TH>
-                  <TH>Status</TH>
-                  <TH>Trigger</TH>
-                  <TH className="w-48">Jobs</TH>
-                  <TH>Started</TH>
-                  <TH>Duration</TH>
+                  <TH>Pipeline<HeaderFilter column="Pipeline" active={!!filters.values.pipeline} onClear={() => filters.clear("pipeline")}>
+                    <SearchBox placeholder="Search run or task name…" value={filters.values.pipeline ?? ""} onSearch={value => filters.set("pipeline", value)} />
+                  </HeaderFilter></TH>
+                  <TH>Status<HeaderFilter column="Status" active={!!status} onClear={() => setStatus("")}>
+                    <Select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
+                      <option value="">Any status</option>
+                      {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                    </Select>
+                  </HeaderFilter></TH>
+                  <TH>Trigger<HeaderFilter column="Trigger" active={!!trigger} onClear={() => setTrigger("")}>
+                    <Select aria-label="Filter by trigger" value={trigger} onChange={(e) => setTrigger(e.target.value)}>
+                      <option value="">Any trigger</option>
+                      {Object.entries(TRIGGERS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </Select>
+                  </HeaderFilter></TH>
+                  <TH className="w-48">Jobs{filters.control("jobs", "Jobs")}</TH>
+                  <TH>Started{filters.control("started", "Started")}</TH>
+                  <TH>Duration{filters.control("duration", "Duration")}</TH>
                 </TR>
               </THead>
               <TBody>
@@ -161,6 +160,7 @@ export function JobsPage() {
                 ))}
               </TBody>
             </Table>
+            {!filtered.length && <EmptyState title="Nothing matches those filters" />}
             <Pagination state={paged} label="pipelines" />
           </>}
     </div></RowSelection>

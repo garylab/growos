@@ -1,3 +1,5 @@
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { fmtRelative } from "@/lib/time";
 import { useAccounts } from "@/components/layout/AccountSwitcher";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import type { BatchAction } from "@/components/ui/batch-actions";
@@ -100,7 +102,14 @@ export function TeamPage() {
     people.get(member.user_id)!.assignments.push({ brand, member });
   }));
   const accounts = [...people.values()];
-  const userRows = accounts.filter((row) => !userFilter || `${row.name ?? ""} ${row.email} ${row.assignments.map((a) => `${a.brand.brand_name} ${roleLabel(a.member.role)}`).join(" ")}`.toLowerCase().includes(userFilter.toLowerCase()));
+  const filters = useColumnFilters<AccountRow>();
+  const matchedAccounts = accounts.filter((row) => !userFilter || `${row.name ?? ""} ${row.email} ${row.assignments.map((a) => `${a.brand.brand_name} ${roleLabel(a.member.role)}`).join(" ")}`.toLowerCase().includes(userFilter.toLowerCase()));
+  const userRows = filters.apply(matchedAccounts, {
+    access: row => row.role === "admin" ? "All brands Account administrator" : row.assignments.length
+      ? row.assignments.map(a => `${a.brand.brand_name || a.brand.name} ${roleLabel(a.member.role)}`).join(" ") : "No brand access",
+    status: row => `${row.is_active ? "healthy" : "disabled"} ${row.must_change_password ? "must change password" : ""}`,
+    lastLogin: row => row.last_login_at ? `${row.last_login_at} ${fmtRelative(row.last_login_at)}` : "never",
+  });
   const batchActions: BatchAction<AccountRow>[] = isAdmin ? [
     { label: "Disable", allowed: u => !u.is_account_owner && u.id !== me?.id && u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: false }); await refresh(); } },
     { label: "Enable", allowed: u => !u.is_account_owner && u.id !== me?.id && !u.is_active, run: async u => { await api.patch(`/users/${u.id}`, { is_active: true }); await refresh(); } },
@@ -131,11 +140,15 @@ export function TeamPage() {
         actions={isAdmin ? <Button onClick={() => setAdding(true)}>Add</Button> : undefined} />
       <ErrorBox error={brandsError || usersError || memberQueries.find((q) => q.error)?.error} />
       <section><RowSelection rows={userRows} rowKey={r => r.id}><CardContent>
-        <div className="mb-3 flex flex-wrap gap-2"><SearchBox className="w-full sm:w-80" placeholder="Filter people or brands…" value={userFilter} onSearch={setUserFilter} /><div className="ml-auto"><CsvExportButton filename="accounts.csv" actions={batchActions} rows={userRows} columns={USER_COLUMNS} /></div></div>
+        <div className="mb-3 flex justify-end"><CsvExportButton filename="accounts.csv" actions={batchActions} rows={userRows} columns={USER_COLUMNS} /></div>
         {!accounts.length ? <EmptyState title="No people yet">{isAdmin ? "Add a person and choose which brands they can access." : "People from your brands will appear here."}</EmptyState> : (
           <Table>
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Person</TH><TH>Brand access</TH><TH>Status</TH><TH>Last signed in</TH><TH /></TR></THead>
-            <TBody>{pagedUsers.items.map((user) => <UserRow key={user.id} user={user} isMe={me?.id === user.id} isAdmin={isAdmin}
+            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Person <HeaderFilter column="Person" active={!!userFilter} onClear={() => setUserFilter("")}>
+              <SearchBox placeholder="Filter people or brands…" value={userFilter} onSearch={setUserFilter} />
+            </HeaderFilter></TH><TH>Brand access {filters.control("access", "Brand access")}</TH>
+            <TH>Status {filters.control("status", "Status")}</TH><TH>Last signed in {filters.control("lastLogin", "Last signed in")}</TH><TH /></TR></THead>
+            <TBody>{!userRows.length && <TR><TD colSpan={6} className="text-center text-muted-foreground">No matching people.</TD></TR>}
+              {pagedUsers.items.map((user) => <UserRow key={user.id} user={user} isMe={me?.id === user.id} isAdmin={isAdmin}
               canManageAccess={manageable.length > 0 && user.id !== me?.id && user.role !== "admin"}
               onManageAccess={() => {
                 saveRoles.reset();

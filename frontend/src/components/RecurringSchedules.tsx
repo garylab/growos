@@ -1,3 +1,5 @@
+import { useColumnFilters } from "@/components/ui/header-filter";
+import { fmtRelative } from "@/lib/time";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type Domain } from "@/lib/api";
@@ -52,11 +54,19 @@ export function RecurringSchedules() {
   });
   const primaryDomains = (domains ?? []).filter((domain) => domain.role === "primary");
   const scheduleMap = new Map((schedules ?? []).map((schedule) => [scheduleKey(schedule.task_type, schedule.params.domain_id as string | undefined), schedule]));
-  const scheduleRows: ScheduleRow[] = Object.entries(tasks ?? {}).flatMap(([taskType, description]) => {
+  const allSchedules: ScheduleRow[] = Object.entries(tasks ?? {}).flatMap(([taskType, description]) => {
     if (DOMAIN_TASKS.has(taskType)) {
       return primaryDomains.map((domain) => ({ key: scheduleKey(taskType, domain.id), taskType, description, domain, schedule: scheduleMap.get(scheduleKey(taskType, domain.id)) }));
     }
     return [{ key: scheduleKey(taskType), taskType, description, schedule: scheduleMap.get(scheduleKey(taskType)) }];
+  });
+  const filters = useColumnFilters<ScheduleRow>();
+  const scheduleRows = filters.apply(allSchedules, {
+    task: row => taskLabel(row.taskType),
+    scope: row => row.domain?.hostname ?? "Brand all data",
+    every: row => FREQUENCIES.find(f => f.value === (row.schedule?.is_enabled ? row.schedule.interval_minutes : 0))?.label,
+    next: row => row.schedule?.is_enabled ? `${row.schedule.next_run_at} ${fmtRelative(row.schedule.next_run_at)}` : "—",
+    last: row => row.schedule?.last_enqueued_at ? `${row.schedule.last_enqueued_at} ${fmtRelative(row.schedule.last_enqueued_at)}` : "Never",
   });
   if (domainsLoading || schedulesLoading || tasksLoading) return <Loading />;
   const error = domainsError || schedulesError || tasksError;
@@ -67,7 +77,9 @@ export function RecurringSchedules() {
         <CsvExportButton filename="recurring-schedules.csv" rows={scheduleRows} defaultRows={scheduleRows.filter(row => row.schedule)}
           columns={SCHEDULE_COLUMNS.map(column => ({ ...column, value: (r: ScheduleRow) => r.schedule ? column.value(r.schedule) : column.key === "task" ? r.taskType : "" }))}
           actions={FREQUENCIES.map(f => ({ label: f.label, run: (row: ScheduleRow) => setSchedule.mutateAsync({ row, interval: f.value }) }))} /></div>
-      <Table containerClassName="lg:block"><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Task</TH><TH>Scope</TH><TH>Every</TH><TH>Next run</TH><TH>Last run</TH></TR></THead><TBody>{scheduleRows.map((row) => (
+      <Table containerClassName="lg:block"><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Task {filters.control("task", "Task")}</TH><TH>Scope {filters.control("scope", "Scope")}</TH><TH>Every {filters.control("every", "Every")}</TH><TH>Next run {filters.control("next", "Next run")}</TH><TH>Last run {filters.control("last", "Last run")}</TH></TR></THead><TBody>
+        {!scheduleRows.length && filters.active && <TR><TD colSpan={6} className="text-center text-muted-foreground">No matching schedules.</TD></TR>}
+        {scheduleRows.map((row) => (
         <TR key={row.key}><TD><SelectRow row={row} label={row.taskType} /></TD>
           <TD><div className="flex items-center gap-1.5 text-sm font-medium">{taskLabel(row.taskType)}<InfoHint label={`${taskLabel(row.taskType)} description`} hover>{row.description}</InfoHint></div></TD>
           <TD className="text-xs text-muted-foreground">{row.domain?.hostname ?? "Brand all data"}</TD>

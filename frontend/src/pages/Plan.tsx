@@ -17,6 +17,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Select, Textarea } from "@/components/ui/input";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
 import { SearchBox } from "@/components/ui/search-box";
 import { useAppStore } from "@/store/app";
 import { PenLine, Sparkles as SparkIcon } from "lucide-react";
@@ -223,6 +224,7 @@ export function PlanPage() {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ["plan", pid], queryFn: () => api.get<Plan>(`/brands/${pid}/plan`), enabled: !!pid, refetchInterval: 20000 });
   const generate = useMutation({ mutationFn: () => api.post<Job>(`/brands/${pid}/plan/generate`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["jobs"] }); setTimeout(() => qc.invalidateQueries({ queryKey: ["plan", pid] }), 6000); } });
+  const extraFilters = useColumnFilters<PlanItem>();
   const [frequency, setFrequency] = useState("");
   const [category, setCategory] = useState("");
   const [mode, setMode] = useState("");
@@ -287,7 +289,9 @@ export function PlanPage() {
     if (q.trim() && !i.title.toLowerCase().includes(q.trim().toLowerCase())) return false;
     return true;
   };
-  const rows = all.filter(passes).sort((a, b) => {
+  const rows = extraFilters.apply(all.filter(passes), {
+    id: i => i.seq, impact: i => hasImpactEstimate(i) ? Math.round(i.impact) : "—",
+  }).sort((a, b) => {
     if (sort.key === "id" && (a.seq == null || b.seq == null)) {
       return a.seq == null ? (b.seq == null ? 0 : 1) : -1;
     }
@@ -303,13 +307,18 @@ export function PlanPage() {
   });
   const sortBy = (key: SortKey) => setSort((st) => st.key === key ? { key, dir: st.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "impact" ? "desc" : "asc" });
   const sortIcon = (key: SortKey) => sort.key !== key ? <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" /> : sort.dir === "asc" ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />;
+  const sortButton = (key: SortKey, label: string) => (
+    <button type="button" aria-label={`Sort by ${label}`} className="inline-flex align-middle hover:text-foreground" onClick={() => sortBy(key)}>
+      {sortIcon(key)}
+    </button>
+  );
   const sortDirection = (key: SortKey) => sort.key === key ? (sort.dir === "asc" ? "ascending" as const : "descending" as const) : "none" as const;
   const openCount = all.filter(isOpen).length;
   const doneCount = all.filter(isDone).length;
   const cards = [
     { show: true, label: "To do", value: openCount, hint: "Open tasks and active routines.", onSelect: () => { setFrequency(""); setStatusF("open"); } },
     { show: true, label: "Completed", value: doneCount, hint: "Items finished and routines logged.", onSelect: () => { setFrequency(""); setStatusF("done"); } },
-    { show: true, label: "Total", value: all.length, hint: "Every item in the plan.", onSelect: () => { setFrequency(""); setCategory(""); setMode(""); setMineOnly(false); setQ(""); setSearchParams({ status: "all" }, { replace: true }); } },
+    { show: true, label: "Total", value: all.length, hint: "Every item in the plan.", onSelect: () => { setFrequency(""); setCategory(""); setMode(""); setMineOnly(false); setQ(""); extraFilters.clear(); setSearchParams({ status: "all" }, { replace: true }); } },
   ].filter((c) => c.show);
 
   return (
@@ -333,26 +342,6 @@ export function PlanPage() {
       </div>
 
       {!empty && <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Select aria-label="Frequency" className="w-40" value={frequency} onChange={e => setFrequency(e.target.value)}>
-          <option value="">All frequencies</option>
-          <option value="recurring">All recurring tasks</option>
-          {Object.entries(FREQUENCY_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </Select>
-        <Select aria-label="Category" className="w-44" value={category} onChange={(e) => setCategory(e.target.value)}>
-          <option value="">All categories</option>
-          {categories.map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
-        </Select>
-        <Select className="w-36" value={statusF} onChange={(e) => setStatusF(e.target.value)}>
-          <option value="open">Open</option>
-          <option value="done">Completed</option>
-          <option value="all">All</option>
-        </Select>
-        <Select aria-label="Result mode" className="w-40" value={mode} onChange={e => setMode(e.target.value)}>
-          <option value="">All result modes</option><option value="auto">Auto</option><option value="manual">Manual</option>
-        </Select>
-        <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={codeFixesOnly} onChange={e => setCodeFixesOnly(e.target.checked)} /> Website code fixes</label>
-        {me && <label className="flex items-center gap-1 text-xs text-muted-foreground"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} /> only mine</label>}
-        <SearchBox className="w-[20rem]" placeholder="Search tasks…" value={q} onSearch={setQ} />
         <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
           <CsvExportButton filename={codeFixesOnly ? "website-code-fixes.csv" : "growth-plan.csv"} rows={rows} columns={PLAN_COLUMNS}
             actions={canEdit ? [
@@ -367,21 +356,44 @@ export function PlanPage() {
         <Table containerClassName="rounded-md border">
           <THead><TR><TH className="w-10"><SelectAllRows /></TH>
             <TH aria-sort={sortDirection("id")}>
-              <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("id")}>ID {sortIcon("id")}</button>
+              <span className="inline-flex items-center gap-1">ID {extraFilters.control("id", "ID")}{sortButton("id", "ID")}</span>
             </TH>
-            <TH>Task</TH>
+            <TH>Task <HeaderFilter column="Task" active={Boolean(q || codeFixesOnly || mineOnly)}
+              onClear={() => { setQ(""); setMineOnly(false); setCodeFixesOnly(false); }}>
+              <SearchBox placeholder="Search tasks…" value={q} onSearch={setQ} />
+              <label className="flex items-center gap-2"><input type="checkbox" checked={codeFixesOnly} onChange={e => setCodeFixesOnly(e.target.checked)} /> Website code fixes</label>
+              {me && <label className="flex items-center gap-2"><input type="checkbox" checked={mineOnly} onChange={e => setMineOnly(e.target.checked)} /> only mine</label>}
+            </HeaderFilter></TH>
             <TH aria-sort={sortDirection("frequency")}>
-              <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("frequency")}>Frequency {sortIcon("frequency")}</button>
+              <span className="inline-flex items-center gap-1">Frequency <HeaderFilter column="Frequency" active={!!frequency} onClear={() => setFrequency("")}>
+                <Select aria-label="Frequency" value={frequency} onChange={e => setFrequency(e.target.value)}>
+                  <option value="">All frequencies</option><option value="recurring">All recurring tasks</option>
+                  {Object.entries(FREQUENCY_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </Select>
+              </HeaderFilter>{sortButton("frequency", "Frequency")}</span>
             </TH>
             <TH aria-sort={sortDirection("category")}>
-              <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("category")}>Category {sortIcon("category")}</button>
+              <span className="inline-flex items-center gap-1">Category <HeaderFilter column="Category" active={!!category} onClear={() => setCategory("")}>
+                <Select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
+                  <option value="">All categories</option>
+                  {categories.map(c => <option key={c} value={c}>{CATEGORY_LABEL[c] ?? c}</option>)}
+                </Select>
+              </HeaderFilter>{sortButton("category", "Category")}</span>
             </TH>
             <TH aria-sort={sortDirection("status")}>
-              <button type="button" className="inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("status")}>Status {sortIcon("status")}</button>
+              <span className="inline-flex items-center gap-1">Status <HeaderFilter column="Status" active={statusF !== "all"} onClear={() => setStatusF("all")}>
+                <Select aria-label="Status" value={statusF} onChange={e => setStatusF(e.target.value)}>
+                  <option value="open">Open</option><option value="done">Completed</option><option value="all">All</option>
+                </Select>
+              </HeaderFilter>{sortButton("status", "Status")}</span>
             </TH>
-            <TH>Result mode</TH>
+            <TH>Result mode <HeaderFilter column="Result mode" active={!!mode} onClear={() => setMode("")}>
+              <Select aria-label="Result mode" value={mode} onChange={e => setMode(e.target.value)}>
+                <option value="">All result modes</option><option value="auto">Auto</option><option value="manual">Manual</option>
+              </Select>
+            </HeaderFilter></TH>
             <TH className="text-right" aria-sort={sortDirection("impact")}>
-              <button type="button" className="ml-auto inline-flex items-center gap-1 hover:text-foreground" onClick={() => sortBy("impact")}>Impact {sortIcon("impact")}</button>
+              <span className="inline-flex items-center gap-1">Impact {extraFilters.control("impact", "Impact")}{sortButton("impact", "Impact")}</span>
             </TH>
           </TR></THead>
           <TBody>
@@ -585,22 +597,23 @@ interface Listings { available: boolean; total: number; filtered?: boolean; matc
 function DestinationsPanel({ pid }: { pid: string }) {
   const [audience, setAudience] = useState("");
   const [q, setQ] = useState("");
+  const filters = useColumnFilters<Destination>();
   const [showReddit, setShowReddit] = useState(false);
   const params = new URLSearchParams();
   if (audience) params.set("audience", audience);
   if (q.trim()) params.set("q", q.trim());
-  const { data, isLoading } = useQuery({ queryKey: ["plan-listings", pid, audience, q], queryFn: () => api.get<Listings>(`/brands/${pid}/plan/listings?${params}`) });
-  const destinations = [...(data?.destinations ?? []), ...(data?.reddit.subreddits ?? [])];
+  const { data, isLoading, isPlaceholderData } = useQuery({ queryKey: ["plan-listings", pid, audience, q], placeholderData: previous => previous, queryFn: () => api.get<Listings>(`/brands/${pid}/plan/listings?${params}`) });
+  const fields = {
+    type: (d: Destination) => d.type, rating: (d: Destination) => d.domain_rating ?? "—", pricing: (d: Destination) => d.pricing ?? "—",
+  };
+  const places = filters.apply(isPlaceholderData ? [] : data?.destinations ?? [], fields);
+  const subreddits = filters.apply(isPlaceholderData ? [] : data?.reddit.subreddits ?? [], fields);
+  const destinations = [...places, ...subreddits];
   const link = (d: Destination) => d.submission_url || d.website_url || undefined;
   return (
     <div className="rounded-md border bg-slate-50 p-3 dark:bg-slate-800/60">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Where to submit {data?.filtered ? "" : "(matched to your audience)"}</div>
-        <Select className="h-8 w-56" value={audience} onChange={(e) => setAudience(e.target.value)}>
-          <option value="">{data?.filtered ? "All audiences" : "Best matches for you"}</option>
-          {(data?.audiences ?? []).map((a) => <option key={a} value={a}>{a}</option>)}
-        </Select>
-        <SearchBox className="w-[18rem]" placeholder="Search places…" value={q} onSearch={setQ} />
       </div>
       {isLoading ? <Loading /> : !data?.available ? (
         <p className="text-xs text-muted-foreground">The submission list has not been synced yet. It refreshes automatically; check back shortly.</p>
@@ -612,9 +625,22 @@ function DestinationsPanel({ pid }: { pid: string }) {
           { key: "pricing", label: "Pricing", value: d => d.pricing }, { key: "url", label: "URL", value: link },
         ]} />
         <Table containerClassName="rounded-md border bg-white dark:bg-slate-900">
-          <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Place</TH><TH>Type</TH><TH>Audience</TH><TH className="text-right">DR</TH><TH>Pricing</TH><TH /></TR></THead>
+          <THead><TR><TH className="w-10"><SelectAllRows /></TH>
+            <TH>Place <HeaderFilter column="Place" active={!!q} onClear={() => setQ("")}>
+              <SearchBox placeholder="Search places…" value={q} onSearch={setQ} />
+            </HeaderFilter></TH>
+            <TH>Type {filters.control("type", "Type")}</TH>
+            <TH>Audience <HeaderFilter column="Audience" active={!!audience} onClear={() => setAudience("")}>
+              <Select aria-label="Audience" value={audience} onChange={e => setAudience(e.target.value)}>
+                <option value="">{data.filtered ? "All audiences" : "Best matches for you"}</option>
+                {data.audiences.map(a => <option key={a} value={a}>{a}</option>)}
+              </Select>
+            </HeaderFilter></TH>
+            <TH className="text-right">DR {filters.control("rating", "DR")}</TH>
+            <TH>Pricing {filters.control("pricing", "Pricing")}</TH><TH /></TR></THead>
           <TBody>
-            {data.destinations.map((d) => (
+            {!destinations.length && !isPlaceholderData && <TR><TD colSpan={7} className="text-center text-muted-foreground">No matching places.</TD></TR>}
+            {places.map((d) => (
               <TR key={d.slug}><TD><SelectRow row={d} label={d.name} /></TD>
                 <TD><div className="font-medium">{d.name}</div>{d.description && <div className="max-w-md truncate text-xs text-muted-foreground" data-tooltip={d.description}>{d.description}</div>}</TD>
                 <TD className="whitespace-nowrap text-xs text-muted-foreground">{d.type}</TD>
@@ -624,17 +650,17 @@ function DestinationsPanel({ pid }: { pid: string }) {
                 <TD className="text-right">{link(d) && <a className="inline-flex items-center gap-1 text-xs text-primary hover:underline" href={link(d)} target="_blank" rel="noreferrer">Submit <ExternalLink className="h-3 w-3" /></a>}</TD>
               </TR>
             ))}
-            {data.reddit.count > 0 && (
+            {subreddits.length > 0 && (
               <Fragment>
                 <TR className="cursor-pointer" onClick={() => setShowReddit((v) => !v)}>
                   <TD colSpan={7}>
                     <div className="flex items-center gap-1.5 font-medium">
                       {showReddit ? <ChevronDown className="h-4 w-4 text-muted-foreground" /> : <ChevronRight className="h-4 w-4 text-muted-foreground" />}
-                      Reddit communities <span className="text-muted-foreground">({data.reddit.count})</span>
+                      Reddit communities <span className="text-muted-foreground">({filters.active ? subreddits.length : data.reddit.count})</span>
                     </div>
                   </TD>
                 </TR>
-                {showReddit && data.reddit.subreddits.map((d) => (
+                {showReddit && subreddits.map((d) => (
                   <TR key={d.slug} className="bg-slate-50/60 dark:bg-slate-800/40"><TD><SelectRow row={d} label={d.name} /></TD>
                     <TD className="pl-9"><div className="font-medium">{d.name}</div>{d.description && <div className="max-w-md truncate text-xs text-muted-foreground" data-tooltip={d.description}>{d.description}</div>}</TD>
                     <TD className="text-xs text-muted-foreground">subreddit</TD>
@@ -802,7 +828,10 @@ function PathLink({ url, showHost = false }: { url: string; showHost?: boolean }
   );
 }
 
+interface SearchSuggestion { query: string; page?: string; impressions?: number; position?: number; title_placeholder?: string }
+
 function Suggestions({ s }: { s: Record<string, any> }) {
+  const filters = useColumnFilters<SearchSuggestion>();
   const blocks: JSX.Element[] = [];
   const panel = (title: string, body: JSX.Element, key: string) => (
     <div key={key} className="rounded-md border bg-slate-50 dark:bg-slate-800/60 p-3">
@@ -823,15 +852,18 @@ function Suggestions({ s }: { s: Record<string, any> }) {
       </div>))}</div>, "topics"));
   }
   if (Array.isArray(s.queries) && s.queries.length) {
-    const queries: { query: string; page?: string; impressions?: number; position?: number; title_placeholder?: string }[] = s.queries;
+    const queries = filters.apply(s.queries, {
+      query: q => q.query, page: q => q.page, impressions: q => q.impressions, position: q => q.position, title: q => q.title_placeholder ?? "—",
+    });
     blocks.push(panel("Searches to act on", <RowSelection rows={queries} rowKey={q => JSON.stringify([q.query, q.page])}>
       <CsvExportButton filename="plan-searches.csv" rows={queries} columns={[
         { key: "query", label: "Search", value: q => q.query }, { key: "page", label: "Page", value: q => q.page },
         { key: "impressions", label: "Impressions", value: q => q.impressions }, { key: "position", label: "Position", value: q => q.position },
         { key: "title", label: "New title idea", value: q => q.title_placeholder },
       ]} />
-      <div className="overflow-auto"><table className="w-full text-xs"><thead className="sticky top-0 z-20 bg-white text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-900"><tr><th className="w-10"><SelectAllRows /></th><th className="text-left py-1">Search</th><th className="text-left">Page</th><th className="text-right">Impr.</th><th className="text-right">Pos.</th><th className="text-left pl-3">New title idea</th></tr></thead>
-      <tbody>{queries.map((q, i) => <tr key={i} className="border-t"><td><SelectRow row={q} label={q.query} /></td><td className="py-1 pr-2">{q.query}</td><td className="max-w-[14rem] truncate"><a className="text-primary hover:underline" href={q.page} target="_blank" rel="noreferrer">{q.page?.replace(/^https?:\/\/[^/]+/, "")}</a></td><td className="text-right tabular-nums">{q.impressions}</td><td className="text-right tabular-nums">{q.position}</td><td className="pl-3 text-muted-foreground">{q.title_placeholder ?? "—"}</td></tr>)}</tbody></table></div></RowSelection>, "queries"));
+      <div className="overflow-auto"><table className="w-full text-xs"><thead className="sticky top-0 z-20 bg-white text-muted-foreground shadow-[0_1px_0_0_hsl(var(--border))] dark:bg-slate-900"><tr><th className="w-10"><SelectAllRows /></th><th className="text-left py-1">Search {filters.control("query", "Search")}</th><th className="text-left">Page {filters.control("page", "Page")}</th><th className="text-right">Impr. {filters.control("impressions", "Impr.")}</th><th className="text-right">Pos. {filters.control("position", "Pos.")}</th><th className="text-left pl-3">New title idea {filters.control("title", "New title idea")}</th></tr></thead>
+      <tbody>{!queries.length && <tr><td colSpan={6} className="py-2 text-center text-muted-foreground">No matching searches.</td></tr>}
+        {queries.map((q, i) => <tr key={i} className="border-t"><td><SelectRow row={q} label={q.query} /></td><td className="py-1 pr-2">{q.query}</td><td className="max-w-[14rem] truncate"><a className="text-primary hover:underline" href={q.page} target="_blank" rel="noreferrer">{q.page?.replace(/^https?:\/\/[^/]+/, "")}</a></td><td className="text-right tabular-nums">{q.impressions}</td><td className="text-right tabular-nums">{q.position}</td><td className="pl-3 text-muted-foreground">{q.title_placeholder ?? "—"}</td></tr>)}</tbody></table></div></RowSelection>, "queries"));
   }
   if (Array.isArray(s.prompts) && s.prompts.length) {
     blocks.push(panel("Questions where AI never mentions you", <div className="space-y-3">{s.prompts.map((p: any, i: number) => (

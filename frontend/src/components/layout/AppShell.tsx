@@ -183,8 +183,7 @@ export function AppShell({ entry = false }: { entry?: boolean }) {
               className={cn(toggleStyle, "float-right ml-2 inline-flex items-center gap-1.5 text-sm font-medium")} onClick={() => setChatOpen(!chatOpen)}>
               {chatOpen ? <PanelRightClose className="h-4 w-4" /> : <><MessageCircle aria-hidden="true" className="h-4 w-4" />Ask</>}
             </button>}
-            {/* Keyed by URL so the boundary resets when you navigate away from a page that crashed. */}
-            <ErrorBoundary key={location.pathname + location.search}>
+            <ErrorBoundary key={location.pathname} search={location.search}>
               <Outlet />
             </ErrorBoundary>
           </div>

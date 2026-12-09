@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openColumnFilter } from "./table-filters";
 
 const brand = { id: "pipe-brand", slug: "mockreal", name: "MockReal", brand_name: "MockReal", settings: {}, brand_aliases: [], logo_version: null };
 const user = { id: "test-user", name: "Gary", email: "gary@example.com", role: "admin", is_active: true };
@@ -57,15 +58,16 @@ async function openJobs(page: Page, options: { runs?: unknown[] } = {}) {
   await page.goto("/brand/mockreal/jobs");
 }
 
-test("Jobs search fits its toolbar on narrow screens", async ({ page }) => {
+test("Jobs search fits its header filter on narrow screens", async ({ page }) => {
   await openJobs(page);
-  const field = page.getByPlaceholder("Search run or task name…");
-  const submit = page.getByRole("button", { name: "Search", exact: true });
+  await page.setViewportSize({ width: 320, height: 800 });
+  const panel = await openColumnFilter(page, "Pipeline");
+  const field = panel.getByRole("textbox");
+  const submit = panel.getByRole("button", { name: "Search", exact: true });
   for (const width of [320, 427]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(field).toBeVisible();
-    const toolbar = submit.locator("../..");
-    const bounds = await toolbar.boundingBox();
+    const bounds = await panel.boundingBox();
     const button = await submit.boundingBox();
     expect(button!.x + button!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
@@ -73,7 +75,7 @@ test("Jobs search fits its toolbar on narrow screens", async ({ page }) => {
   await field.fill("Scheduled");
   await submit.click();
   await expect(page.getByText("1 of 2")).toBeVisible();
-  await page.getByRole("button", { name: "Clear search" }).click();
+  await panel.getByRole("button", { name: "Clear filter" }).click();
   await expect(page.getByText("2 of 2")).toBeVisible();
 });
 
@@ -129,14 +131,23 @@ test("only one pipeline is open at a time and a running one shows progress", asy
 test("pipelines can be filtered by status, trigger and task name", async ({ page }) => {
   await openJobs(page);
   await expect(page.getByText("2 of 2")).toBeVisible();
-  const search = page.getByPlaceholder("Search run or task name…");
+  const pipeline = await openColumnFilter(page, "Pipeline");
+  const search = pipeline.getByRole("textbox");
   await search.fill("rankings");
   await search.press("Enter");
   await expect(page.getByText("1 of 2")).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "Scheduled run" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear", exact: true }).click();
-  await page.getByLabel("Filter by trigger").selectOption("schedule");
+  await pipeline.getByRole("button", { name: "Clear filter" }).click();
+  await page.keyboard.press("Escape");
+  const trigger = await openColumnFilter(page, "Trigger");
+  await trigger.getByRole("combobox").selectOption("schedule");
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("row").filter({ hasText: "Manual run" })).toHaveCount(0);
+  const status = await openColumnFilter(page, "Status");
+  await status.getByRole("combobox").selectOption("failed");
+  await expect(page.getByText("0 of 2")).toBeVisible();
+  await status.getByRole("button", { name: "Clear filter" }).click();
+  await expect(page.getByText("1 of 2")).toBeVisible();
 });
 
 test("a brand with no pipelines says so", async ({ page }) => {

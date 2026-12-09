@@ -1,3 +1,4 @@
+import { useColumnFilters } from "@/components/ui/header-filter";
 import { LlmSettings } from "@/components/LlmSettings";
 import { ProviderLabel } from "@/components/ProviderLabel";
 import { Check, Settings, Trash2 } from "lucide-react";
@@ -203,6 +204,12 @@ export function ProvidersPage() {
       && !["google_search_console", "google_analytics_4", "bing_webmaster"].includes(p.key) && p.vendor !== "Custom JSON API")
     .map(p => ({ id: p.key, name: p.display_name, provider_keys: [p.key], entries: [], fields: [], environment: [], environment_variables: [] }));
   const groups = [...(lists.data ?? []), ...bundled];
+  const filters = useColumnFilters<CredentialList>();
+  const filteredGroups = filters.apply(groups, {
+    provider: row => row.name,
+    environment: row => (row.environment_variables ?? row.environment).join(" "),
+    credentials: row => row.entries.map(e => [e.endpoint, e.preview, e.last_test ? e.last_test.ok ? "verified" : "failed" : "untested"].join(" ")).join(" "),
+  });
   const [configuring, setConfiguring] = useState<string | null>(null);
   const activeGroup = groups.find(group => group.id === configuring);
   const [deleting, setDeleting] = useState<{ group: string; id: string; name: string; preview: string } | null>(null);
@@ -215,8 +222,10 @@ export function ProvidersPage() {
     <PageHeader title="Providers" info="Saved credentials override environment variables and rotate with each use." />
     <ErrorBox error={lists.error || providers.error} />
     {lists.isLoading && <Loading />}
-    {lists.data && <Table><THead><TR><TH>Provider</TH><TH>Environment variables</TH><TH>Credentials</TH><TH className="w-px text-right">Configuration</TH></TR></THead>
-      {groupCredentialLists(groups).map(([title, rows]) => <TBody key={title} aria-label={title}>
+    {lists.data && <Table><THead><TR><TH>Provider {filters.control("provider", "Provider")}</TH>
+      <TH>Environment variables {filters.control("environment", "Environment variables")}</TH>
+      <TH>Credentials {filters.control("credentials", "Credentials")}</TH><TH className="w-px text-right">Configuration</TH></TR></THead>
+      {groupCredentialLists(filteredGroups).map(([title, rows]) => <TBody key={title} aria-label={title}>
         <TR><TH scope="rowgroup" colSpan={4} className="h-12 border-y border-border bg-muted font-semibold text-foreground dark:bg-card">
           <div className="flex min-h-12 items-center justify-between gap-2">{title}{title === "LLM" && <LlmSettings />}</div>
         </TH></TR>
@@ -257,6 +266,7 @@ export function ProvidersPage() {
             onClick={() => setConfiguring(group.id)}><Settings aria-hidden="true" className="h-4 w-4" /></Button>}</TD>
         </TR>)}
       </TBody>)}
+      {!filteredGroups.length && <TBody><TR><TD colSpan={4} className="text-center text-muted-foreground">No matching providers.</TD></TR></TBody>}
     </Table>}
     <Dialog open={!!activeGroup} onOpenChange={open => { if (!open) setConfiguring(null); }}>
       {activeGroup && <DialogContent title={`Configure ${activeGroup.name}`}

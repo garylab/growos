@@ -1,3 +1,5 @@
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { fmtRelative } from "@/lib/time";
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { useState } from "react";
 import { BrandLink as Link } from "@/components/BrandLink";
@@ -87,12 +89,24 @@ function sourceBadge(source: string | undefined) {
 
 function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; competitors: Competitor[]; domains: Domain[]; onEdit: (c: Competitor) => void }) {
   const { canEdit } = useBrandAccess();
-  const [filter, setFilter] = useState("");
+  const filters = useColumnFilters<Competitor>();
   const qc = useQueryClient();
   const { data: brand } = useBrand();
   const { data: vis } = useQuery({ queryKey: ["visibility", pid], queryFn: () => api.get<Visibility>(`/brands/${pid}/geo/visibility`) });
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/brands/${pid}/competitors/${id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["competitors", pid] }); qc.invalidateQueries({ queryKey: ["domains", pid] }); } });
-  const rows = competitors.filter((row) => !filter || `${row.name} ${row.aliases.join(" ")} ${row.notes ?? ""}`.toLowerCase().includes(filter.toLowerCase()));
+  const competitorsWithMetrics = competitors.map(competitor => {
+    const sites = domains.filter(site => site.competitor_id === competitor.id);
+    const rate = vis?.summary.competitors[competitor.name];
+    const before = vis?.previous?.competitors[competitor.name];
+    const change = rate != null && before != null ? rate - before : null;
+    const trend = change == null ? "—" : change >= 0.1 ? `gaining +${Math.round(change * 100)} pts`
+      : change <= -0.1 ? `losing ${Math.round(change * 100)} pts` : "stable";
+    return { ...competitor, sites, rate, change, trend, watched: sites.reduce((n, site) => n + (site.watch_urls?.length ?? 0), 0) };
+  });
+  const rows = filters.apply(competitorsWithMetrics, {
+    competitor: r => [r.name, r.notes, r.source], aliases: r => r.aliases, websites: r => r.sites.map(s => s.hostname),
+    mentions: r => fmtPct(r.rate, 0), trend: r => r.trend, watched: r => r.watched,
+  });
   const paged = usePaged(rows);
   if (!competitors.length) return (
     <EmptyState title="No competitors yet">
@@ -101,15 +115,20 @@ function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; c
   );
   return (
     <RowSelection rows={rows} rowKey={r => r.id}>
-      <div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter competitors…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="competitors.csv" actions={canEdit ? [{ label: "Remove", confirm: true, run: row => del.mutateAsync(row.id) }] : []} rows={rows} columns={COMPETITOR_COLUMNS} /></div></div>
+      <div className="mb-3 flex justify-end"><CsvExportButton filename="competitors.csv" actions={canEdit ? [{ label: "Remove", confirm: true, run: row => del.mutateAsync(row.id) }] : []} rows={rows} columns={COMPETITOR_COLUMNS} /></div>
       <Table>
-        <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Competitor</TH><TH>Aliases</TH><TH>Websites</TH><TH className="text-right">AI mentions</TH><TH>Trend</TH><TH className="text-right">Watched URLs</TH><TH /></TR></THead>
+        <THead><TR>
+          <TH className="w-10"><SelectAllRows /></TH>
+          <TH>Competitor{filters.control("competitor", "Competitor")}</TH>
+          <TH>Aliases{filters.control("aliases", "Aliases")}</TH>
+          <TH>Websites{filters.control("websites", "Websites")}</TH>
+          <TH className="text-right">AI mentions{filters.control("mentions", "AI mentions")}</TH>
+          <TH>Trend{filters.control("trend", "Trend")}</TH>
+          <TH className="text-right">Watched URLs{filters.control("watched", "Watched URLs")}</TH>
+          <TH /></TR></THead>
         <TBody>
           {paged.items.map((c) => {
-            const sites = domains.filter((d) => d.competitor_id === c.id);
-            const rate = vis?.summary.competitors[c.name];
-            const before = vis?.previous?.competitors[c.name];
-            const d = rate != null && before != null ? rate - before : null;
+            const { sites, rate, change, trend } = c;
             return (
               <TR key={c.id}><TD><SelectRow row={c} /></TD>
                 <TD>
@@ -119,11 +138,11 @@ function CompetitorTable({ pid, competitors, domains, onEdit }: { pid: string; c
                 <TD className="text-xs text-muted-foreground">{c.aliases.join(", ") || "—"}</TD>
                 <TD className="text-xs">{sites.length ? sites.map((s) => s.hostname).join(", ") : <span className="text-muted-foreground">—</span>}</TD>
                 <TD className="text-right tabular-nums">{rate != null ? fmtPct(rate, 0) : <span className="text-xs text-muted-foreground">—</span>}</TD>
-                <TD>{d == null ? <span className="text-xs text-muted-foreground">—</span>
-                  : d >= 0.1 ? <Badge variant="warning">gaining +{Math.round(d * 100)} pts</Badge>
-                  : d <= -0.1 ? <Badge variant="success">losing {Math.round(d * 100)} pts</Badge>
+                <TD>{change == null ? <span className="text-xs text-muted-foreground">—</span>
+                  : change >= 0.1 ? <Badge variant="warning">{trend}</Badge>
+                  : change <= -0.1 ? <Badge variant="success">{trend}</Badge>
                   : <span className="text-xs text-muted-foreground">stable</span>}</TD>
-                <TD className="text-right tabular-nums text-xs">{sites.reduce((n, s) => n + (s.watch_urls?.length ?? 0), 0)}</TD>
+                <TD className="text-right tabular-nums text-xs">{c.watched}</TD>
                 <TD className="whitespace-nowrap text-right">{canEdit && <>
                   <Button size="sm" variant="ghost" onClick={() => onEdit(c)}>Edit</Button>
                   <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Remove ${c.name}?`)) del.mutate(c.id); }}>Remove</Button>
@@ -179,7 +198,7 @@ function CompetitorForm({ pid, competitor, domains, onDone }: { pid: string; com
 /** Watched pages as one table with the same add / edit / remove buttons as the competitor list. */
 function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean; onAddDone: () => void }) {
   const { canEdit } = useBrandAccess();
-  const [filter, setFilter] = useState("");
+  const filters = useColumnFilters<WatchRow>();
   const { data: domains } = useDomains();
   const { data: competitors } = useCompetitors();
   const { data: watched } = useQuery({ queryKey: ["watched", pid], queryFn: () => api.get<Watched[]>(`/brands/${pid}/brand/watched`) });
@@ -196,7 +215,11 @@ function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean
       obs: watched?.find((w) => w.url === url),
     })));
 
-  const filteredRows = rows.filter((row) => !filter || `${row.url} ${row.hostname} ${row.competitor}`.toLowerCase().includes(filter.toLowerCase()));
+  const filteredRows = filters.apply(rows, {
+    url: r => [r.url, r.hostname], competitor: r => r.competitor, status: r => r.obs?.status_code,
+    checked: r => r.obs ? [r.obs.last_observed_at, fmtRelative(r.obs.last_observed_at)] : "never",
+    changed: r => r.obs?.changed_last_time ? "yes" : "no",
+  });
   const pagedRows = usePaged(filteredRows);
 
   const remove = (row: WatchRow) => {
@@ -213,13 +236,20 @@ function WatchedPages({ pid, adding, onAddDone }: { pid: string; adding: boolean
         <EmptyState title="No watched pages yet">Use “Add watched page” to pick the pages worth checking for changes.</EmptyState>
       ) : (
         <RowSelection rows={filteredRows} rowKey={r => JSON.stringify([r.domainId,r.url])}>
-          <div className="mb-3 flex gap-2"><SearchBox className="w-[32rem]" placeholder="Filter watched pages…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="watched-competitor-pages.csv" actions={canEdit ? [{ label: "Stop watching", confirm: true, run: async row => {
+          <div className="mb-3 flex justify-end"><CsvExportButton filename="watched-competitor-pages.csv" actions={canEdit ? [{ label: "Stop watching", confirm: true, run: async row => {
             const domains = await api.get<Domain[]>(`/brands/${pid}/domains`);
             const site = domains.find(d => d.id === row.domainId);
             if (site) await save.mutateAsync([{ id: site.id, urls: site.watch_urls.filter(url => url !== row.url) }]);
-          } }] : []} rows={filteredRows} columns={WATCH_COLUMNS} /></div></div>
+          } }] : []} rows={filteredRows} columns={WATCH_COLUMNS} /></div>
           <Table>
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>URL</TH><TH>Competitor</TH><TH>Status</TH><TH>Last checked</TH><TH>Changed last time</TH><TH /></TR></THead>
+            <THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH>URL{filters.control("url", "URL")}</TH>
+              <TH>Competitor{filters.control("competitor", "Competitor")}</TH>
+              <TH>Status{filters.control("status", "Status")}</TH>
+              <TH>Last checked{filters.control("checked", "Last checked")}</TH>
+              <TH>Changed last time{filters.control("changed", "Changed last time")}</TH>
+              <TH /></TR></THead>
             <TBody>{pagedRows.items.map((r) => (
               <TR key={`${r.domainId}:${r.url}`}><TD><SelectRow row={r} label={r.url} /></TD>
                 <TD className="text-xs max-w-md truncate" data-tooltip={r.url}>{r.url}</TD>
@@ -343,15 +373,20 @@ const CHANGE_COLUMNS: CsvColumn<Change>[] = [
 
 /** What competitors rank for, with your position beside theirs. */
 function KeywordGap({ pid }: { pid: string }) {
-  const [filter, setFilter] = useState("");
+  const filters = useColumnFilters<GapRow>();
   const [onlyGaps, setOnlyGaps] = useState(true);
   const [hideBranded, setHideBranded] = useState(true);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ["keyword-gap", pid, onlyGaps, hideBranded],
     queryFn: () => api.get<Gap>(`/brands/${pid}/seo/keyword-gap?only_gaps=${onlyGaps}&exclude_branded=${hideBranded}`),
+    placeholderData: (previous, query) => query?.queryKey[1] === pid ? previous : undefined,
     refetchInterval: 30000,
   });
-  const rows = (data?.keywords ?? []).filter((row) => !filter || row.keyword.toLowerCase().includes(filter.toLowerCase()));
+  const hosts = data?.competitor_hosts ?? [];
+  const rows = filters.apply(isPlaceholderData ? [] : data?.keywords, {
+    keyword: r => r.keyword, volume: r => fmtInt(r.search_volume), you: r => r.your_position ?? "absent",
+    ...Object.fromEntries(hosts.map(host => [`host:${host}`, (row: GapRow) => row.competitors[host]])),
+  });
   const paged = usePaged(rows);
   if (isLoading) return <Loading />;
   if (!data?.available) {
@@ -362,26 +397,31 @@ function KeywordGap({ pid }: { pid: string }) {
     </EmptyState>;
   }
   const t = data.totals!;
-  const hosts = data.competitor_hosts ?? [];
   return (
     <RowSelection rows={rows} rowKey={r => r.keyword}><div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />
-          Only keywords you do not rank for
-        </label>
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" checked={hideBranded} onChange={(e) => setHideBranded(e.target.checked)} />
-          Hide competitors' brand names
-        </label>
-        <span>{fmtInt(t.shown)} shown of {fmtInt(t.gaps)} gap(s) · {fmtInt(t.gap_volume)} searches/mo out of reach{t.branded_excluded > 0 && hideBranded && ` · ${fmtInt(t.branded_excluded)} branded hidden`} · checked {data.observed_on}</span>
-        <SearchBox className="w-[32rem]" placeholder="Filter keywords…" value={filter} onSearch={setFilter} />
+        <span>{fmtInt(rows.length)} shown of {fmtInt(t.gaps)} gap(s) · {fmtInt(t.gap_volume)} searches/mo out of reach{t.branded_excluded > 0 && hideBranded && ` · ${fmtInt(t.branded_excluded)} branded hidden`} · checked {data.observed_on}</span>
         <div className="ml-auto"><CsvExportButton filename="competitor-keyword-gap.csv" rows={rows} columns={GAP_COLUMNS} /></div>
       </div>
       <Table>
-        <THead><TR><TH className="w-10"><SelectAllRows /></TH>
-          <TH>Keyword</TH><TH className="text-right">Volume</TH><TH className="text-right">You</TH>
-          {hosts.map((h) => <TH key={h} className="text-right">{h}</TH>)}
+        <THead><TR>
+          <TH className="w-10"><SelectAllRows /></TH>
+          <TH>Keyword<HeaderFilter column="Keyword" active={hideBranded || !!filters.values.keyword} onClear={() => { setHideBranded(false); filters.clear("keyword"); }}>
+            <SearchBox placeholder="Filter keywords…" value={filters.values.keyword ?? ""} onSearch={value => filters.set("keyword", value)} />
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={hideBranded} onChange={(e) => setHideBranded(e.target.checked)} />
+              Hide competitors' brand names
+            </label>
+          </HeaderFilter></TH>
+          <TH className="text-right">Volume{filters.control("volume", "Volume")}</TH>
+          <TH className="text-right">You<HeaderFilter column="You" active={onlyGaps || !!filters.values.you} onClear={() => { setOnlyGaps(false); filters.clear("you"); }}>
+            <SearchBox placeholder="Filter your positions…" value={filters.values.you ?? ""} onSearch={value => filters.set("you", value)} />
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} />
+              Only keywords you do not rank for
+            </label>
+          </HeaderFilter></TH>
+          {hosts.map((h) => <TH key={h} className="text-right">{h}{filters.control(`host:${h}`, h)}</TH>)}
         </TR></THead>
         <TBody>{paged.items.map((k) => (
           <TR key={k.keyword}><TD><SelectRow row={k} /></TD>

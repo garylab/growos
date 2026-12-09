@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Select, Textarea } from "@/components/ui/input";
-import { SearchBox } from "@/components/ui/search-box";
+import { useColumnFilters } from "@/components/ui/header-filter";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { Pagination, usePaged } from "@/components/ui/pagination";
 import { CsvExportButton, type CsvColumn } from "@/components/ui/csv-export";
@@ -103,8 +103,12 @@ function sourceLabel(source: string | null): string {
 
 function CandidateTable({ keywords, onPromote, onDelete, busy }: { keywords: Keyword[]; onPromote: (id: string) => Promise<unknown>; onDelete: (id: string) => Promise<unknown>; busy: boolean }) {
   const { canEdit } = useBrandAccess();
-  const [filter, setFilter] = useState("");
-  const rows = keywords.filter((row) => !filter || `${row.text} ${row.source ?? ""} ${(row.tags ?? []).join(" ")}`.toLowerCase().includes(filter.toLowerCase()));
+  const filters = useColumnFilters<Keyword>();
+  const rows = filters.apply(keywords, {
+    keyword: row => row.text,
+    source: row => [sourceLabel(row.source), row.source],
+    seed: row => row.tags,
+  });
   const paged = usePaged(rows, 25);
   const columns: CsvColumn<Keyword>[] = [
     { key: "keyword", label: "Keyword", value: (row) => row.text }, { key: "source", label: "Found via", value: (row) => row.source },
@@ -112,8 +116,14 @@ function CandidateTable({ keywords, onPromote, onDelete, busy }: { keywords: Key
     { key: "language", label: "Language", value: (row) => row.language },
   ];
   return <RowSelection rows={rows} rowKey={r => r.id}>
-    <div className="mb-3 flex gap-2"><SearchBox className="w-56 max-w-full" placeholder="Filter inspiration…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="keyword-inspiration.csv" actions={canEdit ? [{ label: "Make target", run: row => onPromote(row.id) }, { label: "Discard", confirm: true, run: row => onDelete(row.id) }] : []} rows={rows} columns={columns} /></div></div>
-    <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Keyword</TH><TH>Found via</TH><TH>From seed</TH><TH /></TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
+    <div className="mb-3 flex gap-2"><div className="ml-auto"><CsvExportButton filename="keyword-inspiration.csv" actions={canEdit ? [{ label: "Make target", run: row => onPromote(row.id) }, { label: "Discard", confirm: true, run: row => onDelete(row.id) }] : []} rows={rows} columns={columns} /></div></div>
+    <Table><THead><TR>
+      <TH className="w-10"><SelectAllRows /></TH>
+      <TH>Keyword{filters.control("keyword", "Keyword")}</TH>
+      <TH>Found via{filters.control("source", "Found via")}</TH>
+      <TH>From seed{filters.control("seed", "From seed")}</TH>
+      <TH />
+    </TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
       <TD className="text-sm">{keyword.text}</TD><TD className="text-xs text-muted-foreground">{sourceLabel(keyword.source)}</TD>
       <TD className="text-xs text-muted-foreground">{(keyword.tags ?? []).find((tag) => tag.startsWith("seed:"))?.slice(5)
         ?? (keyword.tags ?? []).find((tag) => tag.startsWith("why:"))?.slice(4)
@@ -125,10 +135,16 @@ function CandidateTable({ keywords, onPromote, onDelete, busy }: { keywords: Key
 
 function KeywordTable({ pid, keywords, onDelete }: { pid: string; keywords: Keyword[]; onDelete: (id: string) => Promise<unknown> }) {
   const { canEdit } = useBrandAccess();
-  const [filter, setFilter] = useState("");
+  const filters = useColumnFilters<Keyword & { m?: NonNullable<KeywordMetrics["keywords"]>[number] }>();
   const { data } = useQuery({ queryKey: ["keyword-metrics", pid], queryFn: () => api.get<KeywordMetrics>(`/brands/${pid}/seo/keyword-metrics`), enabled: !!pid });
   const priced = new Map((data?.keywords ?? []).map((keyword) => [keyword.id, keyword]));
-  const rows = keywords.map((keyword) => ({ ...keyword, m: priced.get(keyword.id) })).filter((row) => !filter || `${row.text} ${row.m?.intent ?? ""} ${row.country} ${row.language}`.toLowerCase().includes(filter.toLowerCase()));
+  const rows = filters.apply(keywords.map(keyword => ({ ...keyword, m: priced.get(keyword.id) })), {
+    keyword: row => [row.text, row.language, row.country, `${row.language}-${row.country}`],
+    volume: row => [row.m?.search_volume, fmtInt(row.m?.search_volume), row.m?.volume_change],
+    difficulty: row => [row.m?.difficulty, fmtNum(row.m?.difficulty, 0)],
+    cpc: row => row.m?.cpc != null ? `$${row.m.cpc.toFixed(2)}` : "—",
+    intent: row => row.m?.intent, priority: row => `${row.importance}/5`,
+  });
   const paged = usePaged(rows, 25);
   const columns: CsvColumn<(typeof rows)[number]>[] = [
     { key: "keyword", label: "Keyword", value: (row) => row.text }, { key: "volume", label: "Volume", value: (row) => row.m?.search_volume },
@@ -139,8 +155,17 @@ function KeywordTable({ pid, keywords, onDelete }: { pid: string; keywords: Keyw
   return <RowSelection rows={rows} rowKey={r => r.id}>
     {data?.available ? <p className="text-xs text-muted-foreground">{data.provider} · {data.observed_on} · {fmtInt(data.totals!.total_volume)} searches/mo across {data.totals!.keywords} priced keyword(s){data.totals!.unpriced > 0 && ` · ${data.totals!.unpriced} not priced yet`}</p>
       : !data?.connected_provider && <p className="text-xs text-muted-foreground">Connect a provider under Providers → Keyword & SERP data to see volume, difficulty and CPC.</p>}
-    <div className="mb-3 flex gap-2"><SearchBox className="w-56 max-w-full" placeholder="Filter keywords…" value={filter} onSearch={setFilter} /><div className="ml-auto"><CsvExportButton filename="target-keywords.csv" actions={canEdit ? [{ label: "Remove", confirm: true, run: row => onDelete(row.id) }] : []} rows={rows} columns={columns} /></div></div>
-    <Table><THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Keyword</TH><TH className="text-right">Volume</TH><TH className="text-right">Difficulty</TH><TH className="text-right">CPC</TH><TH>Intent</TH><TH className="text-right">Priority</TH><TH /></TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
+    <div className="mb-3 flex gap-2"><div className="ml-auto"><CsvExportButton filename="target-keywords.csv" actions={canEdit ? [{ label: "Remove", confirm: true, run: row => onDelete(row.id) }] : []} rows={rows} columns={columns} /></div></div>
+    <Table><THead><TR>
+      <TH className="w-10"><SelectAllRows /></TH>
+      <TH>Keyword{filters.control("keyword", "Keyword")}</TH>
+      <TH className="text-right">Volume{filters.control("volume", "Volume")}</TH>
+      <TH className="text-right">Difficulty{filters.control("difficulty", "Difficulty")}</TH>
+      <TH className="text-right">CPC{filters.control("cpc", "CPC")}</TH>
+      <TH>Intent{filters.control("intent", "Intent")}</TH>
+      <TH className="text-right">Priority{filters.control("priority", "Priority")}</TH>
+      <TH />
+    </TR></THead><TBody>{paged.items.map((keyword) => <TR key={keyword.id}><TD><SelectRow row={keyword} label={keyword.text} /></TD>
       <TD className="text-sm">{keyword.text}<div className="text-xs text-muted-foreground">{keyword.language}-{keyword.country}</div></TD>
       <TD className="text-right tabular-nums">{keyword.m?.search_volume != null ? fmtInt(keyword.m.search_volume) : <span className="text-xs text-muted-foreground">—</span>}{!!keyword.m?.volume_change && <div className={`text-xs ${keyword.m.volume_change > 0 ? "text-emerald-600" : "text-red-600"}`}>{keyword.m.volume_change > 0 ? "+" : ""}{fmtInt(keyword.m.volume_change)}</div>}</TD>
       <TD className="text-right tabular-nums">{keyword.m?.difficulty != null ? fmtNum(keyword.m.difficulty, 0) : <span className="text-xs text-muted-foreground">—</span>}</TD>

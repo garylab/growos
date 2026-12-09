@@ -1,7 +1,8 @@
 import { RowSelection, SelectAllRows, SelectRow } from "@/components/ui/row-selection";
 import { SearchChanges } from "@/components/SearchChanges";
-import { ChevronDown } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { HeaderFilter, useColumnFilters } from "@/components/ui/header-filter";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearchParams } from "react-router-dom";
 import { BrandLink as Link } from "@/components/BrandLink";
@@ -56,15 +57,7 @@ export function SeoPage() {
   const [searchDays, setSearchDays] = useState(28);
   const domain = primaries.find((d) => d.id === domainId) ?? primaries[0];
   const tab = useActiveTab(SEO_TABS, "audit-and-pages");
-  // Rankings engine lives here so its picker can sit in the page header; the query is shared (same key) with
-  // RankingsTab, so react-query runs it once. Scoped to the rankings tab.
   const [rankEngine, setRankEngine] = useState("");
-  const rankings = useQuery({
-    queryKey: ["rankings", pid, domain?.id, rankEngine],
-    queryFn: () => api.get<Rankings>(`/brands/${pid}/seo/domains/${domain!.id}/rankings${rankEngine ? `?provider_key=${rankEngine}` : ""}`),
-    enabled: tab === "rankings" && !!domain,
-    refetchInterval: 30000,
-  });
   if (!domains) return <Loading />;
   if (!domain) return <EmptyState title="No website yet">Add your website under <Link className="text-primary underline" to="/settings">Settings</Link>.</EmptyState>;
   return (
@@ -76,12 +69,6 @@ export function SeoPage() {
           <>
             {primaries.length > 1 && <Select className="w-56" value={domain.id} onChange={(e) => setDomainId(e.target.value)}>{primaries.map((d) => <option key={d.id} value={d.id}>{d.hostname}</option>)}</Select>}
             {tab === "search-performance" && <Select className="w-36" value={searchDays} onChange={(e) => setSearchDays(Number(e.target.value))}>{[7, 28, 90, 180].map((d) => <option key={d} value={d}>Last {d} days</option>)}</Select>}
-            {tab === "rankings" && (rankings.data?.providers?.length ?? 0) > 1 && (
-              <Select className="w-48" value={rankEngine} onChange={(e) => setRankEngine(e.target.value)}>
-                <option value="">All search engines</option>
-                {rankings.data!.providers!.map((k) => <option key={k} value={k}>{k}</option>)}
-              </Select>
-            )}
           </>
         }
       />
@@ -89,7 +76,7 @@ export function SeoPage() {
       {tab === "search-performance" && <SearchTab pid={pid} domain={domain} days={searchDays} />}
       {tab === "page-performance" && <PerformanceTab pid={pid} domain={domain} />}
       {tab === "backlinks" && <BacklinksTab pid={pid} domain={domain} />}
-      {tab === "rankings" && <RankingsTab pid={pid} domain={domain} engine={rankEngine} />}
+      {tab === "rankings" && <RankingsTab pid={pid} domain={domain} engine={rankEngine} onEngineChange={setRankEngine} />}
       {tab === "keywords" && <TargetKeywordsTab pid={pid} />}
       {tab === "history" && <HistoryTab pid={pid} domain={domain} />}
     </div>
@@ -119,8 +106,8 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
   const { view } = useParams<{ view?: string }>();
   const auditView = view === "pages" ? "pages" : "findings";
   const [findingFilter, setFindingFilter] = useState<{ severity: string; codes: string[] }>({ severity: "", codes: [] });
-  const [issueTypesOpen, setIssueTypesOpen] = useState(false);
-  const issueTypesRef = useRef<HTMLDetailsElement>(null);
+  const findingColumns = useColumnFilters<Finding>();
+  const pageColumns = useColumnFilters<Page>();
   const [pageFilter, setPageFilter] = useState({ q: "", status: "", minScore: "", maxScore: "", issues: "" });
   const [pageSort, setPageSort] = useState<{ key: PageSortKey; direction: SortDirection }>({ key: "seo_score", direction: "asc" });
   const [issuePage, setIssuePage] = useState<Page | null>(null);
@@ -128,10 +115,11 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
   const { data: pages } = useQuery({ queryKey: ["pages", run?.id], queryFn: () => api.get<Page[]>(`/brands/${pid}/seo/crawls/${run!.id}/pages?limit=2000`), enabled: !!run });
   const { data: inspectable } = useQuery({ queryKey: ["inspectable", run?.id], queryFn: () => api.get<Inspectable>(`/brands/${pid}/seo/crawls/${run!.id}/inspectable`), enabled: !!run });
   const [inspecting, setInspecting] = useState<{ code: string; label: string } | null>(null);
-  const findings = useMemo(() => (allFindings ?? []).filter((finding) =>
+  const severityAndCodes = useMemo(() => (allFindings ?? []).filter((finding) =>
     (!findingFilter.severity || finding.severity === findingFilter.severity)
     && (!findingFilter.codes.length || findingFilter.codes.includes(finding.code)),
   ), [allFindings, findingFilter]);
+  const findings = findingColumns.apply(severityAndCodes, { url: r => r.url ?? "whole site", category: r => r.category });
   const findingsByUrl = useMemo(() => {
     const grouped = new Map<string, Finding[]>();
     for (const finding of allFindings ?? []) {
@@ -142,7 +130,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
     }
     return grouped;
   }, [allFindings]);
-  const filteredPages = useMemo(() => {
+  const sortedPages = useMemo(() => {
     const q = pageFilter.q.trim().toLowerCase();
     const minScore = pageFilter.minScore === "" ? null : Number(pageFilter.minScore);
     const maxScore = pageFilter.maxScore === "" ? null : Number(pageFilter.maxScore);
@@ -163,6 +151,10 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
       return pageSort.direction === "asc" ? result : -result;
     });
   }, [pages, pageFilter, pageSort]);
+  const filteredPages = pageColumns.apply(sortedPages, {
+    title: p => p.title ?? "missing", description: p => p.meta_description ?? "missing",
+    h1: p => p.h1 ?? "missing", time: p => p.response_time_ms != null ? `${p.response_time_ms} ms` : "",
+  });
   const pageCsvColumns = useMemo<CsvColumn<Page>[]>(() => [
     { key: "score", label: "Score", value: (page) => page.seo_score },
     { key: "url", label: "URL", value: (page) => page.url },
@@ -180,23 +172,13 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
   const issuePageFindings = useMemo(() => issuePage ? findingsByUrl.get(issuePage.url) ?? [] : [], [findingsByUrl, issuePage]);
   const pagedFindings = usePaged(findings);
   const pagedPages = usePaged(filteredPages);
-  useEffect(() => {
-    if (!issueTypesOpen) return;
-    const closeOutside = (event: PointerEvent | FocusEvent) => {
-      if (!issueTypesRef.current?.contains(event.target as Node)) setIssueTypesOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setIssueTypesOpen(false);
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("focusin", closeOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("focusin", closeOutside);
-      document.removeEventListener("keydown", closeOnEscape);
-    };
-  }, [issueTypesOpen]);
+  function sortControl(key: PageSortKey, label: string) {
+    const Icon = pageSort.key !== key ? ArrowUpDown : pageSort.direction === "asc" ? ArrowUp : ArrowDown;
+    return <button type="button" aria-label={`Sort ${label}`} className="inline-flex h-6 w-6 items-center justify-center rounded align-middle hover:bg-accent"
+      onClick={() => setPageSort({ key, direction: pageSort.key === key && pageSort.direction === "asc" ? "desc" : "asc" })}>
+      <Icon aria-hidden="true" className="h-3.5 w-3.5" />
+    </button>;
+  }
   if (isLoading) return <Loading />;
   if (!run) return <EmptyState title="No completed crawl yet">Use <b>Run</b> in the sidebar to create the first audit.</EmptyState>;
   const cats = run.quality_scores.categories ?? [];
@@ -227,16 +209,16 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
 
       {auditView === "findings" && <RowSelection rows={findings} rowKey={r => r.id}><div>
           <div className="flex flex-wrap gap-2 mb-3">
-            <details ref={issueTypesRef} open={issueTypesOpen} onToggle={(event) => setIssueTypesOpen(event.currentTarget.open)} className="group relative">
-              <summary className="flex h-9 min-w-48 cursor-pointer list-none items-center justify-between gap-3 rounded-md border bg-white py-1 pl-3 pr-1.5 text-sm shadow-sm dark:bg-slate-900 [&::-webkit-details-marker]:hidden">
-                <span>{findingFilter.codes.length ? `${findingFilter.codes.length} issue types` : "All issue types"}</span>
-                <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="absolute left-0 z-30 mt-1 max-h-80 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border bg-white p-2 shadow-lg dark:bg-slate-900">
-                <div className="mb-1 flex items-center justify-between border-b px-2 pb-2">
-                  <span className="text-xs text-muted-foreground">Select multiple issue types</span>
-                  {findingFilter.codes.length > 0 && <Button size="sm" variant="ghost" onClick={() => setFindingFilter({ ...findingFilter, codes: [] })}>Clear</Button>}
-                </div>
+            <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-audit-findings.csv`} rows={findings} columns={FINDING_CSV_COLUMNS} /></div>
+          </div>
+          <Table containerClassName="rounded-none border-0">
+            <THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH>Severity<HeaderFilter column="Severity" active={!!findingFilter.severity} onClear={() => setFindingFilter({ ...findingFilter, severity: "" })}>
+                <Select className="w-40" value={findingFilter.severity} onChange={(e) => setFindingFilter({ ...findingFilter, severity: e.target.value })}><option value="">All severities</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="info">Info</option></Select>
+              </HeaderFilter></TH>
+              <TH>Issue<HeaderFilter column="Issue" active={findingFilter.codes.length > 0} onClear={() => setFindingFilter({ ...findingFilter, codes: [] })}>
+                <span className="text-xs text-muted-foreground">Issue types</span>
                 {codes.map(([code, info]) => {
                   const selected = findingFilter.codes.includes(code);
                   const insp = inspectable?.codes?.[code];
@@ -251,13 +233,10 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
                     </div>
                   );
                 })}
-              </div>
-            </details>
-            <Select className="w-40" value={findingFilter.severity} onChange={(e) => setFindingFilter({ ...findingFilter, severity: e.target.value })}><option value="">All severities</option><option value="critical">Critical</option><option value="warning">Warning</option><option value="info">Info</option></Select>
-            <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-audit-findings.csv`} rows={findings} columns={FINDING_CSV_COLUMNS} /></div>
-          </div>
-          <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Severity</TH><TH>Issue</TH><TH>URL</TH><TH>Category</TH></TR></THead>
+              </HeaderFilter></TH>
+              <TH>URL{findingColumns.control("url", "URL")}</TH>
+              <TH>Category{findingColumns.control("category", "Category")}</TH>
+            </TR></THead>
             <TBody>{pagedFindings.items.map((f) => <TR key={f.id}><TD><SelectRow row={f} /></TD><TD><StatusBadge status={f.severity} /></TD><TD>{f.message}</TD><TD className="max-w-xs truncate text-xs">{f.url ? <a className="text-primary hover:underline" href={f.url} target="_blank" rel="noreferrer">{f.url.replace(domain.base_url, "/")}</a> : <span className="text-muted-foreground">whole site</span>}</TD><TD className="text-xs text-muted-foreground">{f.category}</TD></TR>)}</TBody>
           </Table>
           <Pagination state={pagedFindings} label="findings" />
@@ -265,11 +244,6 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
 
       {auditView === "pages" && <RowSelection rows={filteredPages} rowKey={r => r.id}><div>
           <div className="mb-3 flex flex-wrap gap-2">
-            <Select className="w-32" value={pageFilter.status} onChange={(e) => setPageFilter({ ...pageFilter, status: e.target.value })}><option value="">All statuses</option>{pageStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</Select>
-            <Select className="w-36" value={pageFilter.issues} onChange={(e) => setPageFilter({ ...pageFilter, issues: e.target.value })}><option value="">All issues</option><option value="with">With issues</option><option value="without">Without issues</option></Select>
-            <Input type="number" min={0} max={100} className="w-28" placeholder="Min score" value={pageFilter.minScore} onChange={(e) => setPageFilter({ ...pageFilter, minScore: e.target.value })} />
-            <Input type="number" min={0} max={100} className="w-28" placeholder="Max score" value={pageFilter.maxScore} onChange={(e) => setPageFilter({ ...pageFilter, maxScore: e.target.value })} />
-            <SearchBox className="w-[32rem]" placeholder="Filter by URL…" value={pageFilter.q} onSearch={(v) => setPageFilter({ ...pageFilter, q: v })} />
             <div className="ml-auto"><CsvExportButton
               filename={`${domain.hostname}-audit-pages.csv`}
               rows={filteredPages}
@@ -278,13 +252,25 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
             /></div>
           </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH>
-              <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "seo_score", direction: pageSort.key === "seo_score" && pageSort.direction === "asc" ? "desc" : "asc" })}>Score {pageSort.key === "seo_score" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
-              <TH>URL</TH>
-              <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "findings", direction: pageSort.key === "findings" && pageSort.direction === "asc" ? "desc" : "asc" })}>Issues {pageSort.key === "findings" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
-              <TH>Title</TH><TH>Meta description</TH><TH>H1</TH>
-              <TH><button className="hover:text-foreground" onClick={() => setPageSort({ key: "status_code", direction: pageSort.key === "status_code" && pageSort.direction === "asc" ? "desc" : "asc" })}>Status {pageSort.key === "status_code" ? (pageSort.direction === "asc" ? "↑" : "↓") : ""}</button></TH>
-              <TH>Time</TH>
+            <THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH aria-sort={pageSort.key === "seo_score" ? (pageSort.direction === "asc" ? "ascending" : "descending") : "none"}>Score<HeaderFilter column="Score" active={!!(pageFilter.minScore || pageFilter.maxScore)} onClear={() => setPageFilter({ ...pageFilter, minScore: "", maxScore: "" })}>
+                <Input type="number" min={0} max={100} className="w-28" placeholder="Min score" value={pageFilter.minScore} onChange={(e) => setPageFilter({ ...pageFilter, minScore: e.target.value })} />
+                <Input type="number" min={0} max={100} className="w-28" placeholder="Max score" value={pageFilter.maxScore} onChange={(e) => setPageFilter({ ...pageFilter, maxScore: e.target.value })} />
+              </HeaderFilter>{sortControl("seo_score", "Score")}</TH>
+              <TH>URL<HeaderFilter column="URL" active={!!pageFilter.q} onClear={() => setPageFilter({ ...pageFilter, q: "" })}>
+                <SearchBox placeholder="Filter by URL…" value={pageFilter.q} onSearch={(v) => setPageFilter({ ...pageFilter, q: v })} />
+              </HeaderFilter></TH>
+              <TH aria-sort={pageSort.key === "findings" ? (pageSort.direction === "asc" ? "ascending" : "descending") : "none"}>Issues<HeaderFilter column="Issues" active={!!pageFilter.issues} onClear={() => setPageFilter({ ...pageFilter, issues: "" })}>
+                <Select className="w-36" value={pageFilter.issues} onChange={(e) => setPageFilter({ ...pageFilter, issues: e.target.value })}><option value="">All issues</option><option value="with">With issues</option><option value="without">Without issues</option></Select>
+              </HeaderFilter>{sortControl("findings", "Issues")}</TH>
+              <TH>Title{pageColumns.control("title", "Title")}</TH>
+              <TH>Meta description{pageColumns.control("description", "Meta description")}</TH>
+              <TH>H1{pageColumns.control("h1", "H1")}</TH>
+              <TH aria-sort={pageSort.key === "status_code" ? (pageSort.direction === "asc" ? "ascending" : "descending") : "none"}>Status<HeaderFilter column="Status" active={!!pageFilter.status} onClear={() => setPageFilter({ ...pageFilter, status: "" })}>
+                <Select className="w-32" value={pageFilter.status} onChange={(e) => setPageFilter({ ...pageFilter, status: e.target.value })}><option value="">All statuses</option>{pageStatuses.map((status) => <option key={status} value={status}>{status}</option>)}</Select>
+              </HeaderFilter>{sortControl("status_code", "Status")}</TH>
+              <TH>Time{pageColumns.control("time", "Time")}</TH>
             </TR></THead>
             <TBody>{pagedPages.items.map((p) => <TR key={p.id}><TD><SelectRow row={p} /></TD><TD className="tabular-nums font-medium">{p.seo_score ?? "—"}</TD><TD className="max-w-xs truncate text-xs"><a className="text-primary hover:underline" href={p.url} target="_blank" rel="noreferrer">{p.path}</a>{p.robots_index === false && <Badge variant="muted" className="ml-1">noindex</Badge>}</TD><TD className="text-xs">{p.findings > 0 ? <button className="font-medium text-primary hover:underline" onClick={() => setIssuePage(p)}>{p.findings}</button> : 0}</TD><TD className="max-w-xs truncate text-xs" data-tooltip={p.title ?? ""}>{p.title ?? <span className="text-red-600">missing</span>}</TD><TD className="max-w-xs truncate text-xs" data-tooltip={p.meta_description ?? ""}>{p.meta_description ?? <span className="text-amber-600">missing</span>}</TD><TD className="max-w-[10rem] truncate text-xs">{p.h1 ?? <span className="text-amber-600">missing</span>}</TD><TD className="text-xs">{p.status_code}</TD><TD className="text-xs tabular-nums">{p.response_time_ms} ms</TD></TR>)}</TBody>
           </Table>
@@ -313,6 +299,7 @@ function AuditTab({ pid, domain }: { pid: string; domain: Domain }) {
 }
 
 function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; code: string; base: string }) {
+  const filters = useColumnFilters<InspectIssue>();
   const [limit, setLimit] = useState(25);
   const { data, isFetching, error, refetch } = useQuery({
     queryKey: ["inspect", runId, code, limit],
@@ -321,13 +308,17 @@ function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; 
   if (isFetching) return <Loading label="Checking pages live…" />;
   if (error) return <ErrorBox error={error} />;
   if (!data) return null;
+  const rows = filters.apply(data.issues, {
+    page: i => i.url, detail: i => i.detail, where: i => [i.element, i.snippet, i.extra?.sequence],
+    fix: i => [i.extra?.fix, i.extra?.content_encoding],
+  });
   return (
-    <RowSelection rows={data.issues} rowKey={r => JSON.stringify(r)}><div className="space-y-3">
+    <RowSelection rows={rows} rowKey={r => JSON.stringify(r)}><div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span><b>{data.pages_with_issues}</b> of {data.checked} checked page(s) affected · {data.pages_clean} clean</span>
         <Select className="w-40 ml-auto" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>{[10, 25, 40, 60].map((n) => <option key={n} value={n}>check {n} pages</option>)}</Select>
         <Button size="sm" variant="outline" onClick={() => refetch()}>Re-check</Button>
-        <CsvExportButton filename="inspected-issues.csv" rows={data.issues} columns={[
+        <CsvExportButton filename="inspected-issues.csv" rows={rows} columns={[
           { key: "url", label: "Page", value: i => i.url }, { key: "detail", label: "Issue", value: i => i.detail },
           { key: "element", label: "Element", value: i => i.element }, { key: "snippet", label: "Snippet", value: i => i.snippet },
           { key: "fix", label: "Fix", value: i => i.extra?.fix },
@@ -340,8 +331,14 @@ function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; 
         </div>
       ) : (
         <Table containerClassName="rounded-none border-0">
-          <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Page</TH><TH>What is wrong</TH><TH>Where</TH><TH>Fix</TH></TR></THead>
-          <TBody>{data.issues.map((i, n) => (
+          <THead><TR>
+            <TH className="w-10"><SelectAllRows /></TH>
+            <TH>Page{filters.control("page", "Page")}</TH>
+            <TH>What is wrong{filters.control("detail", "What is wrong")}</TH>
+            <TH>Where{filters.control("where", "Where")}</TH>
+            <TH>Fix{filters.control("fix", "Fix")}</TH>
+          </TR></THead>
+          <TBody>{rows.map((i, n) => (
             <TR key={n}><TD><SelectRow row={i} /></TD>
               <TD className="max-w-[14rem] truncate text-xs"><a className="text-primary hover:underline" href={i.url} target="_blank" rel="noreferrer">{i.url.replace(base.replace(/\/$/, ""), "") || "/"}</a></TD>
               <TD className="text-xs">{i.detail}</TD>
@@ -356,15 +353,11 @@ function InspectPanel({ pid, runId, code, base }: { pid: string; runId: string; 
 }
 
 function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: number }) {
-  const [reportFilter, setReportFilter] = useState("");
   const { view } = useParams<{ view?: string }>();
   const searchView = (["top-queries", "top-landing-pages", "query-pages", "bing"] as const).find((item) => item === view) ?? "top-queries";
   const { data, isLoading } = useQuery({ queryKey: ["search", pid, domain.id, days], queryFn: () => api.get<Search>(`/brands/${pid}/seo/domains/${domain.id}/search?days=${days}`) });
-  const matchReport = (value: string | undefined) => !reportFilter || (value ?? "").toLowerCase().includes(reportFilter.toLowerCase());
-  const topQueries = (data?.top_queries ?? []).filter((row) => matchReport(row.query));
-  const topPages = (data?.top_pages ?? []).filter((row) => matchReport(row.page));
-  const queryPages = (data?.query_pages ?? []).filter((row) => matchReport(`${row.query ?? ""} ${row.page ?? ""}`));
-  const reportRows = searchView === "query-pages" ? queryPages : searchView === "top-landing-pages" ? topPages : topQueries;
+  const keyField = searchView === "top-landing-pages" ? "page" : "query";
+  const reportRows = searchView === "query-pages" ? data?.query_pages : keyField === "page" ? data?.top_pages : data?.top_queries;
   if (isLoading) return <Loading />;
   if (!data?.available) {
     return (
@@ -396,21 +389,10 @@ function SearchTab({ pid, domain, days }: { pid: string; domain: Domain; days: n
           </Link>
         ))}
       </nav>
-      <RowSelection key={searchView} rows={reportRows} rowKey={r => JSON.stringify([r.query, r.page])}>
-      <div className="flex items-center gap-2">
-        <SearchBox className="w-[32rem]" placeholder={searchView === "query-pages" ? "Filter queries or pages…" : "Filter current report…"} value={reportFilter} onSearch={setReportFilter} />
-        <div className="ml-auto">
-          {searchView === "top-queries" && <CsvExportButton filename={`${domain.hostname}-top-queries.csv`} rows={topQueries} columns={rowCsvColumns("query")} />}
-          {searchView === "top-landing-pages" && <CsvExportButton filename={`${domain.hostname}-top-landing-pages.csv`} rows={topPages} columns={rowCsvColumns("page")} />}
-          {searchView === "query-pages" && <CsvExportButton filename={`${domain.hostname}-query-pages.csv`} rows={queryPages} columns={rowCsvColumns("query", "page")} />}
-
-        </div>
-      </div>
-      {searchView === "top-queries" && <RowTable rows={topQueries} keyField="query" />}
-      {searchView === "top-landing-pages" && <RowTable rows={topPages} keyField="page" />}
-      {searchView === "query-pages" && <RowTable rows={queryPages} keyField="query" secondary="page" />}
-      </RowSelection>
-      {searchView === "bing" && <BingPanel pid={pid} domain={domain} days={days} filter={reportFilter} />}
+      {searchView === "bing" ? <BingPanel pid={pid} domain={domain} days={days} />
+        : <RowTable key={searchView} source={reportRows ?? []} keyField={keyField}
+                    secondary={searchView === "query-pages" ? "page" : undefined}
+                    filename={`${domain.hostname}-${searchView}.csv`} />}
     </div>
   );
 }
@@ -426,13 +408,18 @@ interface BingSearch {
 }
 
 /** Bing shown next to Google, never added to it — see the note the API returns with the aggregates. */
-function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Domain; days: number; filter?: string }) {
+function BingPanel({ pid, domain, days }: { pid: string; domain: Domain; days: number }) {
   const { data } = useQuery({ queryKey: ["bing", pid, domain.id, days], queryFn: () => api.get<BingSearch>(`/brands/${pid}/seo/domains/${domain.id}/search/bing?days=${days}`) });
+  const queryFilters = useColumnFilters<BingRow>();
+  const pageFilters = useColumnFilters<BingRow>();
   if (!data) return null;
-  const rows = [
-    ...(data.top_queries ?? []).map(row => ({ ...row, type: "Query" })),
-    ...(data.top_pages ?? []).map(row => ({ ...row, type: "Page" })),
-  ].filter(row => row.key.toLowerCase().includes(filter.toLowerCase()));
+  const columns = {
+    item: (r: BingRow) => r.key, clicks: (r: BingRow) => [r.clicks, fmtInt(r.clicks)],
+    impressions: (r: BingRow) => [r.impressions, fmtInt(r.impressions)], position: (r: BingRow) => fmtNum(r.position),
+  };
+  const queries = queryFilters.apply(data.top_queries, columns).map(row => ({ ...row, type: "Query" }));
+  const pages = pageFilters.apply(data.top_pages, columns).map(row => ({ ...row, type: "Page" }));
+  const rows = [...queries, ...pages];
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -454,8 +441,8 @@ function BingPanel({ pid, domain, days, filter = "" }: { pid: string; domain: Do
             <RowSelection rows={rows} rowKey={r => JSON.stringify([r.type, r.key])}>
             <CsvExportButton filename={`${domain.hostname}-bing-search-performance.csv`} rows={rows} columns={BING_EXPORT_CSV_COLUMNS} />
             <div className="grid lg:grid-cols-2 gap-4">
-              <BingRows title="Top queries" rows={rows.filter(row => row.type === "Query")} />
-              <BingRows title="Top pages" rows={rows.filter(row => row.type === "Page")} />
+              <BingRows title="Top queries" itemLabel="Query" rows={queries} control={queryFilters.control} />
+              <BingRows title="Top pages" itemLabel="Page" rows={pages} control={pageFilters.control} />
             </div>
             </RowSelection>
             {data.aggregate_window && <p className="text-xs text-muted-foreground">{data.aggregate_window.note}{data.aggregate_window.as_of ? ` Stamped ${data.aggregate_window.as_of}.` : ""}</p>}
@@ -473,13 +460,19 @@ const BING_EXPORT_CSV_COLUMNS: CsvColumn<BingExportRow>[] = [
   { key: "position", label: "Position", value: (row) => row.position },
 ];
 
-function BingRows({ title, rows }: { title: string; rows: BingRow[] }) {
+function BingRows({ title, itemLabel, rows, control }: { title: string; itemLabel: string; rows: BingRow[]; control: ReturnType<typeof useColumnFilters<BingRow>>["control"] }) {
   const paged = usePaged(rows);
   return (
     <div>
       <div className="mb-2 text-xs font-medium text-muted-foreground">{title}</div>
       <Table containerClassName="rounded-none border-0">
-        <THead><TR><TH className="w-10"><SelectAllRows rows={rows} /></TH><TH /><TH className="text-right">Clicks</TH><TH className="text-right">Impr.</TH><TH className="text-right">Pos.</TH></TR></THead>
+        <THead><TR>
+          <TH className="w-10"><SelectAllRows rows={rows} /></TH>
+          <TH>{itemLabel}{control("item", itemLabel)}</TH>
+          <TH className="text-right">Clicks{control("clicks", "Clicks")}</TH>
+          <TH className="text-right">Impr.{control("impressions", "Impr.")}</TH>
+          <TH className="text-right">Pos.{control("position", "Pos.")}</TH>
+        </TR></THead>
         <TBody>{paged.items.map((r, i) => <TR key={i}><TD><SelectRow row={r} /></TD><TD className="max-w-xs truncate text-xs">{r.key}</TD><TD className="text-right tabular-nums">{fmtInt(r.clicks)}</TD><TD className="text-right tabular-nums">{fmtInt(r.impressions)}</TD><TD className="text-right tabular-nums">{fmtNum(r.position)}</TD></TR>)}</TBody>
       </Table>
       <Pagination state={paged} label="rows" />
@@ -498,30 +491,45 @@ function rowCsvColumns(keyField: "query" | "page", secondary?: "page"): CsvColum
   ];
 }
 
-function RowTable({ rows, keyField, secondary }: { rows: Row[]; keyField: "query" | "page"; secondary?: "page" }) {
+function RowTable({ source, keyField, secondary, filename }: { source: Row[]; filename: string; keyField: "query" | "page"; secondary?: "page" }) {
+  const filters = useColumnFilters<Row>();
+  const rows = filters.apply(source, {
+    query: r => r.query, page: r => r.page, clicks: r => [r.clicks, fmtInt(r.clicks)],
+    impressions: r => [r.impressions, fmtInt(r.impressions)], ctr: r => fmtPct(r.ctr), position: r => fmtNum(r.position),
+  });
   const paged = usePaged(rows);
+  const keyLabel = keyField === "query" ? "Query" : "Page";
   return (
-    <div>
+    <RowSelection rows={rows} rowKey={r => JSON.stringify([r.query, r.page])}><div>
+      <div className="mb-3 flex justify-end"><CsvExportButton filename={filename} rows={rows} columns={rowCsvColumns(keyField, secondary)} /></div>
         <Table containerClassName="rounded-none border-0">
-          <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>{keyField}</TH>{secondary && <TH>page</TH>}<TH className="text-right">Clicks</TH><TH className="text-right">Impr.</TH><TH className="text-right">CTR</TH><TH className="text-right">Pos.</TH></TR></THead>
+          <THead><TR>
+            <TH className="w-10"><SelectAllRows /></TH>
+            <TH>{keyLabel}{filters.control(keyField, keyLabel)}</TH>
+            {secondary && <TH>Page{filters.control("page", "Page")}</TH>}
+            <TH className="text-right">Clicks{filters.control("clicks", "Clicks")}</TH>
+            <TH className="text-right">Impr.{filters.control("impressions", "Impr.")}</TH>
+            <TH className="text-right">CTR{filters.control("ctr", "CTR")}</TH>
+            <TH className="text-right">Pos.{filters.control("position", "Pos.")}</TH>
+          </TR></THead>
           <TBody>{paged.items.map((r, i) => <TR key={i}><TD><SelectRow row={r} /></TD><TD className="max-w-xs truncate text-xs">{r[keyField]}</TD>{secondary && <TD className="max-w-xs truncate text-xs text-muted-foreground">{r.page}</TD>}<TD className="text-right tabular-nums">{fmtInt(r.clicks)}</TD><TD className="text-right tabular-nums">{fmtInt(r.impressions)}</TD><TD className="text-right tabular-nums">{fmtPct(r.ctr)}</TD><TD className="text-right tabular-nums">{fmtNum(r.position)}</TD></TR>)}</TBody>
         </Table>
       <Pagination state={paged} label={keyField === "query" ? "queries" : "pages"} />
-    </div>
+    </div></RowSelection>
   );
 }
 
 function PerformanceTab({ pid, domain }: { pid: string; domain: Domain }) {
   const { data, isLoading } = useQuery({ queryKey: ["perf", pid, domain.id], queryFn: () => api.get<Perf[]>(`/brands/${pid}/seo/domains/${domain.id}/performance`) });
   const [filter, setFilter] = useState({ q: "", type: "", strategy: "" });
-  const filtered = useMemo(() => (data ?? []).filter((row) =>
+  const filters = useColumnFilters<Perf>();
+  const typedRows = useMemo(() => (data ?? []).filter((row) =>
     (!filter.q || row.url.toLowerCase().includes(filter.q.toLowerCase()))
     && (!filter.type || row.measurement_type === filter.type)
     && (!filter.strategy || row.strategy === filter.strategy),
   ), [data, filter]);
   const types = useMemo(() => [...new Set((data ?? []).map((row) => row.measurement_type))].sort(), [data]);
   const strategies = useMemo(() => [...new Set((data ?? []).map((row) => row.strategy))].sort(), [data]);
-  const paged = usePaged(filtered);
   const columns: CsvColumn<Perf>[] = [
     { key: "url", label: "URL", value: (row) => row.url },
     { key: "type", label: "Type", value: (row) => row.measurement_type },
@@ -535,18 +543,36 @@ function PerformanceTab({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "audits", label: "Failing audits", value: (row) => row.audits.map((audit) => audit.title).join(" | ") },
     { key: "measured", label: "Measured", value: (row) => row.observed_at },
   ];
+  const filtered = filters.apply(typedRows, Object.fromEntries(columns.map(c => [c.key, c.value])));
+  const paged = usePaged(filtered);
   if (isLoading) return <Loading />;
   if (!data?.length) return <EmptyState title="No performance measurements yet">Use <b>Run</b> in the sidebar to create the first measurement.</EmptyState>;
   return (
     <RowSelection rows={filtered} rowKey={r => r.id}><div>
     <div className="mb-3 flex flex-wrap gap-2">
-      <Select className="w-36" value={filter.type} onChange={(e) => setFilter({ ...filter, type: e.target.value })}><option value="">All types</option>{types.map((type) => <option key={type}>{type}</option>)}</Select>
-      <Select className="w-44" value={filter.strategy} onChange={(e) => setFilter({ ...filter, strategy: e.target.value })}><option value="">All strategies</option>{strategies.map((strategy) => <option key={strategy}>{strategy}</option>)}</Select>
-      <SearchBox className="w-[32rem]" placeholder="Filter by URL…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
       <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-page-performance.csv`} rows={filtered} columns={columns} /></div>
     </div>
     <Table containerClassName="rounded-none border-0">
-      <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>URL</TH><TH>Type</TH><TH>Strategy</TH><TH>Perf</TH><TH>SEO</TH><TH>A11y</TH><TH>LCP</TH><TH>CLS</TH><TH>INP/TBT</TH><TH>Top failing audits</TH><TH>Measured</TH></TR></THead>
+      <THead><TR>
+        <TH className="w-10"><SelectAllRows /></TH>
+        <TH>URL<HeaderFilter column="URL" active={!!filter.q} onClear={() => setFilter({ ...filter, q: "" })}>
+          <SearchBox placeholder="Filter by URL…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
+        </HeaderFilter></TH>
+        <TH>Type<HeaderFilter column="Type" active={!!filter.type} onClear={() => setFilter({ ...filter, type: "" })}>
+          <Select value={filter.type} onChange={(e) => setFilter({ ...filter, type: e.target.value })}><option value="">All types</option>{types.map((type) => <option key={type}>{type}</option>)}</Select>
+        </HeaderFilter></TH>
+        <TH>Strategy<HeaderFilter column="Strategy" active={!!filter.strategy} onClear={() => setFilter({ ...filter, strategy: "" })}>
+          <Select value={filter.strategy} onChange={(e) => setFilter({ ...filter, strategy: e.target.value })}><option value="">All strategies</option>{strategies.map((strategy) => <option key={strategy}>{strategy}</option>)}</Select>
+        </HeaderFilter></TH>
+        <TH>Perf{filters.control("performance", "Perf")}</TH>
+        <TH>SEO{filters.control("seo", "SEO")}</TH>
+        <TH>A11y{filters.control("accessibility", "A11y")}</TH>
+        <TH>LCP{filters.control("lcp", "LCP")}</TH>
+        <TH>CLS{filters.control("cls", "CLS")}</TH>
+        <TH>INP/TBT{filters.control("inp_tbt", "INP/TBT")}</TH>
+        <TH>Top failing audits{filters.control("audits", "Top failing audits")}</TH>
+        <TH>Measured{filters.control("measured", "Measured")}</TH>
+      </TR></THead>
       <TBody>{paged.items.map((o) => <TR key={o.id}><TD><SelectRow row={o} /></TD><TD className="max-w-xs truncate text-xs">{o.url}</TD><TD><Badge variant={o.measurement_type === "field" ? "info" : "muted"}>{o.measurement_type}</Badge></TD><TD className="text-xs">{o.strategy}</TD><TD className="tabular-nums font-medium">{o.scores.performance ?? o.scores.overall_category ?? "—"}</TD><TD className="tabular-nums">{o.scores.seo ?? "—"}</TD><TD className="tabular-nums">{o.scores.accessibility ?? "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.lcp_ms != null ? `${Math.round(o.metrics.lcp_ms)} ms` : "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.cls ?? "—"}</TD><TD className="tabular-nums text-xs">{o.metrics.inp_ms ?? o.metrics.tbt_ms ?? "—"}</TD><TD className="text-xs max-w-sm">{o.audits.slice(0, 3).map((a) => a.title).join("; ")}</TD><TD className="text-xs whitespace-nowrap"><TimeAgo value={o.observed_at} /></TD></TR>)}</TBody>
     </Table>
     <Pagination state={paged} label="measurements" />
@@ -569,11 +595,11 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
   const { view: viewParam } = useParams<{ view?: string }>();
   const view = viewParam === "links" ? "links" : "domains";
   const [domainFilter, setDomainFilter] = useState({ q: "", status: "" });
-  const filteredDomains = useMemo(() => (data?.domains ?? []).filter((row) =>
+  const filters = useColumnFilters<ReferringDomainRow>();
+  const domains = useMemo(() => (data?.domains ?? []).filter((row) =>
     (!domainFilter.q || row.referring_domain.toLowerCase().includes(domainFilter.q.toLowerCase()))
     && (!domainFilter.status || (domainFilter.status === "new" ? row.is_new : !row.is_new)),
   ), [data?.domains, domainFilter]);
-  const paged = usePaged(filteredDomains);
   const domainColumns: CsvColumn<ReferringDomainRow>[] = [
     { key: "domain", label: "Domain", value: (row) => row.referring_domain },
     { key: "links", label: "Links", value: (row) => row.backlinks },
@@ -584,6 +610,8 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "example_url", label: "Example URL", value: (row) => row.example_url },
     { key: "new", label: "New", value: (row) => row.is_new },
   ];
+  const filteredDomains = filters.apply(domains, Object.fromEntries(domainColumns.map(c => [c.key, c.value])));
+  const paged = usePaged(filteredDomains);
   if (isLoading) return <Loading />;
   if (!data?.available) {
     return (
@@ -627,13 +655,22 @@ function BacklinksTab({ pid, domain }: { pid: string; domain: Domain }) {
       {view === "domains" && (
       <RowSelection rows={filteredDomains} rowKey={r => r.referring_domain}><div>
         <div className="mb-3 flex flex-wrap gap-2">
-          <Select className="w-36" value={domainFilter.status} onChange={(e) => setDomainFilter({ ...domainFilter, status: e.target.value })}><option value="">All domains</option><option value="new">New</option><option value="existing">Existing</option></Select>
-          <SearchBox className="w-[32rem]" placeholder="Filter by domain…" value={domainFilter.q} onSearch={(v) => setDomainFilter({ ...domainFilter, q: v })} />
           <InfoHint>Sorted by number of links. “New” marks domains that were not in the previous snapshot.</InfoHint>
           <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-referring-domains.csv`} rows={filteredDomains} columns={domainColumns} /></div>
         </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Domain</TH><TH className="text-right">Links</TH><TH className="text-right">Dofollow</TH><TH className="text-right">Rating</TH><TH>First seen</TH><TH>Last seen</TH></TR></THead>
+            <THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH>Domain<HeaderFilter column="Domain" active={!!(domainFilter.q || domainFilter.status)} onClear={() => setDomainFilter({ q: "", status: "" })}>
+                <Select value={domainFilter.status} onChange={(e) => setDomainFilter({ ...domainFilter, status: e.target.value })}><option value="">All domains</option><option value="new">New</option><option value="existing">Existing</option></Select>
+                <SearchBox placeholder="Filter by domain…" value={domainFilter.q} onSearch={(v) => setDomainFilter({ ...domainFilter, q: v })} />
+              </HeaderFilter></TH>
+              <TH className="text-right">Links{filters.control("links", "Links")}</TH>
+              <TH className="text-right">Dofollow{filters.control("dofollow", "Dofollow")}</TH>
+              <TH className="text-right">Rating{filters.control("rating", "Rating")}</TH>
+              <TH>First seen{filters.control("first_seen", "First seen")}</TH>
+              <TH>Last seen{filters.control("last_seen", "Last seen")}</TH>
+            </TR></THead>
             <TBody>{paged.items.map((d) => (
               <TR key={d.referring_domain}><TD><SelectRow row={d} /></TD>
                 <TD className="text-xs">
@@ -667,23 +704,29 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const q = searchParams.get("q") ?? "";
   const setQ = (v: string) => setSearchParams((prev) => { const next = new URLSearchParams(prev); if (v) next.set("q", v); else next.delete("q"); return next; }, { replace: true });
+  const columns = useColumnFilters<LinkRow>();
   const [follow, setFollow] = useState("");
   const filters = new URLSearchParams();
   if (q.trim()) filters.set("q", q.trim());
   if (follow) filters.set("dofollow", follow);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isPlaceholderData } = useQuery({
     queryKey: ["backlink-links-flat", pid, domain.id, q, follow],
+    placeholderData: (previous, query) => query?.queryKey[1] === pid && query.queryKey[2] === domain.id ? previous : undefined,
     queryFn: () => api.get<Links>(`/brands/${pid}/seo/domains/${domain.id}/backlinks/links?${filters}`),
   });
-  const paged = usePaged(data?.links);
+  const rows = columns.apply(isPlaceholderData ? [] : data?.links, {
+    anchor: r => r.anchor ?? "no anchor text", target: r => r.url_to,
+    rating: r => r.domain_rating, first_seen: r => r.first_seen,
+  });
+  const paged = usePaged(rows);
   if (isLoading) return <Loading />;
-  if (!data?.available) {
+  if (!data?.available && !q && !follow) {
     return <EmptyState title="No individual links stored yet">
       Referring domains are a cheaper call than the full link list. Use <b>Run</b> in the sidebar — if your provider or
       plan does not return individual links, the job logs say so and the domain view keeps working.
     </EmptyState>;
   }
-  const t = data.totals;
+  const t = data?.totals;
   const linkColumns: CsvColumn<LinkRow>[] = [
     { key: "site", label: "Linking site", value: (row) => row.referring_domain },
     { key: "url_from", label: "Linking page", value: (row) => row.url_from },
@@ -696,17 +739,27 @@ function BacklinkLinks({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "last_seen", label: "Last seen", value: (row) => row.last_seen },
   ];
   return (
-    <RowSelection rows={data.links} rowKey={r => JSON.stringify(r)}><div className="space-y-4">
+    <RowSelection rows={rows} rowKey={r => JSON.stringify(r)}><div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Select className="w-44" value={follow} onChange={(e) => setFollow(e.target.value)}>
-          <option value="">Follow + nofollow</option><option value="true">Dofollow only</option><option value="false">Nofollow only</option>
-        </Select>
-        <SearchBox className="w-[36rem]" placeholder="Filter by domain, anchor or URL…" value={q} onSearch={setQ} />
-        <span className="text-xs text-muted-foreground">{fmtInt(t.links)} links from {fmtInt(t.referring_domains)} site(s) · {fmtInt(t.dofollow)} dofollow · {fmtInt(t.distinct_anchors)} distinct anchors</span>
-        <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-backlinks.csv`} rows={data.links} columns={linkColumns} /></div>
+        <span className="text-xs text-muted-foreground" role="status">{isPlaceholderData ? "Loading matching links…" : t ? <>{fmtInt(t.links)} links from {fmtInt(t.referring_domains)} site(s) · {fmtInt(t.dofollow)} dofollow · {fmtInt(t.distinct_anchors)} distinct anchors</> : "No matching backlinks."}</span>
+        <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-backlinks.csv`} rows={rows} columns={linkColumns} /></div>
       </div>
       <Table containerClassName="rounded-none border-0">
-        <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Linking page</TH><TH>Anchor</TH><TH>Target</TH><TH>Type</TH><TH className="text-right">DR</TH><TH>First seen</TH></TR></THead>
+        <THead><TR>
+          <TH className="w-10"><SelectAllRows /></TH>
+          <TH>Linking page<HeaderFilter column="Linking page" active={!!q} onClear={() => setQ("")}>
+            <SearchBox placeholder="Filter by domain, anchor or URL…" value={q} onSearch={setQ} />
+          </HeaderFilter></TH>
+          <TH>Anchor{columns.control("anchor", "Anchor")}</TH>
+          <TH>Target{columns.control("target", "Target")}</TH>
+          <TH>Type<HeaderFilter column="Type" active={!!follow} onClear={() => setFollow("")}>
+            <Select value={follow} onChange={(e) => setFollow(e.target.value)}>
+              <option value="">Follow + nofollow</option><option value="true">Dofollow only</option><option value="false">Nofollow only</option>
+            </Select>
+          </HeaderFilter></TH>
+          <TH className="text-right">DR{columns.control("rating", "DR")}</TH>
+          <TH>First seen{columns.control("first_seen", "First seen")}</TH>
+        </TR></THead>
         <TBody>{paged.items.map((l, i) => (
           <TR key={`${l.url_from}|${l.anchor}|${i}`} className="align-top"><TD><SelectRow row={l} /></TD>
             <TD className="max-w-sm">
@@ -743,12 +796,17 @@ interface Rankings {
 }
 
 /** Where the target keywords actually sit, including the ones we rank nowhere for. */
-function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; engine: string }) {
+function RankingsTab({ pid, domain, engine, onEngineChange }: { pid: string; domain: Domain; engine: string; onEngineChange: (engine: string) => void }) {
   // One engine at a time: Google and Bing positions describe different result pages, so the API never pools them.
-  // The engine picker lives in the page header; this reads the chosen value via the `engine` prop.
   const [filter, setFilter] = useState({ q: "", status: "" });
-  const { data, isLoading } = useQuery({ queryKey: ["rankings", pid, domain.id, engine], queryFn: () => api.get<Rankings>(`/brands/${pid}/seo/domains/${domain.id}/rankings${engine ? `?provider_key=${engine}` : ""}`), refetchInterval: 30000 });
-  const filtered = useMemo(() => (data?.keywords ?? []).filter((row) => {
+  const { data, isLoading, isPlaceholderData } = useQuery({
+    queryKey: ["rankings", pid, domain.id, engine],
+    queryFn: () => api.get<Rankings>(`/brands/${pid}/seo/domains/${domain.id}/rankings${engine ? `?provider_key=${engine}` : ""}`),
+    placeholderData: (previous, query) => query?.queryKey[1] === pid && query.queryKey[2] === domain.id ? previous : undefined,
+    refetchInterval: 30000,
+  });
+  const filters = useColumnFilters<RankRow>();
+  const ranked = useMemo(() => (data?.keywords ?? []).filter((row) => {
     if (engine && row.engine !== engine) return false;
     if (filter.q && !row.text.toLowerCase().includes(filter.q.toLowerCase())) return false;
     if (filter.status === "ranking" && row.position == null) return false;
@@ -758,7 +816,6 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
     if (filter.status === "lost" && !row.lost) return false;
     return true;
   }), [data?.keywords, filter, engine]);
-  const paged = usePaged(filtered);
   const columns: CsvColumn<RankRow>[] = [
     { key: "keyword", label: "Keyword", value: (row) => row.text },
     { key: "engine", label: "Search engine", value: (row) => row.engine },
@@ -769,41 +826,64 @@ function RankingsTab({ pid, domain, engine }: { pid: string; domain: Domain; eng
     { key: "url", label: "Ranking URL", value: (row) => row.url },
     { key: "features", label: "SERP features", value: (row) => row.serp_features.join(" | ") },
   ];
+  const filtered = filters.apply(isPlaceholderData ? [] : ranked, {
+    change: row => row.is_new ? "new" : row.lost ? "lost" : row.change,
+    url: row => row.url, features: row => row.serp_features.map(f => f.replace(/_/g, " ")),
+  });
+  const paged = usePaged(filtered);
   if (isLoading) return <Loading />;
-  if (!data?.available) {
+  if (!data?.available && !engine && !isPlaceholderData) {
     return <EmptyState title="No rank checks yet">
       {data?.connected_provider
         ? <>Connected to <b>{data.connected_provider}</b>. Click “Check rankings” — one SERP call per keyword, capped at 50 per run.</>
         : <>Connect a provider under <Link className="text-primary underline" to="/providers">Providers → Keyword & SERP data</Link>, then check rankings.</>}
     </EmptyState>;
   }
-  const t = data.totals!;
+  const t = data?.available && !isPlaceholderData ? data.totals : null;
+  const providers = [...new Set([...(data?.providers ?? []), ...(engine ? [engine] : [])])];
   return (
     <div className="space-y-6">
-      <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {t && data && <div className="workspace-metrics grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric className={BORDERLESS_METRIC} label="Ranking" value={`${fmtInt(t.ranking)} / ${fmtInt(t.checked)}`} source={`${fmtInt(t.absent)} not found`} hint="Keywords where your site appeared anywhere in the checked SERP depth." />
         <Metric className={BORDERLESS_METRIC} label="Top 10" value={fmtInt(t.top_10)} source="first page" />
         <Metric className={BORDERLESS_METRIC} label="Avg. position" value={t.avg_position != null ? fmtNum(t.avg_position, 1) : "—"} source="ranking keywords only" hint="Averages only keywords you actually rank for, so it is not dragged down by absent ones." />
         <Metric className={BORDERLESS_METRIC} label="Checked" value={<span className="text-base">{data.observed_on}</span>} source={data.previous_observed_on ? `previous ${data.previous_observed_on}` : "first check"} />
-      </div>
-      {(data.history?.length ?? 0) > 1 && (
+      </div>}
+      {isPlaceholderData && <p role="status" className="text-sm text-muted-foreground">Loading rankings…</p>}
+      {!isPlaceholderData && !data?.available && engine && <p className="text-sm text-muted-foreground">No rankings available for {engine}.</p>}
+      {!isPlaceholderData && (data?.history?.length ?? 0) > 1 && (
         <Card>
           <CardHeader><CardTitle info="Average position counts only keywords you rank for, so a newly-ranking keyword can push the average down while things improve.">Rankings over time</CardTitle></CardHeader>
           <CardContent>
-            <TimeSeriesChart data={data.history ?? []} xKey="date" xTickFormatter={(d) => String(d).slice(5)}
+            <TimeSeriesChart data={data?.history ?? []} xKey="date" xTickFormatter={(d) => String(d).slice(5)}
               series={[{ key: "ranking", label: "Keywords ranking", color: "#2563eb", fill: "#bfdbfe", area: true }]} />
           </CardContent>
         </Card>
       )}
       <RowSelection rows={filtered} rowKey={r => JSON.stringify([r.id,r.engine])}><div>
         <div className="mb-3 flex flex-wrap gap-2">
-          <Select className="w-36" value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}><option value="">All statuses</option><option value="ranking">Ranking</option><option value="absent">Absent</option><option value="top10">Top 10</option><option value="new">New</option><option value="lost">Lost</option></Select>
-          <SearchBox className="w-[32rem]" placeholder="Filter keywords…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
           <InfoHint>“Absent” means the SERP was checked and your site was not in it — which is a result, not a gap in the data. Each engine is measured separately, so a position on Bing is a different result page from one on Google.</InfoHint>
           <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-rankings.csv`} rows={filtered} columns={columns} /></div>
         </div>
           <Table containerClassName="rounded-none border-0">
-            <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Keyword</TH><TH>Engine</TH><TH className="text-right">Position</TH><TH>Change</TH><TH>Ranking URL</TH><TH>SERP features</TH></TR></THead>
+            <THead><TR>
+              <TH className="w-10"><SelectAllRows /></TH>
+              <TH>Keyword<HeaderFilter column="Keyword" active={!!filter.q} onClear={() => setFilter({ ...filter, q: "" })}>
+                <SearchBox placeholder="Filter keywords…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
+              </HeaderFilter></TH>
+              <TH>Engine<HeaderFilter column="Engine" active={!!engine} onClear={() => onEngineChange("")}>
+                <Select aria-label="Search engine" value={engine} onChange={event => onEngineChange(event.target.value)}>
+                  <option value="">All search engines</option>
+                  {providers.map(provider => <option key={provider} value={provider}>{provider}</option>)}
+                </Select>
+              </HeaderFilter></TH>
+              <TH className="text-right">Position<HeaderFilter column="Position" active={!!filter.status} onClear={() => setFilter({ ...filter, status: "" })}>
+                <Select value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })}><option value="">All statuses</option><option value="ranking">Ranking</option><option value="absent">Absent</option><option value="top10">Top 10</option><option value="new">New</option><option value="lost">Lost</option></Select>
+              </HeaderFilter></TH>
+              <TH>Change{filters.control("change", "Change")}</TH>
+              <TH>Ranking URL{filters.control("url", "Ranking URL")}</TH>
+              <TH>SERP features{filters.control("features", "SERP features")}</TH>
+            </TR></THead>
             <TBody>{paged.items.map((k) => (
               <TR key={`${k.id}-${k.engine}`}><TD><SelectRow row={k} /></TD>
                 <TD className="text-sm">{k.text}</TD>
@@ -832,12 +912,12 @@ function HistoryTab({ pid, domain }: { pid: string; domain: Domain }) {
   const [a, setA] = useState(""); const [b, setB] = useState("");
   const [filter, setFilter] = useState({ q: "", minScore: "" });
   const ra = a || finished[0]?.id, rb = b || finished[1]?.id;
-  const filteredRuns = useMemo(() => finished.filter((run) => {
+  const filters = useColumnFilters<CrawlRun>();
+  const datedRuns = useMemo(() => finished.filter((run) => {
     const score = run.quality_scores.overall?.score;
     return (!filter.q || `${run.finished_at ?? ""} ${run.started_at}`.toLowerCase().includes(filter.q.toLowerCase()))
       && (filter.minScore === "" || (score != null && score >= Number(filter.minScore)));
   }), [runs, filter]);
-  const pagedRuns = usePaged(filteredRuns, 10);
   const columns: CsvColumn<CrawlRun>[] = [
     { key: "finished", label: "Crawl finished", value: (run) => run.finished_at },
     { key: "urls", label: "URLs", value: (run) => run.total_urls },
@@ -846,16 +926,28 @@ function HistoryTab({ pid, domain }: { pid: string; domain: Domain }) {
     { key: "critical", label: "Critical findings", value: (run) => run.findings_count.critical ?? 0 },
     { key: "warnings", label: "Warnings", value: (run) => run.findings_count.warning ?? 0 },
   ];
+  const filteredRuns = filters.apply(datedRuns, Object.fromEntries(columns.map(c => [c.key, c.value])));
+  const pagedRuns = usePaged(filteredRuns, 10);
   const { data: cmp } = useQuery({ queryKey: ["compare", ra, rb], queryFn: () => api.get<{ pages_added: string[]; pages_removed: string[]; pages_changed: { url: string; changes: Record<string, { before: unknown; after: unknown }> }[]; findings_new: { code: string; url: string }[]; findings_resolved: { code: string; url: string }[]; score_delta: { overall: number } }>(`/brands/${pid}/seo/crawls/${ra}/compare/${rb}`), enabled: !!ra && !!rb && ra !== rb });
   return (
     <RowSelection rows={filteredRuns} rowKey={r => r.id}><div className="space-y-4">
       <div className="flex flex-wrap gap-2">
-        <Input type="number" min={0} max={10} className="w-32" placeholder="Min score" value={filter.minScore} onChange={(e) => setFilter({ ...filter, minScore: e.target.value })} />
-        <SearchBox className="w-[32rem]" placeholder="Filter by crawl date…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
         <div className="ml-auto"><CsvExportButton filename={`${domain.hostname}-crawl-history.csv`} rows={filteredRuns} columns={columns} /></div>
       </div>
       <Table containerClassName="rounded-none border-0">
-        <THead><TR><TH className="w-10"><SelectAllRows /></TH><TH>Crawl</TH><TH>URLs</TH><TH>HTML</TH><TH>Overall</TH><TH>Critical</TH><TH>Warnings</TH></TR></THead>
+        <THead><TR>
+          <TH className="w-10"><SelectAllRows /></TH>
+          <TH>Crawl<HeaderFilter column="Crawl" active={!!filter.q} onClear={() => setFilter({ ...filter, q: "" })}>
+            <SearchBox placeholder="Filter by crawl date…" value={filter.q} onSearch={(v) => setFilter({ ...filter, q: v })} />
+          </HeaderFilter></TH>
+          <TH>URLs{filters.control("urls", "URLs")}</TH>
+          <TH>HTML{filters.control("html", "HTML")}</TH>
+          <TH>Overall<HeaderFilter column="Overall" active={!!filter.minScore} onClear={() => setFilter({ ...filter, minScore: "" })}>
+            <Input type="number" min={0} max={10} placeholder="Min score" value={filter.minScore} onChange={(e) => setFilter({ ...filter, minScore: e.target.value })} />
+          </HeaderFilter></TH>
+          <TH>Critical{filters.control("critical", "Critical")}</TH>
+          <TH>Warnings{filters.control("warnings", "Warnings")}</TH>
+        </TR></THead>
         <TBody>{pagedRuns.items.map((r) => <TR key={r.id}><TD><SelectRow row={r} /></TD><TD className="text-xs"><TimeAgo value={r.finished_at} /></TD><TD>{r.total_urls}</TD><TD>{r.html_pages}</TD><TD>{r.quality_scores.overall?.score}</TD><TD>{r.findings_count.critical ?? 0}</TD><TD>{r.findings_count.warning ?? 0}</TD></TR>)}</TBody>
       </Table>
       <Pagination state={pagedRuns} label="crawls" />
