@@ -1,6 +1,6 @@
 import { LlmSettings } from "@/components/LlmSettings";
 import { ProviderLabel } from "@/components/ProviderLabel";
-import { Check, Trash2 } from "lucide-react";
+import { Check, Settings, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { llmProviders } from "@/lib/llm-providers";
@@ -220,7 +220,7 @@ export function ConfigurationsPage() {
         <TR><TH scope="rowgroup" colSpan={4} className="h-12 border-y border-border bg-muted font-semibold text-foreground dark:bg-card">
           <div className="flex min-h-12 items-center justify-between gap-2">{title}{title === "LLM" && <LlmSettings />}</div>
         </TH></TR>
-        {rows.map(group => <TR key={group.id}>
+        {rows.map(group => <TR key={group.id} className={!group.environment.length && !group.entries.length ? "opacity-60" : undefined}>
           <TD className="align-top font-medium"><ProviderLabel id={group.id} name={group.name} brand={group.name.split(" · ", 1)[0]} /></TD>
           <TD className="align-top">
             {(group.environment_variables ?? group.environment).map(name => {
@@ -253,8 +253,8 @@ export function ConfigurationsPage() {
             {group.needs_endpoint ? <Button size="sm" variant="link" className="px-0" onClick={() => setConfiguring(group.id)}>Configure endpoint</Button> :
              group.fields.length ? <AddCredential group={group} refresh={refresh} /> : <span className="text-muted-foreground">—</span>}
           </TD>
-          <TD className="text-right align-top">{title !== "LLM" && <Button size="sm" variant="outline" aria-label={`Configure ${group.name}`}
-            onClick={() => setConfiguring(group.id)}>Configure</Button>}</TD>
+          <TD className="text-right align-top">{title !== "LLM" && <Button size="icon" variant="ghost" title={`Configure ${group.name}`} aria-label={`Configure ${group.name}`}
+            onClick={() => setConfiguring(group.id)}><Settings aria-hidden="true" className="h-4 w-4" /></Button>}</TD>
         </TR>)}
       </TBody>)}
     </Table>}

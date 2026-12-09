@@ -1,53 +1,41 @@
-import {
-  siBluesky, siClaude, siGoogle, siGoogleanalytics, siGooglesearchconsole, siGooglechrome, siGooglegemini, siInstagram, siLighthouse, siMastodon,
-  siOllama, siOpenrouter, siPagespeedinsights, siPerplexity, siReddit, siRss, siSemrush, siX,
-  siYcombinator, siYoutube, type SimpleIcon,
-} from "simple-icons";
-import microsoftBing from "@/assets/simple-icons-11.15.0-microsoftbing.json";
-import openAI from "@/assets/simple-icons-14.15.0-openai.json";
-import { Braces, ChartNoAxesColumn, Database, Gauge, Globe, Link2, Monitor, Rss, Search, type LucideIcon } from "lucide-react";
+import { Braces, Database, Link2 } from "lucide-react";
 
-const labels: Record<string, [LucideIcon, string]> = {
-  google_search_console: [Search, "GSC"],
-  google_analytics_4: [ChartNoAxesColumn, "GA4"],
-  bing_webmaster: [Globe, "Bing"],
-  pagespeed_insights: [Gauge, "PageSpeed"],
-  crux: [Monitor, "CrUX"],
-  rss: [Rss, "RSS"],
-  openai_compatible: [Braces, "OpenAI-compatible"],
-  custom_backlinks: [Link2, "Backlinks API"],
-  custom_source: [Database, "Custom source"],
+// Dashboard Icons by Homarr Labs. Files are bundled so provider lists work offline.
+const dashboardIcons: Record<string, string> = {
+  bing_webmaster: "microsoft-bing", bluesky: "bluesky", claude: "claude-ai", crux: "google-chrome",
+  gemini: "google-gemini", google: "google", google_analytics_4: "google-analytics",
+  google_search_console: "google-search-console", "hacker news": "hacker-news", instagram: "instagram-icon",
+  mastodon: "mastodon", ollama: "ollama", openai: "openai", openrouter: "open-router",
+  perplexity: "perplexity", reddit: "reddit", "x / twitter": "x", youtube_data: "youtube",
 };
-
-const logos: Record<string, Pick<SimpleIcon, "path" | "hex">> = {
-  bing_webmaster: microsoftBing, google_analytics_4: siGoogleanalytics, google_search_console: siGooglesearchconsole,
-  bluesky: siBluesky, claude: siClaude, gemini: siGooglegemini, google: siGoogle,
-  crux: siGooglechrome, pagespeed_insights: siPagespeedinsights, "hacker news": siYcombinator,
-  instagram: siInstagram, lighthouse_cli: siLighthouse, mastodon: siMastodon, ollama: siOllama, openai: openAI,
-  openrouter: siOpenrouter, perplexity: siPerplexity, reddit: siReddit, rss: siRss,
-  semrush: siSemrush, "x / twitter": siX, youtube_data: siYoutube,
-};
+const darkInvert = new Set(["ollama", "openai", "open-router", "x"]);
 
 const localLogos: Record<string, string> = {
-  ahrefs: "ahrefs.jpg", apify: "apify.png", dataforseo: "dataforseo.jpg",
-  serpapi: "serpapi.jpg", siteone: "siteone-crawler.svg",
+  ahrefs: "ahrefs.jpg", apify: "apify.png", dataforseo: "dataforseo.jpg", lighthouse_cli: "lighthouse.svg",
+  pagespeed_insights: "pagespeedinsights.svg", rss: "rss.svg", "rss / atom feeds": "rss.svg",
+  semrush: "semrush.svg", serpapi: "serpapi.jpg", siteone: "siteone-crawler.svg",
 };
+const shortNames: Record<string, string> = {
+  google_search_console: "GSC", google_analytics_4: "GA4", bing_webmaster: "Bing",
+  pagespeed_insights: "PageSpeed", crux: "CrUX", rss: "RSS", openai_compatible: "OpenAI-compatible",
+  custom_backlinks: "Backlinks API", custom_source: "Custom source",
+};
+const genericIcons = new Map([
+  ["openai_compatible", Braces], ["openai-compatible api", Braces],
+  ["custom_backlinks", Link2], ["custom_source", Database], ["custom json api", Database],
+]);
 
 export function ProviderLabel({ id, name, brand, fullName }: { id: string; name: string; brand?: string; fullName?: boolean }) {
-  const label = labels[id];
-  const logo = logos[id.toLowerCase()] ?? logos[brand?.toLowerCase() ?? ""];
-  const localLogo = localLogos[id.toLowerCase()] ?? localLogos[brand?.toLowerCase() ?? ""];
-  if (!label && !logo && !localLogo) return <span className="break-words">{name}</span>;
-  const Icon = label?.[0];
-  const shortName = fullName ? undefined : label?.[1];
-  const darkLogo = logo?.hex === "000000" || logo === openAI;
+  const key = id.toLowerCase();
+  const vendor = brand?.toLowerCase() ?? "";
+  const dashboard = dashboardIcons[key] ?? dashboardIcons[vendor];
+  const file = dashboard ? `dashboard-icons/${dashboard}.svg` : localLogos[key] ?? localLogos[vendor];
+  const Icon = genericIcons.get(key) ?? genericIcons.get(vendor);
+  const shortName = fullName ? undefined : shortNames[key];
   return <span className={`${fullName ? "flex w-full" : "inline-flex"} min-w-0 items-center gap-1.5 align-middle`} title={name}>
-    {localLogo ? <img src={`/logos/${localLogo}`} alt=""
-      className={`${fullName ? "h-4 w-4" : ""} max-h-[16px] max-w-[16px] shrink-0 object-contain ${id === "siteone" ? "invert dark:invert-0" : "rounded-sm"}`} />
-    : logo ? <svg aria-hidden="true" viewBox="0 0 24 24" fill={`#${logo.hex}`}
-      className={`h-4 w-4 shrink-0 ${darkLogo ? "dark:rounded-sm dark:bg-slate-100 dark:p-px" : ""}`}>
-      <path d={logo.path} />
-    </svg> : Icon && <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />}
+    {file ? <img src={`/logos/${file}`} alt=""
+      className={`h-4 w-4 shrink-0 object-contain ${dashboard && darkInvert.has(dashboard) ? "dark:invert" : file === "siteone-crawler.svg" ? "invert dark:invert-0" : ""}`} />
+      : Icon && <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />}
     {shortName ? <><span aria-hidden="true">{shortName}</span><span className="sr-only">{name}</span></>
       : <span className="break-words">{name}</span>}
   </span>;

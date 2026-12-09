@@ -465,7 +465,7 @@ test("brand switching recalculates permissions and hides Run for a viewer", asyn
   await expect(page.locator("aside").getByRole("link", { name: "Settings", exact: true })).toHaveCount(0);
 });
 
-test("Home precedes the logo and Run has no idle indicator on desktop and mobile", async ({ page }, testInfo) => {
+test("The up arrow follows the logo and Run has no idle indicator on desktop and mobile", async ({ page }, testInfo) => {
   await mockApp(page, { role: "editor" });
   await page.goto("/brand/mockreal/overview");
   for (const mobile of [false, true]) {
@@ -475,7 +475,7 @@ test("Home precedes the logo and Run has no idle indicator on desktop and mobile
     }
     const sidebar = page.locator("aside");
     const home = sidebar.getByRole("link", { name: "Back to brands", exact: true });
-    const logo = sidebar.getByRole("link", { name: "GrowOS Brand", exact: true });
+    const logo = sidebar.getByRole("link", { name: "GrowOS", exact: true });
     const run = sidebar.getByRole("button", { name: "Run", exact: true });
     const status = sidebar.getByRole("status", { name: "Worker status" });
     await expect(status).toHaveCount(0);
@@ -484,7 +484,12 @@ test("Home precedes the logo and Run has no idle indicator on desktop and mobile
     await expect(home).toHaveAttribute("href", "/");
     await expect(logo).toHaveAttribute("href", "/");
     const [h, l, r] = await Promise.all([home, logo, run].map((el) => el.boundingBox()));
-    expect(h!.x + h!.width).toBeLessThanOrEqual(l!.x);
+    const leftHome = sidebar.getByRole("link", { name: "Home", exact: true });
+    await expect(leftHome).toHaveAttribute("href", "/");
+    const left = (await leftHome.boundingBox())!;
+    expect(left.x + left.width).toBeLessThanOrEqual(l!.x);
+    expect(l!.x + l!.width).toBeLessThanOrEqual(h!.x);
+    await expect(home.locator("svg.lucide-arrow-up")).toBeVisible();
     const lastLink = await sidebar.locator("nav a").last().boundingBox();
     expect(lastLink!.y + lastLink!.height).toBeLessThanOrEqual(r!.y);
     await page.screenshot({ path: testInfo.outputPath(mobile ? "sidebar-mobile.png" : "sidebar-desktop.png"), animations: "disabled" });
@@ -709,7 +714,8 @@ test("account administrators choose a website's Google connection and the shared
   const property = page.getByRole("combobox", { name: "Search Console property for mockreal.com" });
   await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Google GA4 & Search Console", "Bing Webmaster Tools"]);
   for (const heading of await page.getByRole("heading", { level: 2 }).all()) {
-    await expect(heading.locator("svg path")).toHaveCount(1);
+    await expect(heading.locator("img")).toHaveAttribute("src", /\/logos\/dashboard-icons\/(google|microsoft-bing)\.svg$/);
+    await expect.poll(() => heading.locator("img").evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     const fillsHeading = await heading.evaluate(el => Math.abs(el.firstElementChild!.getBoundingClientRect().width - el.clientWidth) < 1);
     expect(fillsHeading).toBe(true);
   }
@@ -1062,6 +1068,8 @@ test("Configurations lists plain provider names, environment fallbacks and add/d
   const google = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Google", exact: true }) });
   const llm = page.getByRole("rowgroup", { name: "LLM", exact: true });
   const instagram = page.getByRole("rowgroup", { name: "Social platforms" }).getByRole("row").filter({ hasText: "Instagram" });
+  await expect(instagram).toHaveCSS("opacity", "0.6");
+  await expect(google).toHaveCSS("opacity", "1");
   await instagram.getByRole("button", { name: "Add", exact: true }).click();
   await expect(instagram.getByLabel("Instagram professional account ID")).toBeVisible();
   await expect(instagram.getByLabel("Facebook user access token")).toHaveAttribute("type", "password");
@@ -1079,7 +1087,7 @@ test("Configurations lists plain provider names, environment fallbacks and add/d
   }
   await page.locator("html").evaluate((el, value) => el.classList.toggle("dark", value), wasDark);
   await expect(llm.getByRole("cell", { name: "Gemini", exact: true })).toBeVisible();
-  await expect(llm.getByRole("cell", { name: "Claude", exact: true }).locator("svg")).toHaveAttribute("fill", "#D97757");
+  await expect(llm.getByRole("cell", { name: "Claude", exact: true }).locator("img")).toHaveAttribute("src", "/logos/dashboard-icons/claude-ai.svg");
   await expect(llm.locator("td:first-child")).toHaveText([
     "OpenAI", "Claude", "Gemini", "OpenRouter", "Perplexity", "OpenAI-compatible API",
   ]);
